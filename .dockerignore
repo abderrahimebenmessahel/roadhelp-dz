@@ -1,0 +1,36 @@
+# Root build context for the Docker builds in apps/*/Dockerfile.
+# Keep this tight: the whole monorepo is the build context, and anything not listed here is copied in.
+
+# Never copy real env values into an image.
+.env
+.env.*
+!.env.example
+
+# Dependencies are installed inside the image, not copied from the host (the host may be Windows).
+node_modules
+**/node_modules
+.pnpm-store
+
+# Build output
+dist
+build
+**/dist
+**/build
+coverage
+*.tsbuildinfo
+
+# Local state and large artifacts
+data/
+.git
+.github
+docs/
+*.md
+!apps/*/Dockerfile
+
+# Test and editor noise
+test-results
+playwright-report
+blob-report
+.vscode
+.idea
+.DS_Store

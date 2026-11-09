@@ -1,0 +1,297 @@
+# API Design — RoadHelp DZ
+
+- **Status**: Draft for approval (Phase 0)
+- **Date**: 2026-11-09
+- Base path: `/v1` (partner and internal apps share the same versioned surface).
+- The OpenAPI spec is generated from the NestJS decorators; the committed copy is `openapi.yaml` and
+  CI fails if the spec and code drift.
+
+---
+
+## 1. Conventions
+
+| Concern     | Rule                                                                                                     |
+| ----------- | -------------------------------------------------------------------------------------------------------- |
+| Versioning  | Path-based, `/v1`. Breaking changes ship a new version; old versions stay for 6 months.                  |
+| Time        | RFC 3339 UTC (`2026-11-09T14:02:11Z`). No local times, ever.                                             |
+| Money       | Integer minor units with an explicit `currency` (`{"amountMinor": 120000, "currency": "DZD"}`).          |
+| IDs         | UUIDs in responses, never sequential.                                                                    |
+| Errors      | RFC 7807 `application/problem+json` with `type`, `title`, `status`, `detail`, `code`, and a `requestId`. |
+| Validation  | Zod schema per handler; unknown fields are **rejected** (not stripped) on writes.                        |
+| Idempotency | `Idempotency-Key` header on every unsafe customer request.                                               |
+| Pagination  | Cursor-based: `?limit=&cursor=`; responses `{ "items": [...], "nextCursor": null }`.                     |
+| Auth        | `Authorization: Bearer <access token>`; refresh via `POST /v1/auth/refresh`.                             |
+| Rate limits | `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`; `429` with `Retry-After`.             |
+| Language    | `Accept-Language` (`ar` default, `fr`), applied to enum→label maps returned to clients.                  |
+
+### Error codes (stable, machine-readable)
+
+`invalid_input`, `unauthenticated`, `forbidden`, `not_found`, `conflict`, `rate_limited`,
+`invalid_state_transition`, `price_cap_applied`, `offer_expired`, `offer_already_taken`,
+`integration_unavailable`, `feature_disabled`, `legal_consent_missing`.
+
+---
+
+## 2. Authentication
+
+```http
+POST /v1/auth/otp/request   { "phone": "0555 12 34 56", "channel": "SMS" }
+POST /v1/auth/otp/verify    { "phone": "...", "code": "123456", "deviceName": "Chrome Android" }
+POST /v1/auth/refresh       { "refreshToken": "<rotating>" }
+POST /v1/auth/logout        { "refreshToken": "..." }
+```
+
+- Returns `{ accessToken, refreshToken, expiresIn, user }`.
+- The access token is a short-lived JWT; the refresh token is opaque and rotates (ADR-0007).
+- Rate limited: 3 OTP requests / 15 min / phone, 20 / hour / IP.
+- `unauthenticated` is never distinguished from `forbidden` on OTP entry points (no account
+  enumeration).
+- A `PROVIDER` who is `PENDING` may authenticate but receives `403 forbidden` on every job route with
+  the code `provider_not_verified` — and `verificationPending` on the profile endpoint.
+
+### Provider verification status
+
+```http
+GET /v1/providers/me
+=> { "id": "...", "status": "PENDING", "missingDocuments": ["TOWING_LICENCE"], ... }
+```
+
+---
+
+## 3. Customer request flow
+
+```http
+POST /v1/requests
+Idempotency-Key: 3f5a…  (minted on the device, persisted in the offline queue)
+{
+  "problemType": "FLAT_TYRE",
+  "vehicleClass": "CITADINE",
+  "pickup":     { "lat": 36.7538, "lng": 3.0588, "manual": false },
+  "destination":{ "lat": 36.7641, "lng": 3.0599, "type": "DIRECTORY_ENTRY",
+                  "directoryEntryId": "…" },
+  "notes": "بطة على اليمين أمام المقبرة"
+}
+=> 201 { "requestId": "…", "status": "AWAITING_CONFIRMATION",
+         "price": { "amountMinor": 246400, "currency": "DZD", "capApplied": false,
+                    "tariffVersionId": "…", "breakdown": [ … ] } }
+```
+
+Rules:
+
+1. **The client never sends a price.** A body containing a price field is rejected (ADR-0010).
+2. The response price is a **quote**, not a commitment. Confirmation creates the authoritative,
+   immutable snapshot.
+3. `pickup.manual: true` means the driver placed the pin; the server must not silently re-derive it.
+4. `destination` may be omitted for on-spot help (jump start, tyre change).
+5. `problemType: "UNKNOWN"` is routed through the rule-based diagnostic (`GET /v1/diagnostic/questions`)
+   which maps symptoms to a service; the client still confirms.
+
+```http
+POST /v1/requests/{id}/confirm
+=> 200 { "requestId": "…", "status": "SEARCHING",
+         "priceSnapshot": { …immutable… }, "dispatch": { "round": 1, "offersSent": 1 } }
+
+GET  /v1/requests/{id}
+=> { …, "status": "EN_ROUTE", "provider": { "name": "Karim", "class": "TOW_TRUCK",
+         "phoneMasked": "+213 555 …", "rating": 4.7, "position": {…} },
+     "etaSeconds": 540, "priceSnapshot": { … }, "timeline": [ … ] }
+
+GET  /v1/requests?status=SEARCHING,EN_ROUTE&cursor=…
+```
+
+### Cancellation
+
+```http
+POST /v1/requests/{id}/cancel { "reason": "FOUND_OWN_SOLUTION" }
+=> 200 { "status": "CANCELLED", "fee": { "amountMinor": 0, "currency": "DZD" },
+         "policy": "free_within_2min_of_confirmation" }
+```
+
+| Point in the flow                    | Customer cancel                                                                       | Provider cancel                                              |
+| ------------------------------------ | ------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Before confirm                       | Free                                                                                  | n/a                                                          |
+| ≤ 2 min after confirm (grace window) | Free                                                                                  | Not possible                                                 |
+| While searching (after grace)        | Fee = `cancel_fee_minor` of the active tariff; shown **before** the action            | n/a                                                          |
+| After acceptance                     | Fee + automatic re-dispatch; the customer is charged and the provider is offered back | Re-dispatch, provider's fairness score decays, admin sees it |
+| En route / arrived                   | Fee; the amount is in the tariff                                                      | Fee; admin escalation                                        |
+
+The fee is displayed in the cancel confirmation dialog before the request is sent.
+
+---
+
+## 4. Provider job flow
+
+```http
+GET   /v1/providers/offers            # open offers, sorted by arrival
+POST  /v1/offers/{id}/accept          # ADR-0015: single conditional update
+POST  /v1/offers/{id}/decline         { "reason": "TOO_FAR" | "BUSY" | "OTHER" }
+PATCH /v1/providers/me/availability   { "isOnline": true }
+POST  /v1/providers/me/location       { "lat": …, "lng": …, "accuracy": 12, "speed": 8.4 }
+POST  /v1/jobs/{id}/transition        { "to": "EN_ROUTE" | "ARRIVED" | "LOADING" | "DONE" }
+GET   /v1/providers/me/earnings?month=2026-11
+GET   /v1/providers/me/staging-suggestions
+```
+
+- `POST /v1/offers/{id}/accept` returns **`200` to exactly one caller** and **`409 offer_already_taken`**
+  to every other caller, in the same millisecond. Integration test: `dispatch.concurrency.spec.ts`.
+- `POST /v1/jobs/{id}/transition` validates the transition against the shared state machine and returns
+  `409 invalid_state_transition` with the legal next states listed.
+- Provider push location is throttled to at most 1 update / 5 s, and `FINE` precision is only kept
+  while en route.
+- `GET /v1/providers/me/staging-suggestions` reads the coarse demand heatmap; it never exposes
+  another provider's exact position.
+
+---
+
+## 5. Emergency and offline support
+
+```http
+GET /v1/emergency-numbers
+=> { "items": [ { "label": "الحماية المدنية", "labelFr": "Protection Civile",
+                  "phone": "14", "telUrl": "tel:14" },
+                { "label": "الدرك الوطني", "phone": "1055", "telUrl": "tel:1055" },
+                { "label": "الشرطة", "phone": "17", "telUrl": "tel:17" } ] }
+
+GET /v1/trips/{shareToken}/live       # public, no auth, shareable link
+POST /v1/sos { "requestId": "…", "location": {…} }
+```
+
+- `GET /v1/emergency-numbers` is **configurable per deployment** (env/admin table) and cached by the PWA
+  so it works offline.
+- `GET /v1/trips/{shareToken}/live` is an unguessable, expiring token showing only name, ETA, vehicle
+  class and a coarse position — no phone number, no exact address.
+- `POST /v1/sos` records and escalates; the **offline** SOS path is the client's native `sms:` link
+  with a shareable location message, which needs no API at all.
+
+---
+
+## 6. Community directory
+
+```http
+POST /v1/directory/entries   { "type": "VULCANISATEUR", "name": "…", "phone": "…",
+                               "location": {…}, "address": "…", "wilaya": "16" }
+GET  /v1/directory/entries?near[lat]=&near[lng]=&radius=8000&type=VULCANISATEUR
+POST /v1/directory/entries/{id}/reports  { "reason": "WRONG_DATA", "description": "…" }
+```
+
+- New entries are `PENDING`; only `ADMIN` approval makes them visible.
+- Duplicate detection runs on create (same normalised name or < 60 m + same type) and flags
+  `DUPLICATE` for moderation, never silently merging.
+- Search returns only approved, active entries.
+
+---
+
+## 7. Admin
+
+```http
+GET  /v1/admin/providers?status=PENDING
+POST /v1/admin/providers/{id}/verify    { "decision": "APPROVE" | "REJECT", "reason": "…" }
+POST /v1/admin/providers/{id}/suspend   { "reason": "…", "days": 30 }
+GET  /v1/admin/requests?status=…        # live map feed
+POST /v1/admin/tariffs                  { "…", "effectiveFrom": "2026-12-01" }
+POST /v1/admin/extra-charges/{id}/approve
+GET  /v1/admin/disputes?status=OPEN
+POST /v1/admin/disputes/{id}/resolve    { "resolution": "…" }
+GET  /v1/admin/audit-log?entityType=&entityId=&cursor=
+GET  /v1/admin/metrics                  # dispatch latency, acceptance, cancellations, cap hits
+```
+
+Every admin write adds an `audit_log` row and, for money or bans, an entry in
+`docs/KNOWN-LIMITS.md` only if it needed an exception.
+
+---
+
+## 8. Partner API (`/v1`) and webhooks
+
+### Keys and scopes
+
+| Scope            | Grants                                             |
+| ---------------- | -------------------------------------------------- |
+| `requests:read`  | Read request status and price snapshots            |
+| `requests:write` | Create requests and cancel them                    |
+| `directory:read` | Search the approved directory                      |
+| `disputes:read`  | Read disputes raised by the partner's own requests |
+
+`GET /v1/partner/me` returns the scopes and the remaining rate-limit budget.
+`POST /v1/partner/sandbox-requests` runs the whole flow against fake providers (sandbox mode).
+
+### Partner request creation
+
+```http
+POST /v1/requests
+X-API-Key: rhp_live_…            # instead of a bearer token
+Idempotency-Key: yassir-2026-11-09-0001
+{ "externalId": "yassir-4821", "problemType": "OUT_OF_FUEL", "vehicleClass": "BERLINE",
+  "pickup": {…}, "destination": {…}, "callbackUrl": "https://partner.example/hooks" }
+=> 201 { "requestId": "…", "status": "SEARCHING", "externalId": "yassir-4821", "price": {…} }
+```
+
+The partner's own identifier is stored and returned unchanged, so a partner never has to keep a
+mapping table.
+
+### Webhooks
+
+| Event                                                 | When                                |
+| ----------------------------------------------------- | ----------------------------------- |
+| `request.created`                                     | request accepted and priced         |
+| `offer.sent`                                          | an offer was dispatched (debug/ops) |
+| `request.accepted`                                    | a provider accepted                 |
+| `request.en_route`, `request.arrived`, `request.done` | job state changes                   |
+| `request.cancelled`                                   | cancellation, with `cancelledBy`    |
+| `extra_charge.requested`, `extra_charge.resolved`     | admin-approved price change         |
+| `dispute.opened`, `dispute.resolved`                  | trust and safety                    |
+
+Envelope:
+
+```jsonc
+{
+  "eventId": "uuid",            // consumers MUST deduplicate on this
+  "type": "request.done",
+  "createdAt": "2026-11-09T14:41:02Z",
+  "partnerId": "…",
+  "apiVersion": "v1",
+  "data": { … }
+}
+```
+
+Signature header: `X-RoadHelp-Signature: t=<unix ts>,v1=<hex hmac of "ts.body">`, computed with the
+endpoint secret. **The timestamp must be within 5 minutes** (replay protection) and the event id must
+be deduplicated by the consumer. Delivery is at-least-once with exponential backoff and 8 attempts.
+
+---
+
+## 9. Realtime contract (Socket.IO)
+
+| Room            | Who                                        | Events                                                                    |
+| --------------- | ------------------------------------------ | ------------------------------------------------------------------------- |
+| `request:{id}`  | customer (owner), admin, share-trip viewer | `status.changed`, `provider.position`, `eta.updated`, `price.cap.applied` |
+| `provider:{id}` | provider                                   | `offer.received`, `offer.expired`, `job.assigned`, `job.cancelled`        |
+| `admin:live`    | admins                                     | `request.created`, `provider.position`, `sos.escalated`                   |
+
+- Every client must join rooms itself on connect (`rooms.join`); a client can only join a room it is
+  authorised for, verified against the same RBAC rules as HTTP.
+- On reconnect the client **re-syncs** with `GET /v1/requests/{id}` instead of trusting the stream.
+- `provider.position` is throttled to 1/5 s and never contains the provider's phone number.
+
+---
+
+## 10. Data subject rights (Law 18-07)
+
+```http
+GET  /v1/me/export        # complete machine-readable export of the caller's data (JSON + CSV zip)
+POST /v1/me/delete-request { "reason": "…" }
+```
+
+- The export is generated asynchronously; the caller receives a notification with a time-limited
+  download link (24 h).
+- Deletion removes personal data, keeps the minimum needed for legal and dispute records, and writes
+  `data_deletion_requests` as the evidence of execution.
+- An admin cannot request the export of another user's personal data without an audit-logged reason.
+
+---
+
+## 11. Open questions for Phase 1
+
+- Exact tariff values, surcharge percentages, and the grace window are admin data, not code — the
+  seed script sets a plausible starting set and `docs/ASSUMPTIONS.md` records it.
+- Partner rate limits and sandbox behaviour are tuned in Phase 6.

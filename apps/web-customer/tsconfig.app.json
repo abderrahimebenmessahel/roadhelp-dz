@@ -1,0 +1,13 @@
+{
+  // The application program: browser sources only, no build tooling.
+  // Not `composite` / not part of a `tsc -b` graph: the app consumes `@roadhelp/ui` and
+  // `@roadhelp/shared` as TypeScript *sources* (their package.json points `types` at src/index.ts), and
+  // a composite project may not import a file it does not list — it would have to absorb the whole of
+  // another package's source tree, including that package's test files. Plain `include` is the honest
+  // shape here; `typecheck` runs both this file and tsconfig.node.json.
+  "extends": "@roadhelp/config/tsconfig.web.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": ["src"]
+}

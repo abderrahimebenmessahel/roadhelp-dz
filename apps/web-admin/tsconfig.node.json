@@ -1,0 +1,12 @@
+{
+  // The build-tool program: vite.config.ts only.
+  // Extends the *web* preset rather than `@roadhelp/config/tsconfig.node.json` on purpose — that
+  // preset sets `types: ["node"]`, and this app has no Node-only dependency to satisfy it, so it
+  // would resolve `@types/node` out of the root of the monorepo by accident. The Vite config imports
+  // no Node built-in, so the browser preset is the correct, self-contained choice.
+  "extends": "@roadhelp/config/tsconfig.web.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": ["vite.config.ts"]
+}

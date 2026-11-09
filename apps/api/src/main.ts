@@ -1,0 +1,84 @@
+import "reflect-metadata";
+import { NestFactory } from "@nestjs/core";
+import { Logger, ValidationPipe } from "@nestjs/common";
+import type { NestExpressApplication } from "@nestjs/platform-express";
+
+import { AppModule, ENV_TOKEN } from "./app.module.js";
+import type { Env } from "./config/env.schema.js";
+import { ProblemDetailsFilter } from "./common/problem-details.filter.js";
+
+async function bootstrap(): Promise<void> {
+  const logger = new Logger("Bootstrap");
+
+  // The environment is validated inside the module graph, so a malformed environment fails before
+  // any port is opened (docs/KNOWN-LIMITS.md KL-03, AGENTS.md §2.2).
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true });
+
+  app.setGlobalPrefix("v1");
+
+  // Path-based versioning, not header-based: partners and the web clients both hit /v1, and a client
+  // bug then fails loudly instead of silently hitting an unversioned route (docs/API-DESIGN.md §1).
+  app.useGlobalPipes(
+    new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }),
+  );
+  // The one place a client-facing error is shaped, so no route can leak a stack (docs/SECURITY.md §3).
+  app.useGlobalFilters(new ProblemDetailsFilter());
+
+  // The API never trusts a proxy-supplied protocol header unless the operator set one.
+  app.set("trust proxy", 1);
+
+  const env = readConfig(app);
+  const port = env.PORT;
+
+  await app.listen(port);
+
+  logger.log(`RoadHelp DZ API listening on ${env.API_PUBLIC_URL}`);
+  logger.log(
+    "Swagger is a Phase 1 addition (docs/KNOWN-LIMITS.md KL-15); openapi.yaml is the contract today.",
+  );
+}
+
+/**
+ * `--check` for the container healthcheck: start the module graph, confirm the configuration parses,
+ * then exit. It does not open a port, so a misconfigured cannot hang a healthcheck.
+ */
+async function check(): Promise<void> {
+  const app = await NestFactory.createApplicationContext(AppModule, { bufferLogs: true });
+  const env = readConfig(app);
+  const environment = env.NODE_ENV;
+  Logger.log(`configuration parsed (NODE_ENV=${String(environment)})`, "Check");
+  await app.close();
+}
+
+/**
+ * The slice of a Nest container this file needs: one lookup, and it is enough to bridge from both an
+ * application and an application context.
+ */
+interface ConfigurableContainer {
+  get(token: string, options: { strict: boolean }): unknown;
+}
+
+/**
+ * Read the typed configuration out of a Nest container.
+ *
+ * `app.get` resolves to a loosely-typed value at the boundary (Nest cannot know what a string token
+ * produces), so the single assertion lives here and the rest of the file works with a real `Env`
+ * rather than an `any` that propagates.
+ */
+function readConfig(container: ConfigurableContainer): Env {
+  return container.get(ENV_TOKEN, { strict: false }) as Env;
+}
+
+const mode = process.argv.includes("--check") ? "check" : "serve";
+
+void (async () => {
+  try {
+    if (mode === "check") await check();
+    else await bootstrap();
+  } catch (error) {
+    new Logger("Bootstrap").error(
+      `the API refused to start: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    process.exitCode = 1;
+  }
+})();

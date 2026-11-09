@@ -1,0 +1,34 @@
+{
+  "name": "@roadhelp/worker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RoadHelp DZ worker (BullMQ). Runs everything slow, scheduled, retryable or external: offer timeouts, dispatch polling, retention purge, webhook delivery, demand heatmap, and the request simulator.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "start:prod": "node dist/main.js",
+    "dev": "tsc -p tsconfig.json --watch --preserveWatchOutput",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint . --max-warnings 0",
+    "test:unit": "vitest run --config src/vitest.config.ts",
+    "test:integration": "vitest run --config src/vitest.integration.config.ts",
+    "simulate": "node dist/simulate/cli.js"
+  },
+  "dependencies": {
+    "@nestjs/common": "10.4.15",
+    "@nestjs/core": "10.4.15",
+    "@roadhelp/shared": "workspace:*",
+    "bullmq": "5.28.1",
+    "ioredis": "5.4.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.1",
+    "zod": "3.23.8"
+  },
+  "devDependencies": {
+    "@roadhelp/config": "workspace:*",
+    "@types/node": "22.7.5",
+    "typescript": "5.6.3",
+    "vitest": "2.1.3"
+  }
+}

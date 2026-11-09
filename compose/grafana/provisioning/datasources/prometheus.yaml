@@ -1,0 +1,14 @@
+apiVersion: 1
+
+# Datasources are provisioned, not clicked. This file is read at Grafana start.
+datasources:
+  - name: prometheus
+    type: prometheus
+    uid: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      httpMethod: POST
+      timeInterval: 15s

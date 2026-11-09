@@ -1,0 +1,58 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+out/
+*.tsbuildinfo
+.turbo/
+
+# Test output
+coverage/
+playwright-report/
+test-results/
+blob-report/
+.playwright/
+
+# Environment: never commit real values. .env.example is the only committed file.
+.env
+.env.*
+!.env.example
+!.env.test
+
+# Docker volumes / local state
+.docker-data/
+postgres-data/
+redis-data/
+minio-data/
+osrm-data/
+
+# Maps: large generated artifacts, built by scripts/maps/*
+data/maps/
+*.pmtiles
+*.osrm*
+
+# Logs
+*.log
+logs/
+
+# Editor / OS
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vcode/extensions.json
+.DS_Store
+Thumbs.db
+
+# Secrets — belt and braces
+*.pem
+*.key
+*.p12
+service-account*.json
+
+# Expo / React Native build artifacts
+apps/mobile-provider/.expo/
+apps/mobile-provider/android/
+apps/mobile-provider/ios/

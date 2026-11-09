@@ -1,0 +1,88 @@
+// @ts-check
+import js from "@eslint/js";
+import tseslint from "typescript-eslint";
+import prettierConfig from "eslint-config-prettier";
+import importX from "eslint-plugin-import-x";
+// eslint-plugin-import-x exposes its rule set as the default CJS-interop export.
+const importRules = importX.default ?? importX;
+
+export default tseslint.config(
+  {
+    ignores: [
+      "**/node_modules/**",
+      "**/dist/**",
+      "**/build/**",
+      "**/coverage/**",
+      "**/.expo/**",
+      "apps/mobile-provider/**",
+      "openapi.yaml",
+      "pnpm-lock.yaml",
+    ],
+  },
+  js.configs.recommended,
+  ...tseslint.configs.recommendedTypeChecked,
+  prettierConfig,
+  {
+    name: "roadhelp/import-x",
+    plugins: { "import-x": importRules },
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    rules: {
+      // The constitution: no `any` in application code without a written justification.
+      "@typescript-eslint/no-explicit-any": "error",
+      "@typescript-eslint/no-floating-promises": "error",
+      "@typescript-eslint/await-thenable": "error",
+      "@typescript-eslint/no-misused-promises": "error",
+      // A deliberately unused parameter is named `_name`; the underscore is the signal, and it is
+      // honoured here so a Phase 2 contract parameter never needs a per-file disable.
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrors: "none" },
+      ],
+      "@typescript-eslint/consistent-type-imports": ["error", { prefer: "type-imports" }],
+      "@typescript-eslint/no-unnecessary-condition": "error",
+      eqeqeq: ["error", "always"],
+      "no-console": ["error", { allow: ["warn", "error"] }],
+      "object-shorthand": ["error", "always"],
+      "prefer-const": "error",
+      "import-x/no-cycle": ["error", { maxDepth: Infinity }],
+      "import-x/no-default-export": "off",
+    },
+  },
+  {
+    // Vitest config files sit beside each package's sources but are not part of the compiled program
+    // (they are outside tsconfig rootDir), so they get a default project instead of failing to be
+    // found by the project service.
+    name: "roadhelp/tooling-configs",
+    // Each app has a tsconfig.tools.json that covers its config files; it is resolved relative to the
+    // nearest package.json, which is where `pnpm --filter … run lint` runs from.
+    files: ["**/vitest.config.ts", "**/vitest.*.config.ts", "**/vite.config.ts"],
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        project: ["./tsconfig.json", "./tsconfig.tools.json"],
+      },
+    },
+  },
+  {
+    // Test files may use console and relaxed typing for fixtures.
+    files: ["**/*.spec.ts", "**/*.test.ts", "**/test-helpers/**"],
+    rules: {
+      "no-console": "off",
+      "@typescript-eslint/no-unsafe-assignment": "off",
+      "@typescript-eslint/no-unsafe-member-access": "off",
+    },
+  },
+  {
+    // Domain invariants: never allow a silent fallback that hides a state-machine violation.
+    files: ["packages/shared/src/**"],
+    rules: {
+      "@typescript-eslint/no-non-null-assertion": "error",
+      "@typescript-eslint/strict-boolean-expressions": ["error", { allowNullableBoolean: true }],
+    },
+  },
+);

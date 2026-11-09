@@ -1,0 +1,361 @@
+# RoadHelp DZ — public OpenAPI specification.
+#
+# This file is COMMITTED and is the source of truth for `packages/api-client` (ADR-0004). In Phase 1
+# it becomes generated from the NestJS decorators (`pnpm openapi:generate`) and CI fails on drift
+# (`pnpm openapi:check`). Until then this hand-written spec describes exactly what Phase 0 ships, and
+# nothing more — there is no spec-first fiction about endpoints that do not exist yet.
+#
+# Scope note (docs/SECURITY.md §3): admin routes are deliberately absent from the public spec.
+
+openapi: 3.1.0
+info:
+  title: RoadHelp DZ API
+  version: 0.1.0
+  description: |
+    Free, non-profit roadside-assistance platform for Algeria.
+
+    **Status: Phase 0.** Only the tariff quote, the diagnostic tree, and the health endpoints exist.
+    The request flow is Phase 3 and the partner API is Phase 6 (see `docs/ROADMAP.md`).
+
+    **Money:** all amounts are integer minor units with an explicit currency. The client never sends a
+    price; prices are computed server-side only (ADR-0010).
+  license:
+    name: UNLICENSED
+    description: No licence is granted yet. See docs/ADR/0014-deferred-licence-and-legal-form.md.
+
+servers:
+  - url: http://localhost:4000/v1
+    description: Local development
+  - url: https://api.roadhelp.dz/v1
+    description: Production (not yet deployed — Phase 7)
+
+tags:
+  - name: health
+    description: Liveness and readiness.
+  - name: tariffs
+    description: Price computation. Quotes only; confirmation freezes an immutable snapshot.
+  - name: diagnostic
+    description: The rule-based symptom tree that maps a driver's report to the right service.
+
+paths:
+  /health/live:
+    get:
+      tags: [health]
+      summary: Liveness probe
+      description: |
+        Returns 200 as soon as the process can serve. Deliberately contains no version or build
+        information, so it cannot be used to fingerprint the deployment (docs/SECURITY.md §5).
+      operationId: getHealthLive
+      security: []
+      responses:
+        "200":
+          description: The process is alive.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: live
+
+  /health/ready:
+    get:
+      tags: [health]
+      summary: Readiness probe
+      description: |
+        Reports whether the process should receive traffic. In Phase 0 it checks only what exists;
+        the PostGIS, Redis, OSRM and MinIO checks are Phase 1-2 and their absence is recorded in
+        `docs/KNOWN-LIMITS.md`.
+      operationId: getHealthReady
+      security: []
+      responses:
+        "200":
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ready
+                  checks:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, ok]
+                      properties:
+                        name: { type: string }
+                        ok: { type: boolean }
+                        detail: { type: string }
+
+  /tariffs/quote:
+    get:
+      tags: [tariffs]
+      summary: Compute a price quote
+      description: |
+        A **quote**, not a commitment. The authoritative price is frozen into an immutable
+        `priceSnapshot` when the customer confirms (Phase 3, ADR-0010).
+
+        The same formula runs for every caller, so this endpoint is also what the load test exercises.
+      operationId: quoteTariff
+      security: []
+      parameters:
+        - name: distanceMeters
+          in: query
+          required: true
+          description: Routing distance in metres. Straight-line distance is only used as a degraded fallback.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000000
+        - name: vehicleClass
+          in: query
+          required: true
+          schema:
+            $ref: "#/components/schemas/VehicleClass"
+        - name: localHour
+          in: query
+          required: false
+          description: Local Algerian hour (0-23) for the night surcharge window. Omit to neutralise the surcharge.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 23
+      responses:
+        "200":
+          description: The computed quote.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceResult"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /diagnostic/questions:
+    get:
+      tags: [diagnostic]
+      summary: The symptom questions
+      description: Returns the ordered question tree. No authentication, no network beyond this call.
+      operationId: getDiagnosticQuestions
+      security: []
+      responses:
+        "200":
+          description: The questions, in asking order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DiagnosticQuestion"
+
+  /diagnostic:
+    post:
+      tags: [diagnostic]
+      summary: Map symptoms to the right service
+      description: |
+        The rule tree answers "what does this driver actually need" — a flat tyre goes to a
+        vulcanisateur, not a tow truck. A future vision/LLM provider would be registered behind the
+        same interface and stays disabled until it is proven safe and affordable.
+      operationId: postDiagnosis
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [symptoms]
+              properties:
+                symptoms:
+                  type: array
+                  maxItems: 20
+                  items: { type: string, maxLength: 64 }
+      responses:
+        "200":
+          description: The diagnosis.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DiagnosisResult"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+
+components:
+  schemas:
+    Currency:
+      type: string
+      description: ISO 4217. Algeria uses DZD.
+      const: DZD
+
+    VehicleClass:
+      type: string
+      description: |
+        Algeria's common vehicle fleet, ordered from smallest to largest. `POIDS_LOURD` is the heavy
+        class that a flatbed tow truck carries.
+      enum:
+        - MOTORBIKE
+        - CITADINE
+        - BERLINE
+        - SUV_4X4
+        - UTILITAIRE
+        - POIDS_LOURD
+
+    ProblemType:
+      type: string
+      enum:
+        - FLAT_TYRE
+        - BATTERY_DEAD
+        - OUT_OF_FUEL
+        - ACCIDENT
+        - ENGINE
+        - LOCKED_OUT
+        - UNKNOWN
+        - OTHER
+
+    Money:
+      type: object
+      description: An amount of money. `amountMinor` is integer minor units; never a float.
+      required: [amountMinor, currency]
+      properties:
+        amountMinor: { type: integer, minimum: 0 }
+        currency: { $ref: "#/components/schemas/Currency" }
+
+    Surcharge:
+      type: object
+      required: [code, basisMinor, rateBp, amountMinor]
+      properties:
+        code:
+          type: string
+          enum: [NIGHT, REMOTE]
+        basisMinor: { type: integer, minimum: 0 }
+        rateBp:
+          type: integer
+          minimum: 0
+          description: Basis points; 10000 = 100%.
+        amountMinor: { type: integer, minimum: 0 }
+        labelKey:
+          type: string
+          description: An i18n message key from `@roadhelp/shared`. Never a sentence — the client owns the wording.
+
+    PriceResult:
+      type: object
+      description: |
+        A full price breakdown. The order of operations is fixed and documented so any dispute can be
+        replayed from the same integers (ADR-0010 §4).
+      required:
+        - tariffId
+        - tariffVersion
+        - currency
+        - distanceMeters
+        - billableKm
+        - baseFareMinor
+        - distanceFareMinor
+        - vehicleMultiplierBp
+        - subtotalMinor
+        - surcharges
+        - minFareApplied
+        - capApplied
+        - total
+      properties:
+        tariffId: { type: string, format: uuid }
+        tariffVersion: { type: integer, minimum: 1 }
+        currency: { $ref: "#/components/schemas/Currency" }
+        distanceMeters: { type: integer, minimum: 0 }
+        billableKm:
+          type: integer
+          minimum: 0
+          description: Any part of a kilometre counts as a whole one.
+        baseFareMinor: { type: integer, minimum: 0 }
+        distanceFareMinor: { type: integer, minimum: 0 }
+        vehicleMultiplierBp: { type: integer, minimum: 1 }
+        subtotalMinor: { type: integer, minimum: 0 }
+        surcharges:
+          type: array
+          items: { $ref: "#/components/schemas/Surcharge" }
+        minFareApplied:
+          type: boolean
+          description: True when the minimum-fare floor, not the computed fare, set the total.
+        capApplied:
+          type: boolean
+          description: True when the hard cap limited the total. Surfaced, never silently clamped.
+        total: { $ref: "#/components/schemas/Money" }
+
+    DiagnosticQuestion:
+      type: object
+      required: [id, labelKey, options]
+      properties:
+        id: { type: string }
+        labelKey: { type: string }
+        options:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [value, labelKey]
+            properties:
+              value: { type: string }
+              labelKey: { type: string }
+
+    DiagnosisResult:
+      type: object
+      required: [problemType, serviceType, confidence, ruleId, followUpQuestionId]
+      properties:
+        problemType: { $ref: "#/components/schemas/ProblemType" }
+        serviceType:
+          type: string
+          enum: [TOW_TO_DESTINATION, JUMP_START, TYRE_CHANGE, FUEL_DELIVERY, MOBILE_MECHANIC_ON_SITE]
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        ruleId:
+          type: string
+          description: The rule that matched, so a wrong recommendation can be traced and corrected.
+        followUpQuestionId:
+          type: [string, "null"]
+          description: The next question to ask, or null when the diagnosis is unambiguous.
+
+    ProblemDetails:
+      type: object
+      description: RFC 7807 problem details (docs/API-DESIGN.md §1).
+      required: [type, title, status, code, requestId]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail:
+          type: string
+          description: Human-readable. Never contains a stack trace, SQL, or an internal id.
+        code:
+          type: string
+          description: |
+            A stable machine-readable code from `@roadhelp/shared`'s `ERROR_CODES`. Clients switch on
+            this, never on `detail`.
+        requestId: { type: string }
+
+  responses:
+    ProblemDetails:
+      description: An error, in RFC 7807 form.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Short-lived access tokens from `POST /v1/auth/otp/verify` (Phase 1, ADR-0007). No endpoint in
+        Phase 0 requires authentication, because the request flow does not exist yet.

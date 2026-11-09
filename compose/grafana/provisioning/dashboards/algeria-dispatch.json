@@ -1,0 +1,89 @@
+{
+  "__comment": "Grafana dashboard for RoadHelp DZ. Dashboards are provisioned from this file, never clicked into existence (compose/README.md). Panel titles describe what is measured; there are no fabricated target lines.",
+  "uid": "roadhelp-dispatch",
+  "title": "RoadHelp DZ — Dispatch",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "15s",
+  "tags": ["roadhelp", "dispatch"],
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Dispatch: offers sent per minute",
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 0 },
+      "description": "Offer dispatch rate. A flat line while requests exist means the poller is stuck.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "rate(roadhelp_dispatch_offers_total[5m]) * 60"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Offer acceptance rate",
+      "gridPos": { "h": 6, "w": 8, "x": 8, "y": 0 },
+      "description": "Accepted / offered. The single number that says whether the matching works.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "sum(rate(roadhelp_offers_accepted_total[15m])) / clamp_min(sum(rate(roadhelp_dispatch_offers_total[15m])), 0.001)"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 1 } }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Offer timeouts (decline + no answer)",
+      "gridPos": { "h": 6, "w": 8, "x": 16, "y": 0 },
+      "description": "A rate that keeps rising means the timeout is too short or the ranking is wrong.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "rate(roadhelp_offers_expired_total[5m])"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Price-cap hits",
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 6 },
+      "description": "ADR-0010: the hard cap is surfaced as a metric, never silently clamped. A rising number means the tariff is mispriced for long distances.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "rate(roadhelp_tariff_cap_applied_total[15m])"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "HTTP 5xx by route",
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 6 },
+      "description": "Any sustained value here is an incident, not noise.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "sum by (route, status) (rate(roadhelp_http_errors_total[5m]))"
+        }
+      ]
+    }
+  ],
+  "templating": { "list": [] }
+}

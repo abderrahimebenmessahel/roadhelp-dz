@@ -1,0 +1,10 @@
+node_modules/
+dist/
+build/
+coverage/
+.pnpm-store/
+apps/mobile-provider/
+pnpm-lock.yaml
+openapi.yaml
+docs/ADR/README.md
+**/*.min.*

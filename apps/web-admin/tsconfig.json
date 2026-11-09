@@ -1,0 +1,10 @@
+{
+  // The project ESLint resolves type information from (eslint.config.mjs uses `projectService`).
+  // It covers every lintable file in the app — `src` and `vite.config.ts` — so no file is left
+  // without type info. `tsc --noEmit` on this file is also a valid whole-app typecheck.
+  "extends": "@roadhelp/config/tsconfig.web.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": ["src", "vite.config.ts"]
+}

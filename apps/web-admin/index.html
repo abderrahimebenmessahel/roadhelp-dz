@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fr" dir="ltr">
+  <head>
+    <meta charset="UTF-8" />
+    <!--
+      The admin dashboard is French-first: its operators are Algerian office staff and partner
+      reviewers, and the review workflow (documents, dispute evidence, audit entries) is written in
+      French. The customer app is the Arabic-first one; this document element is the one that decides
+      the first paint, and RtlProvider keeps it in sync from React.
+    -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0f766e" />
+    <title>RoadHelp DZ — Administration</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <!--
+      The module entry. `type="module"` is what makes it deferred (it runs after the document is
+      parsed, so #root exists) and what makes it a no-op where ES modules are unsupported — in that
+      case the <noscript> block above is the fallback an operator reads.
+    -->
+    <script type="module" src="/src/main.tsx"></script>
+    <noscript>
+      <p style="font-family: system-ui, sans-serif">
+        Le tableau de bord RoadHelp DZ nécessite JavaScript. Il ne contient encore aucune action
+        critique : la vérification des prestataires et la carte en direct arrivent en Phase 5.
+      </p>
+    </noscript>
+  </body>
+</html>

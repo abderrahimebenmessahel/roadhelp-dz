@@ -1,0 +1,18 @@
+{
+  // Node16 module resolution so the ESM-only @roadhelp/shared can be consumed from this package,
+  // which has no `"type": "module"` — exactly the same constraint as apps/api, and documented there.
+  "extends": "@roadhelp/config/tsconfig.base.json",
+  "compilerOptions": {
+    "module": "node16",
+    "moduleResolution": "node16",
+    "verbatimModuleSyntax": false,
+    "rootDir": "src",
+    "outDir": "dist",
+    "declaration": false,
+    "sourceMap": true,
+    "noEmit": false,
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules", "dist"]
+}

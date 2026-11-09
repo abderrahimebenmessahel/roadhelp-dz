@@ -1,0 +1,390 @@
+# RoadHelp DZ — the whole stack with ONE command: `pnpm infra:up` (or `docker compose -f
+# compose/docker-compose.yml --env-file .env up -d`).
+#
+# Everything here is an official image or a local build. No paid account, no cloud dependency, no
+# network egress beyond pulling images and the Geofabrik extract (ADR-0005).
+#
+# Ports are bound to 127.0.0.1 on purpose: this is a development stack and it must not be exposed.
+# Healthchecks are meaningful, not decorative — `pnpm infra:seed` waits on `api` being healthy.
+
+name: roadhelp-dz
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+volumes:
+  postgres-data:
+  redis-data:
+  minio-data:
+  prometheus-data:
+  grafana-data:
+  osrm-data:
+  tiles-data:
+
+networks:
+  roadhelp:
+    driver: bridge
+
+services:
+  # ----------------------------------------------------------------------------
+  # Data
+  # ----------------------------------------------------------------------------
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: roadhelp-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-roadhelp}
+      POSTGRES_USER: ${POSTGRES_USER:-roadhelp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
+      # Deterministic collation so spatial index names are reproducible across environments.
+      POSTGRES_INITDB_ARGS: "--locale=C.UTF-8 --encoding=UTF8"
+    command:
+      - postgres
+      - -c
+      - max_connections=200
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=128MB
+      - -c
+      # The dispatch query is time-bounded; never let a runaway plan hold the pool.
+      - -c
+      - statement_timeout=15s
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-roadhelp} -d $${POSTGRES_DB:-roadhelp}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    networks: [roadhelp]
+    logging: *default-logging
+
+  redis:
+    image: redis:7-alpine
+    container_name: roadhelp-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 512mb
+      # BullMQ needs a no-eviction policy: losing a queued job silently is the failure we fear most.
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [roadhelp]
+    logging: *default-logging
+
+  minio:
+    image: minio/minio:RELEASE.2024-11-07T00-52-20Z
+    container_name: roadhelp-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-roadhelp}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-change-me-local-only}
+    ports:
+      - "127.0.0.1:9000:9000" # S3 API
+      - "127.0.0.1:9001:9001" # console, for a human to inspect documents
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [roadhelp]
+    logging: *default-logging
+
+  # Creates the bucket on first boot so the storage adapter has something to write to.
+  # Idempotent: re-runs are no-ops.
+  minio-init:
+    image: minio/mc:RELEASE.2024-11-05T00-27:52Z
+    container_name: roadhelp-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mc alias set local http://minio:9000 "$${S3_ACCESS_KEY:-roadhelp}" "$${S3_SECRET_KEY:-change-me-local-only}"
+        mc mb --ignore-existing local/"$${S3_BUCKET:-roadhelp-documents}"
+        # Documents are private by default; access is only via short-lived pre-signed URLs.
+        mc anonymous set none local/"$${S3_BUCKET:-roadhelp-documents}"
+        echo "minio bucket ready"
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-roadhelp}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-change-me-local-only}
+      S3_BUCKET: ${S3_BUCKET:-roadhelp-documents}
+    networks: [roadhelp]
+    logging: *default-logging
+
+  # ----------------------------------------------------------------------------
+  # Maps — self-hosted routing and reverse geocoding (ADR-0011)
+  # ----------------------------------------------------------------------------
+  # The OSRM graph is built by `pnpm maps:osrm` from the Geofabrik Algeria extract, NOT committed
+  # (see .gitignore). Until it exists this service stays unhealthy and every routing call fails
+  # loudly, which is the documented degraded path — never the public OSRM demo server.
+  osrm:
+    image: osrm/osrm-backend:v5.27.1
+    container_name: roadhelp-osrm
+    restart: "no"
+    command: ["/bin/sh", "-c", "sleep infinity"]
+    volumes:
+      - osrm-data:/data
+    ports:
+      - "127.0.0.1:5000:5000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5000/nearest/v1/driving/3.05,36.74"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 3600s
+    networks: [roadhelp]
+    logging: *default-logging
+
+  # Self-hosted Nominatim for reverse geocoding. Public Nominatim is development-only.
+  nominatim:
+    image: mediagis/nominatim:4.4
+    container_name: roadhelp-nominatim
+    restart: "no"
+    command: ["/bin/sh", "-c", "sleep infinity"]
+    environment:
+      PBF_URL: ${NOMINATIM_PBF_URL:-https://download.geofabrik.de/africa/algeria-latest.osm.pbf}
+      PBF_PATH: /nominatim/data/algeria.osm.pbf
+      NOMINATIM_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
+    volumes:
+      - tiles-data:/nominatim/data
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/status"]
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 3600s
+    networks: [roadhelp]
+    logging: *default-logging
+
+  # Static tile server for the PMTiles the customer PWA caches per region (ADR-0011).
+  tileserver:
+    image: protomaps/compress:main
+    container_name: roadhelp-tileserver
+    restart: unless-stopped
+    command: ["/bin/sh", "-c", "sleep infinity"]
+    volumes:
+      - tiles-data:/data
+    ports:
+      - "127.0.0.1:8081:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/tiles/algeria.json"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 3600s
+    networks: [roadhelp]
+    logging: *default-logging
+
+  # ----------------------------------------------------------------------------
+  # Applications
+  # ----------------------------------------------------------------------------
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    container_name: roadhelp-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      S3_ENDPOINT: http://minio:9000
+      OSRM_BASE_URL: http://osrm:5000
+      NOMINATIM_BASE_URL: http://nominatim:8080
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:4000:4000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4000/v1/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+    networks: [roadhelp]
+    logging: *default-logging
+
+  worker:
+    build:
+      context: ..
+      dockerfile: apps/worker/Dockerfile
+    container_name: roadhelp-worker
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_URL: redis://redis:6379/0
+      S3_ENDPOINT: http://minio:9000
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      # The worker exposes no HTTP port in Phase 0; `--check` is a subcommand placeholder that
+      # becomes a real health probe when the worker gains an HTTP server in Phase 2.
+      test: ["CMD", "node", "dist/main.js", "--check"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks: [roadhelp]
+    logging: *default-logging
+
+  web-customer:
+    build:
+      context: ..
+      dockerfile: apps/web-customer/Dockerfile
+    container_name: roadhelp-web-customer
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:5173:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [roadhelp]
+    logging: *default-logging
+
+  web-admin:
+    build:
+      context: ..
+      dockerfile: apps/web-admin/Dockerfile
+    container_name: roadhelp-web-admin
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:5174:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks: [roadhelp]
+    logging: *default-logging
+
+  # ----------------------------------------------------------------------------
+  # Observability
+  # ----------------------------------------------------------------------------
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.16.0
+    container_name: roadhelp-postgres-exporter
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: postgresql://${POSTGRES_USER:-roadhelp}:${POSTGRES_PASSWORD:-change-me-local-only}@postgres:5432/${POSTGRES_DB:-roadhelp}?sslmode=disable
+      PG_EXPORTER_DISABLE_DEFAULT_METRICS: "false"
+    depends_on:
+      postgres: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:9187:9187"
+    networks: [roadhelp]
+    logging: *default-logging
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.66.0-alpine
+    container_name: roadhelp-redis-exporter
+    restart: unless-stopped
+    environment:
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    depends_on:
+      redis: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:9121:9121"
+    networks: [roadhelp]
+    logging: *default-logging
+
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    container_name: roadhelp-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks: [roadhelp]
+    logging: *default-logging
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: roadhelp-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-change-me-local-only}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_ROOT_URL: http://localhost:3001
+      # Provisioned datasources and dashboards are read from the repo, not clicked into existence.
+      GF_PATHS_PROVISIONING: /etc/grafana/provisioning
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      - prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks: [roadhelp]
+    logging: *default-logging

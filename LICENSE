@@ -1,0 +1,17 @@
+# RoadHelp DZ (نجدة الطريق) — NO LICENCE IS GRANTED
+
+Copyright (c) the project owner. All rights reserved.
+
+No permission is granted to any person to use, copy, modify, merge, publish, distribute,
+sublicense, or sell copies of this software, in whole or in part, in any form.
+
+The licence terms for this repository are **deliberately undecided**. This file is a
+placeholder and contains no licence text on purpose; no licence is asserted anywhere in
+this repository. The decision is tracked in
+[`docs/ADR/0014-deferred-licence-and-legal-form.md`](docs/ADR/0014-deferred-licence-and-legal-form.md).
+
+A strong-copyleft licence would constrain what a corporate partner may do with the code and
+would therefore weaken the negotiating position with such a partner. It must not be chosen
+without the owner's explicit instruction. The owner decides, with counsel.
+
+Until the owner decides and replaces this file, **this repository must not be distributed.**
