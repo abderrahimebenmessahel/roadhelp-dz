@@ -1,11 +1,19 @@
 {
   // Node16 module resolution so the ESM-only @roadhelp/shared can be consumed from this package,
-  // which has no `"type": "module"` — exactly the same constraint as apps/api, and documented there.
+  // which declares "type": "module" — exactly the same constraint as apps/api, and documented there.
+  //
+  // `experimentalDecorators` and `emitDecoratorMetadata` are REQUIRED and were the cause of a real
+  // bug: without them Nest cannot read constructor parameter types, so `QueueRegistry`'s injected
+  // `RedisConnection` arrived as `undefined` and the worker died with "Cannot read properties of
+  // undefined (reading 'probe')" — which the top-level catch swallowed, exiting 1 with no output.
   "extends": "@roadhelp/config/tsconfig.base.json",
   "compilerOptions": {
     "module": "node16",
     "moduleResolution": "node16",
     "verbatimModuleSyntax": false,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "strictPropertyInitialization": false,
     "rootDir": "src",
     "outDir": "dist",
     "declaration": false,

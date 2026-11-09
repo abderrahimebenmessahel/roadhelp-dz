@@ -23,7 +23,8 @@ COPY packages/shared packages/shared
 COPY packages/ui packages/ui
 COPY packages/api-client packages/api-client
 COPY apps/web-customer apps/web-customer
-RUN pnpm --filter @roadhelp/shared run build:lib 2>/dev/null || true
+# Shared must be built first: its package.json "exports" points at dist/, so Vite cannot resolve it.
+RUN pnpm --filter @roadhelp/shared run build
 RUN pnpm --filter @roadhelp/web-customer run build
 
 # ---- runtime ----

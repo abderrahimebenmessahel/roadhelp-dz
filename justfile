@@ -1,7 +1,7 @@
 # RoadHelp DZ — same commands as the Makefile, for `just` users.
 # `just` is a simpler command runner (https://github.com/casey/just). Optional.
 
-compose := "docker compose -f compose/docker-compose.yml --env-file .env"
+compose := "bash scripts/verify/compose-command.sh"
 
 setup: install infra-up db-migrate db-seed
     echo "Ready. Run 'just verify' to check everything."
@@ -25,6 +25,10 @@ infra-up:
 
 infra-down:
     {{compose}} down
+
+infra-reset:
+    {{compose}} down -v
+    {{compose}} up -d
 
 infra-logs:
     {{compose}} logs -f

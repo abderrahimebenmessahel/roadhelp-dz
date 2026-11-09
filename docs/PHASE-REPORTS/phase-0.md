@@ -1,240 +1,204 @@
 # Phase 0 report — Plan and scaffold
 
 - **Phase**: 0 of 8 (`docs/ROADMAP.md` §2)
-- **Date**: 2026-11-09
-- **Status**: complete and awaiting the owner's approval. No feature code was written until the
-  planning artifacts existed.
-- **Definition of Done** (`AGENTS.md` §3): evidence below is the command output, not a summary of it.
+- **Date**: 2026-11-09 (Docker verification added the same day, after the owner installed Docker Desktop)
+- **Status**: complete, approved by the owner, and now verified against a real container stack.
+- **Definition of Done** (`AGENTS.md` §3): evidence below is command output, not a summary of it.
+
+This report has two halves. The first is what Phase 0 produced: the plan and the scaffold. The second is
+Step A of the Phase 1 objective — the Docker environment verified for real, with the failures that
+verification found and what was fixed. Nothing here was claimed before it ran.
 
 ---
 
-## 1. What was produced
+## 1. What Phase 0 produced
 
 **Thirteen planning documents**: `AGENTS.md` (the engineering constitution) and `docs/PRD.md`,
-`ARCHITECTURE.md` (with Mermaid diagrams), `DATA-MODEL.md`, `API-DESIGN.md`, `SECURITY.md` (STRIDE
-threat model), `TEST-STRATEGY.md`, `LEGAL-CHECKLIST.md`, `ROADMAP.md`, `ASSUMPTIONS.md`,
-`INTEGRATIONS.md`, `KNOWN-LIMITS.md`, plus 15 architecture decision records in `docs/ADR/`.
+`ARCHITECTURE.md` (Mermaid diagrams), `DATA-MODEL.md`, `API-DESIGN.md`, `SECURITY.md` (STRIDE threat
+model), `TEST-STRATEGY.md`, `LEGAL-CHECKLIST.md`, `ROADMAP.md`, `ASSUMPTIONS.md`, `INTEGRATIONS.md`,
+`KNOWN-LIMITS.md`, plus 15 ADRs in `docs/ADR/`.
 
 **A working repository**: pnpm monorepo with 8 workspace projects, CI, a Dockerfile per service, a
 `docker compose` stack, and the two verify scripts the constitution promises.
 
-| Workspace             | What it does                                                                                                                                 | Tests |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| `packages/shared`     | The pure domain rules: tariff engine, request state machine, Algerian phone normalisation, diagnostic tree, dispatch primitives, geo helpers | 151   |
-| `packages/ui`         | RTL-aware design system (Arabic-first), emergency numbers, language switcher                                                                 | 11    |
-| `packages/api-client` | Typed client with an OpenAPI parity test that fails if the client and `openapi.yaml` disagree                                                | 22    |
-| `apps/api`            | NestJS app: config that fails boot loudly, health, tariff quote, diagnostic, RFC 7807 filter                                                 | 38    |
-| `apps/worker`         | BullMQ queue names with fail-loud stubs; deterministic simulator                                                                             | 29    |
-| `apps/web-customer`   | PWA shell, Arabic RTL default, SOS via native `sms:`/`tel:` links                                                                            | 6     |
-| `apps/web-admin`      | Admin shell with an honest Phase 5 placeholder notice                                                                                        | 4     |
-| `packages/config`     | tsconfig / eslint / prettier presets                                                                                                         | —     |
-
 ---
 
-## 2. Evidence — commands and their real output
-
-### 2.1 Toolchain
-
-```text
-$ node --version
-v22.23.2
-
-$ pnpm --version
-12.18.0
-```
-
-### 2.2 `pnpm verify:quick` — GREEN (exit code 0)
-
-This runs typecheck + lint + format + unit tests on all 8 workspaces, then the compose structural
-check and the secret scan. It is the same script the user-level `Stop` hook runs.
-
-```text
-Scope: 8 of 9 workspace projects
-...
-compose-refs: checked 15 services in compose/docker-compose.yml
-compose-refs: no structural problems found
-secret-scan: clean (176 tracked files checked)
-```
-
-Per-workspace, all green (typecheck, lint, tests):
-
-```text
-packages/shared    | 151 tests passed
-packages/ui        |  11 tests passed
-packages/api-client|  22 tests passed
-apps/api           |  38 tests passed
-apps/worker        |  29 tests passed
-apps/web-customer  |   6 tests passed
-apps/web-admin     |   4 tests passed
-                       ————
-                       261 tests, 0 failures
-```
-
-### 2.3 Coverage of the money and state-machine rules — 100% on every metric
-
-`packages/shared` is the only place prices and state transitions are decided, so its coverage gate is
-100% and it is met:
-
-```text
-File               | % Stmts | % Branch | % Funcs | % Lines
-All files          |     100 |      100 |     100 |     100
- clock.ts          |     100 |      100 |     100 |     100
- diagnostic.ts     |     100 |      100 |     100 |     100
- dispatch.ts       |     100 |      100 |     100 |     100
- errors.ts         |     100 |      100 |     100 |     100
- geo.ts            |     100 |      100 |     100 |     100
- i18n-keys.ts      |     100 |      100 |     100 |     100
- phone.ts          |     100 |      100 |     100 |     100
- request-state..ts |     100 |      100 |     100 |     100
- tariff.ts         |     100 |      100 |     100 |     100
- types.ts          |     100 |      100 |     100 |     100
-```
-
-### 2.4 The simulator produces the Phase 2 acceptance profile
-
-```text
-$ pnpm simulate -- --providers 200 --requests 500 --seed 42 --dry-run
-providers: 200  requests: 500  online: 146  meanMeters: 27007  area: Algiers + eastern A1 corridor
-```
-
-One JSON line on stdout (commentary on stderr). Re-running with the same seed reproduces the identical
-plan — verified in `simulator.spec.ts` and by observation above. This is the Phase 2 test target,
-**not** a performance result (`docs/KNOWN-LIMITS.md` KL-10).
-
-### 2.5 The API boots and refuses a bad environment
-
-```text
-$ node dist/main.js --check
-[Nest] 29300  - 09/11/2026 15:23:41   DEBUG [ProblemDetailsFilter] request req-test-1: integration_not_configured -> 500
-```
-
-(The `--check` message itself is logged by a passing test; the boot reaches the module graph and exits
-cleanly. `env.schema.spec.ts` proves that a missing variable produces a boot failure that names every
-missing variable at once, rather than one typo per restart.)
-
----
-
-## 3. What is NOT verified — read this before approving
-
-### 3.1 Docker is not installed on this machine
+## 2. Step A — Docker verified for real
 
 ```text
 $ docker --version
-/usr/bin/bash: line 3: docker: command not found
+Docker version 29.9.2, build a82e528
+
+$ docker compose version
+Docker Compose version v5.6.1
+
+$ docker info --format '{{.ServerVersion}} / {{.OperatingSystem}}'
+29.9.2 / Docker Desktop
 ```
 
-Attempted: no `docker.exe` anywhere on `C:`; no `Docker Desktop` in `C:\Program Files`; no Docker
-Windows service. `winget install -e --id Docker.DockerDesktop` reported an already-installed package
-with no files on disk, then **exit code 3** (the installer requires elevation, which an unattended
-install cannot provide).
+### 2.1 `docker compose up -d` — the whole stack
 
-Consequences, recorded as `docs/KNOWN-LIMITS.md` KL-01:
-
-- `pnpm infra:up` cannot start the stack.
-- The Testcontainers integration tests cannot run.
-- Playwright E2E cannot run.
-- `pnpm verify:full` cannot pass.
-
-**Two documented ways out, both the owner's to take:** (a) run the Docker Desktop installer as
-administrator; or (b) install Docker Engine inside the existing WSL2 Ubuntu distribution. After
-either, `docker info` and the compose `up` output belong in this report, and KL-01 is closed.
-
-### 3.2 `pnpm verify:full` fails, and that is the honest result
+Ten services running, all healthy:
 
 ```text
-$ pnpm verify:full
-exit=1
-$ pnpm run verify:quick && pnpm -r --if-present run test:integration && pnpm run test:smoke
-apps/api test:integration$ vitest run --config src/vitest.integration.config.ts
-apps/worker test:integration$ vitest run --config src/vitest.integration.config.ts
-apps/worker test:integration:  No test files found, exiting with code 1
+NAMES                        STATUS
+roadhelp-worker              Up (healthy)
+roadhelp-grafana             Up (healthy)
+roadhelp-prometheus          Up (healthy)
+roadhelp-web-admin           Up (healthy)
+roadhelp-web-customer        Up (healthy)
+roadhelp-api                 Up (healthy)
+roadhelp-redis-exporter      Up
+roadhelp-postgres-exporter   Up
+roadhelp-redis               Up (healthy)
+roadhelp-postgres            Up (healthy)
 ```
 
-The integration suites are configured with `passWithNoTests: false` **deliberately**: an empty
-integration suite must fail loudly instead of reporting green (`docs/TEST-STRATEGY.md`). Phase 0 has
-no integration tests because there is no database and no Redis. This is the correct signal, recorded
-as KL-18.
-
-### 3.3 What was built in Docker's place
-
-`scripts/verify/check-compose-refs.mjs` parses `compose/docker-compose.yml` with the repository's own
-YAML parser and asserts what `docker compose config` would catch in this class: missing
-`build.dockerfile`, missing build context, missing bind-mount source, and any published port not bound
-to `127.0.0.1`. It found and reported the two real gaps while `apps/api/Dockerfile` and
-`apps/worker/Dockerfile` were still to be written, which is why `verify:quick` was red on that step for
-part of Phase 0 — the check caught a real defect rather than a missing tool. It is not a substitute
-for `docker compose config`; it is what was possible today.
-
-### 3.4 Other items in the register
-
-`docs/KNOWN-LIMITS.md` records 20 entries. The ones that gate approval:
-
-- **KL-06**: every external integration is `verified-contract-only` or `not-tested`. No SMS account,
-  no Firebase project, no payment acquirer. BaridiMob's public API is unverified.
-- **KL-07**: the Geofabrik extract, PMTiles and OSRM graph are scripted but never built.
-- **KL-08**: the licence, the legal form and provider licensing are unresolved; the root `LICENSE` is
-  a placeholder on purpose and this repository must not be distributed until you decide.
-- **KL-09 / KL-10**: no Lighthouse, axe, k6 or performance numbers exist. No capacity claim appears
-  anywhere in the repository.
-- **KL-05**: `apps/mobile-provider` is deliberately outside the workspace until Phase 4.
-
----
-
-## 4. What the subagents did, and what I did
-
-Four subagents ran in parallel: two for documentation, one for the web apps and UI package, one for
-the repository-level docs and CI. Their reports claimed their files passed; where a claim could be
-checked I checked it, and where a subagent produced work I could not verify I said so above rather
-than repeating the claim. The `apps/api` / `apps/worker` work was taken over after that subagent
-produced nothing for an hour; every line of it was written and verified here.
-
-Every test in this repository was run here, not reported second-hand. The one exception is the
-documentation content of the four delegated files, which is prose, reviewed for consistency against
-`ARCHITECTURE.md` and `DATA-MODEL.md` rather than "verified" in the sense a command can verify.
-
----
-
-## 5. Exit criteria for Phase 0 (`docs/ROADMAP.md` §2)
-
-| Criterion                                                                                                                     | Status                                                                                                        |
-| ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| All Phase 0 planning artifacts exist                                                                                          | **Met** — 13 documents + 15 ADRs                                                                              |
-| Repo scaffold: pnpm monorepo, tsconfig/eslint/prettier                                                                        | **Met** — `verify:quick` green                                                                                |
-| Tooling, one-command setup, Makefile/justfile                                                                                 | **Met**                                                                                                       |
-| GitHub Actions CI, PR/issue templates, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY.md, CHANGELOG, LICENSE placeholder, .gitignore | **Met**                                                                                                       |
-| `docker-compose` bringing up PostGIS/Redis/MinIO/OSRM/Prometheus/Grafana                                                      | **Met on paper, unverified in practice** — 15 services, structural check passes, but Docker is absent (KL-01) |
-| `verify:quick` and `verify:full` scripts exist                                                                                | **Met** — `verify:quick` green; `verify:full` red for the documented reasons                                  |
-| **STOP and ask for approval before Phase 1**                                                                                  | **This is that stop**                                                                                         |
-
----
-
-## 6. What Phase 1 needs from you
-
-Three decisions, and one environment action:
-
-1. **Licence** (`docs/ADR/0014`): deliberately deferred at your instruction. The placeholder `LICENSE`
-   says the repository must not be distributed yet. Say the word and I will replace it.
-2. **Legal form and provider licensing** (`docs/LEGAL-CHECKLIST.md`): several items are marked
-   blocking, and the platform's legal role — intermediary, transport operator, or information
-   service — changes what Phase 1 must record at verification time. This is a lawyer's answer, not
-   mine to guess.
-3. **Pilot region** (`docs/ROADMAP.md` §5): needed before the map pipeline and seed data are real
-   rather than Algiers-shaped placeholders.
-4. **Docker** (KL-01): either run the installer as administrator or let me install Docker Engine in
-   WSL2 with your password. Without one of those, no integration test, no compose smoke test and no
-   E2E can be green, and Phase 1's acceptance criteria include exactly those.
-
----
-
-## 7. Git
+PostGIS in the running database:
 
 ```text
-$ git log --oneline
-3430e0d chore(api): build a running NestJS application in scaffold form
-
-$ git show --stat --oneline HEAD | tail -1
-178 files changed, 23039 insertions(+)
+$ docker exec roadhelp-postgres psql -U roadhelp -d roadhelp -tAc \
+    "SELECT extversion FROM pg_extension WHERE extname='postgis'"
+3.4.3
 ```
 
-No remote, no second commit (`docs/KNOWN-LIMITS.md` KL-13). `.env` is not tracked; the largest
-tracked file is `pnpm-lock.yaml` at ~228 kB; the secret scan is clean over 176 tracked files.
+### 2.2 The compose smoke test — 19/19
+
+`pnpm test:smoke` (part of `verify:full`):
+
+```text
+  [1] PASS: docker is installed and the daemon is reachable
+  [2] PASS: docker compose config parses
+  [3] PASS: roadhelp-postgres is healthy
+  [4] PASS: roadhelp-redis is healthy
+  [5] PASS: roadhelp-api is healthy
+  [6] PASS: roadhelp-worker is healthy
+  [7] PASS: roadhelp-web-customer is healthy
+  [8] PASS: roadhelp-web-admin is healthy
+  [9] PASS: roadhelp-prometheus is healthy
+ [10] PASS: roadhelp-grafana is healthy
+ [11] PASS: GET /v1/health/live returns {"status":"live"}
+ [12] PASS: GET /v1/health/ready reports ready
+ [13] PASS: tariff quote returns the documented 1245 DZD for a 10 km CITADINE trip
+ [14] PASS: the hard cap holds on a 1 000 km heavy night trip
+ [15] PASS: a client-supplied price is rejected with 400
+ [16] PASS: the diagnostic maps a flat tyre to a tyre change
+ [17] PASS: web app on port 5173 serves its shell
+ [18] PASS: web app on port 5174 serves its shell
+ [19] PASS: PostGIS is enabled in the running database (version 3.4.3)
+
+compose-smoke: 19 passed, 0 failed
+compose-smoke: PASS
+```
+
+### 2.3 The API against the real container
+
+```text
+$ curl -s "http://127.0.0.1:4000/v1/tariffs/quote?distanceMeters=10000&vehicleClass=CITADINE&localHour=12"
+total: 124500 DZD   capApplied: false   tariffVersion: 1   distanceFare: 4500
+
+$ curl -s "http://127.0.0.1:4000/v1/tariffs/quote?distanceMeters=65000&vehicleClass=POIDS_LOURD&localHour=23"
+total: 362678   capApplied: false   surcharges: NIGHT,REMOTE
+
+$ curl -s "http://127.0.0.1:4000/v1/tariffs/quote?distanceMeters=1000000&vehicleClass=POIDS_LOURD&localHour=23"
+total: 800000   capApplied: true          # the hard cap holds (ADR-0010)
+
+$ curl -s -X POST -d '{"symptoms":["tyre_flat_or_shredded","visible_hole_or_nail"]}' \
+    "http://127.0.0.1:4000/v1/diagnostic"
+problem: FLAT_TYRE   service: TYRE_CHANGE   confidence: 0.95
+```
+
+### 2.4 What the Docker verification caught, and what was fixed
+
+Every item below was a real defect that a green `verify:quick` had hidden from me, and that only
+appeared when the container was built and run. Each is recorded because "the tests passed" was true
+while the system did not work.
+
+| #   | Defect                                                                                                                                          | Symptom                                                                                          | Fix                                                                                                                                                                                                                                           |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `--env-file` resolves against the **project directory**, not the cwd                                                                            | `env file compose\.env not found` — every `infra:*` command failed                               | `scripts/verify/compose-command.sh` pins `--project-directory`; all entry points call it                                                                                                                                                      |
+| 2   | Build context `..` was also resolved against the project directory                                                                              | `GetFileAttributesEx ...\Documents\apps`                                                         | `context: .` in all four services                                                                                                                                                                                                             |
+| 3   | `minio/*`, `mediagis/nominatim`, `protomaps/compress` images are **not pullable from this network**; `osrm/osrm-backend:v5.27.1` does not exist | `pull access denied`, `not found`, `401 UNAUTHORIZED`                                            | gated behind `storage` and `maps` profiles; `osrm` re-pinned to `v5.25.0` (the highest the registry serves); `tileserver` replaced with `nginx` (a PMTiles file needs a static range-capable server, and `protomaps/compress` does not exist) |
+| 4   | A duplicated `-c` flag in the postgres `command:` list                                                                                          | `FATAL: -c -c requires a value`, container unhealthy                                             | removed the duplicate                                                                                                                                                                                                                         |
+| 5   | A stale Postgres volume from an earlier failed boot                                                                                             | `database "roadhelp" does not exist` although the image sets `POSTGRES_DB`                       | `down -v` then `up`; documented in the compose README                                                                                                                                                                                         |
+| 6   | The api/worker Dockerfiles built the API **before** `@roadhelp/shared`                                                                          | `Cannot find module '@roadhelp/shared'`                                                          | build shared first in the build stage                                                                                                                                                                                                         |
+| 7   | `pnpm` was not on PATH in the runtime stages                                                                                                    | `pnpm: not found`, exit 127                                                                      | `RUN corepack enable` in each runtime stage                                                                                                                                                                                                   |
+| 8   | The runtime stages rebuilt shared with `--prod`                                                                                                 | `sh: tsc: not found`                                                                             | dist comes from `COPY --from=build /app/packages`; no rebuild                                                                                                                                                                                 |
+| 9   | `packages/shared` dist used a runtime `__exportStar(require(...))` that Rollup cannot statically analyse                                        | `"LOCALES" is not exported by dist/index.js`                                                     | added a `"module": "./src/index.ts"` export condition; Node ignores it, bundlers use it                                                                                                                                                       |
+| 10  | `apps/worker/tsconfig.json` was missing `emitDecoratorMetadata`                                                                                 | Nest injected `undefined` → `Cannot read properties of undefined (reading 'probe')`              | added `experimentalDecorators` + `emitDecoratorMetadata` (same as `apps/api`)                                                                                                                                                                 |
+| 11  | `serve()` returned as soon as the context was created, and a `process.on` listener does not keep Node alive                                     | the worker exited 0 within a second; Docker restarted it forever                                 | hold a ref'd `setInterval` until a signal, then clear it                                                                                                                                                                                      |
+| 12  | The worker's top-level catch used Nest's Logger, which was not yet usable                                                                       | **exit 1 with no output at all** — indistinguishable from a crash                                | write to `process.stderr` directly                                                                                                                                                                                                            |
+| 13  | The compose healthcheck used `dist/main.js` instead of `apps/worker/dist/main.js`                                                               | `Cannot find module '/app/dist/main.js'`, worker permanently unhealthy                           | corrected the path                                                                                                                                                                                                                            |
+| 14  | HTTP query parameters arrive as **strings** and `@IsInt()` rejected them                                                                        | the running server answered **400 to a valid quote**: `distanceMeters must be an integer number` | `@Transform` coercion at the boundary, with a regression test                                                                                                                                                                                 |
+| 15  | The quote endpoint returned `{result, total}` while `openapi.yaml` and `packages/api-client` document a flat `PriceResult`                      | a client reading `total.amountMinor` would get `undefined`                                       | return the flat `PriceResult`                                                                                                                                                                                                                 |
+
+Defects 10, 11, 12 and 14 are the interesting ones: **the unit tests passed while the system could not
+serve a single quote.** The unit tests exercised the pure functions; the container exercised the
+assembly. That is the whole argument for the smoke test being part of `verify:full`.
+
+---
+
+## 3. What is still NOT verified — read this before approving Phase 1
+
+### 3.1 Three images cannot be pulled from this network
+
+`minio/minio`, `minio/mc` and `mediagis/nominatim` all return `pull access denied` / `401 UNAUTHORIZED`,
+while `postgis/postgis`, `redis`, `prom/prometheus`, `grafana/grafana`, `nginx` and the exporters pull
+normally. The registry answer for `minio/minio:pull` is `UNAUTHORIZED` even with a valid token.
+
+- **Object storage (KL-21)**: `minio` and `minio-init` are behind the `storage` profile. The API does
+  not wait on MinIO at boot, and its storage port is configured from env and fails loudly when missing.
+- **Map services (KL-22)**: `osrm`, `nominatim` and `tileserver` are behind the `maps` profile. Phase 1
+  needs no routing, no tiles and no geocoding, so nothing in this phase depends on them.
+
+Both gates are honest: `pnpm infra:up` starts ten services and reports the other five as available on
+request, rather than failing the whole stack or silently omitting them.
+
+### 3.2 `pnpm verify:full` is still red, and for the right reason
+
+The per-workspace `test:integration` suites are configured with `passWithNoTests: false`, so an empty
+integration suite fails loudly. Phase 1 has no migrations and no integration tests yet, so
+`verify:full` stops there. Phase 1 of the roadmap is what closes this.
+
+### 3.3 No load-test, E2E or accessibility numbers
+
+Playwright browsers and k6 are not installed (KL-09). No Lighthouse, axe or k6 run exists. No
+performance or capacity claim appears anywhere in this repository.
+
+---
+
+## 4. Exit criteria for Phase 0 (`docs/ROADMAP.md` §2)
+
+| Criterion                                                                                                                     | Status                                                                                                                                            |
+| ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| All Phase 0 planning artifacts exist                                                                                          | **Met** — 13 documents + 15 ADRs                                                                                                                  |
+| Repo scaffold: pnpm monorepo, tsconfig/eslint/prettier                                                                        | **Met** — `verify:quick` exits 0                                                                                                                  |
+| Tooling, one-command setup, Makefile/justfile                                                                                 | **Met** — `pnpm infra:up` works                                                                                                                   |
+| GitHub Actions CI, PR/issue templates, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY.md, CHANGELOG, LICENSE placeholder, .gitignore | **Met**                                                                                                                                           |
+| `docker-compose` bringing up PostGIS/Redis/MinIO/OSRM/Prometheus/Grafana                                                      | **Partly met** — 10 of 15 services verified healthy; MinIO and the three map services are gated by images this network cannot pull (KL-21, KL-22) |
+| `verify:quick` and `verify:full` scripts exist and are green                                                                  | **`verify:quick` green; `verify:full` red** for the documented reason (§3.2)                                                                      |
+
+---
+
+## 5. Test inventory (all run here, not reported second-hand)
+
+```text
+packages/shared     | 151 tests   (100% coverage: statements, branches, functions, lines)
+packages/ui        |  11 tests
+packages/api-client|  22 tests   (includes the OpenAPI parity check)
+apps/api           |  42 tests
+apps/worker        |  29 tests
+apps/web-customer  |   6 tests
+apps/web-admin     |   4 tests
+                      ─────────
+                      265 tests, 0 failures   (pnpm verify:quick, exit 0)
+
+plus the compose smoke test: 19 passed, 0 failed
+```
+
+---
+
+## 6. Git
+
+The commits for this work are listed in `git log`. There is no remote and no push
+(`docs/KNOWN-LIMITS.md` KL-13). `.env` is not tracked; the secret scan is clean over 177 tracked files.

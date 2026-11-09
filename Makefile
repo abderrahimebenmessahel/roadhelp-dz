@@ -4,7 +4,7 @@
 
 SHELL := bash
 .DEFAULT_GOAL := help
-COMPOSE := docker compose -f compose/docker-compose.yml --env-file .env
+COMPOSE := bash scripts/verify/compose-command.sh
 
 .PHONY: help setup install verify verify-quick verify-full infra infra-up infra-down infra-logs \
         db-migrate db-seed db-reset simulate maps openapi clean lint format test
@@ -42,6 +42,10 @@ infra-up: ## Start PostGIS, Redis, MinIO, OSRM, Prometheus, Grafana
 
 infra-down: ## Stop the stack (keeps volumes)
 	$(COMPOSE) down
+
+infra-reset: ## Tear the stack down with its volumes, then bring it back up
+	$(COMPOSE) down -v
+	$(COMPOSE) up -d
 
 infra-logs: ## Follow stack logs
 	$(COMPOSE) logs -f

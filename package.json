@@ -25,10 +25,10 @@
     "security:audit": "pnpm audit --audit-level high && node scripts/verify/secret-scan.mjs",
     "clean": "pnpm -r exec rm -rf dist .turbo node_modules 2>/dev/null; rm -rf node_modules",
     "dev": "pnpm -r --parallel --if-present run dev",
-    "infra:up": "docker compose -f compose/docker-compose.yml --env-file .env up -d",
-    "infra:down": "docker compose -f compose/docker-compose.yml --env-file .env down",
-    "infra:logs": "docker compose -f compose/docker-compose.yml --env-file .env logs -f",
-    "infra:seed": "docker compose -f compose/docker-compose.yml --env-file .env run --rm api pnpm db:seed",
+    "infra:up": "bash scripts/verify/compose-command.sh up -d",
+    "infra:down": "bash scripts/verify/compose-command.sh down",
+    "infra:logs": "bash scripts/verify/compose-command.sh logs -f",
+    "infra:seed": "bash scripts/verify/compose-command.sh run --rm api pnpm db:seed",
     "db:migrate": "pnpm --filter @roadhelp/api run db:migrate",
     "db:migrate:down": "pnpm --filter @roadhelp/api run db:migrate:down",
     "db:reset": "pnpm --filter @roadhelp/api run db:reset",
@@ -38,7 +38,9 @@
     "maps:tiles": "bash scripts/maps/build-pmtiles.sh",
     "maps:osrm": "bash scripts/maps/build-osrm-graph.sh",
     "openapi:generate": "pnpm --filter @roadhelp/api run openapi:generate",
-    "openapi:check": "pnpm openapi:generate && git diff --exit-code openapi.yaml"
+    "openapi:check": "pnpm openapi:generate && git diff --exit-code openapi.yaml",
+    "infra:reset": "bash scripts/verify/compose-command.sh down -v && bash scripts/verify/compose-command.sh up -d",
+    "infra:storage": "bash scripts/verify/compose-command.sh --profile storage up -d minio minio-init"
   },
   "devDependencies": {
     "@eslint/js": "9.14.0",

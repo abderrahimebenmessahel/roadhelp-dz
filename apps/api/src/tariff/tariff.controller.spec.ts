@@ -34,7 +34,7 @@ async function validateQuery(raw: Record<string, unknown>): Promise<TariffQuoteD
 }
 
 describe("TariffController.quote", () => {
-  it("returns a quote the client can trust the shape of", () => {
+  it("returns the flat PriceResult shape that openapi.yaml documents", () => {
     const quote = controller.quote(
       plainToInstance(TariffQuoteDto, {
         distanceMeters: 10000,
@@ -42,8 +42,10 @@ describe("TariffController.quote", () => {
       }),
     );
     expect(quote.total).toEqual({ amountMinor: 124500, currency: "DZD" });
-    expect(quote.result.capApplied).toBe(false);
-    expect(quote.result.tariffVersion).toBe(1);
+    expect(quote.capApplied).toBe(false);
+    expect(quote.tariffVersion).toBe(1);
+    // The shape the API client reads: no nested `result` wrapper.
+    expect(quote).not.toHaveProperty("result");
   });
 
   it("applies the night surcharge when the local hour falls in the window", () => {
@@ -54,7 +56,52 @@ describe("TariffController.quote", () => {
         localHour: 23,
       }),
     );
-    expect(quote.result.surcharges.map((s) => s.code)).toEqual(["NIGHT"]);
+    expect(quote.surcharges.map((surcharge) => surcharge.code)).toEqual(["NIGHT"]);
+  });
+});
+
+describe("query strings arrive as strings and must be coerced before validation", () => {
+  // Regression: the running container answered 400 for a valid quote with
+  // "distanceMeters must be an integer number", because HTTP query parameters are strings and
+  // @IsInt() rejects them. These tests fail if the @Transform coercion is removed.
+  it("coerces a string distance and returns the same price as the number form", () => {
+    const fromString = controller.quote(
+      plainToInstance(TariffQuoteDto, {
+        distanceMeters: "10000",
+        vehicleClass: "CITADINE",
+      }),
+    );
+    const fromNumber = controller.quote(
+      plainToInstance(TariffQuoteDto, {
+        distanceMeters: 10000,
+        vehicleClass: "CITADINE",
+      }),
+    );
+    expect(fromString).toEqual(fromNumber);
+    expect(fromString.total.amountMinor).toBe(124500);
+  });
+
+  it("coerces a string local hour and applies the night surcharge", () => {
+    const quote = controller.quote(
+      plainToInstance(TariffQuoteDto, {
+        distanceMeters: "10000",
+        vehicleClass: "CITADINE",
+        localHour: "23",
+      }),
+    );
+    expect(quote.surcharges.map((surcharge) => surcharge.code)).toEqual(["NIGHT"]);
+  });
+
+  it("validates the coerced number, so a non-numeric string is still rejected", async () => {
+    await expect(
+      validateQuery({ distanceMeters: "abc", vehicleClass: "CITADINE" }),
+    ).rejects.toThrow(/distanceMeters/);
+  });
+
+  it("rejects an empty string rather than coercing it to zero", async () => {
+    await expect(validateQuery({ distanceMeters: "", vehicleClass: "CITADINE" })).rejects.toThrow(
+      /distanceMeters/,
+    );
   });
 });
 

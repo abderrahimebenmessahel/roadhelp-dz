@@ -19,6 +19,8 @@ COPY packages/shared packages/shared
 COPY packages/ui packages/ui
 COPY packages/api-client packages/api-client
 COPY apps/web-admin apps/web-admin
+# Shared must be built first: its package.json "exports" points at dist/, so Vite cannot resolve it.
+RUN pnpm --filter @roadhelp/shared run build
 RUN pnpm --filter @roadhelp/web-admin run build
 
 FROM nginx:1.27-alpine AS runtime

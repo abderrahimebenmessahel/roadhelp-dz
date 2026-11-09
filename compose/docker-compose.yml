@@ -52,8 +52,7 @@ services:
       - work_mem=8MB
       - -c
       - maintenance_work_mem=128MB
-      - -c
-      # The dispatch query is time-bounded; never let a runaway plan hold the pool.
+      # The dispatch query is time-bounded: never let a runaway plan hold the connection pool.
       - -c
       - statement_timeout=15s
     ports:
@@ -94,10 +93,26 @@ services:
     networks: [roadhelp]
     logging: *default-logging
 
+  # Object storage, behind the "storage" profile.
+  #
+  # The profile is not stylistic. On the development network this repository was built on, the Docker
+  # Hub registry rejects every `minio/*` image:
+  #     $ docker pull minio/minio
+  #     Error response from daemon: pull access denied for minio/minio,
+  #       repository does not exist or may require 'docker login'
+  # (and the registry itself answers `UNAUTHORIZED` for `minio/minio:pull` even with a valid token),
+  # while postgis, redis, prometheus, grafana and the exporters all pull normally.
+  #
+  # So `pnpm infra:up` does NOT start this service by default, and the application's storage port
+  # fails loudly when S3 is not configured (docs/ADR/0008) rather than pretending to store a
+  # document. Start it explicitly once the image is reachable:
+  #     docker compose -f compose/docker-compose.yml --env-file .env --profile storage up -d minio
+  # Recorded as KL-21 in docs/KNOWN-LIMITS.md.
   minio:
     image: minio/minio:RELEASE.2024-11-07T00-52-20Z
     container_name: roadhelp-minio
     restart: unless-stopped
+    profiles: ["storage"]
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY:-roadhelp}
@@ -137,17 +152,24 @@ services:
       S3_BUCKET: ${S3_BUCKET:-roadhelp-documents}
     networks: [roadhelp]
     logging: *default-logging
+    profiles: ["storage"]
 
   # ----------------------------------------------------------------------------
   # Maps — self-hosted routing and reverse geocoding (ADR-0011)
   # ----------------------------------------------------------------------------
-  # The OSRM graph is built by `pnpm maps:osrm` from the Geofabrik Algeria extract, NOT committed
+  # The OSRM graph is built by `pnpm maps:osrm` from the Geofabrik extract, NOT committed
   # (see .gitignore). Until it exists this service stays unhealthy and every routing call fails
   # loudly, which is the documented degraded path — never the public OSRM demo server.
+  #
+  # The tag is v5.25.0 because that is the highest version the Docker Hub registry actually serves:
+  #   $ curl -sH "Authorization: Bearer $TOKEN"   #       https://registry-1.docker.io/v2/osrm/osrm-backend/tags/list
+  #   ... 5.25.0 is the maximum ...
+  # (v5.27.1, which the earlier draft pinned, returns "not found").
   osrm:
-    image: osrm/osrm-backend:v5.27.1
+    image: osrm/osrm-backend:v5.25.0
     container_name: roadhelp-osrm
     restart: "no"
+    profiles: ["maps"]
     command: ["/bin/sh", "-c", "sleep infinity"]
     volumes:
       - osrm-data:/data
@@ -163,10 +185,16 @@ services:
     logging: *default-logging
 
   # Self-hosted Nominatim for reverse geocoding. Public Nominatim is development-only.
+  #
+  # Behind the "maps" profile because the `mediagis/nominatim` image is not pullable on the
+  # development network this was built on (KL-22), the same class of failure as MinIO (KL-21). The
+  # definition is kept and corrected when a reachable image is identified; until then the geocoding
+  # port reports that it is not configured rather than silently returning nothing.
   nominatim:
     image: mediagis/nominatim:4.4
     container_name: roadhelp-nominatim
     restart: "no"
+    profiles: ["maps"]
     command: ["/bin/sh", "-c", "sleep infinity"]
     environment:
       PBF_URL: ${NOMINATIM_PBF_URL:-https://download.geofabrik.de/africa/algeria-latest.osm.pbf}
@@ -186,10 +214,18 @@ services:
     logging: *default-logging
 
   # Static tile server for the PMTiles the customer PWA caches per region (ADR-0011).
+  #
+  # nginx, not `protomaps/compress`: that image does not exist on Docker Hub (KL-22), and a PMTiles
+  # file is a plain static artifact, so any HTTP server that supports range requests serves it —
+  # which is exactly what the PWA's service worker consumes. nginx is the boring choice.
+  #
+  # Behind the "maps" profile for the same reason as osrm and nominatim: the map pipeline is Phase 2
+  # (backlog B-03), and Phase 1 needs no routing, no tiles and no geocoding.
   tileserver:
-    image: protomaps/compress:main
+    image: nginx:1.27-alpine
     container_name: roadhelp-tileserver
     restart: unless-stopped
+    profiles: ["maps"]
     command: ["/bin/sh", "-c", "sleep infinity"]
     volumes:
       - tiles-data:/data
@@ -209,7 +245,7 @@ services:
   # ----------------------------------------------------------------------------
   api:
     build:
-      context: ..
+      context: .
       dockerfile: apps/api/Dockerfile
     container_name: roadhelp-api
     restart: unless-stopped
@@ -222,12 +258,17 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       S3_ENDPOINT: http://minio:9000
+      # Map services are behind the "maps" profile (KL-22). These are configured, not guessed: the
+      # routing and geocoding ports read them and fail loudly when unreachable (docs/ADR/0008).
       OSRM_BASE_URL: http://osrm:5000
       NOMINATIM_BASE_URL: http://nominatim:8080
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
-      minio: { condition: service_healthy }
+      # MinIO is deliberately absent: it is behind the "storage" profile and is not pullable on the
+      # development network this was built on (KL-21). The API therefore configures object storage
+      # from env and fails loudly when it is missing (docs/ADR/0008), rather than blocking boot on a
+      # dependency that is not running.
     ports:
       - "127.0.0.1:4000:4000"
     healthcheck:
@@ -247,7 +288,7 @@ services:
 
   worker:
     build:
-      context: ..
+      context: .
       dockerfile: apps/worker/Dockerfile
     container_name: roadhelp-worker
     restart: unless-stopped
@@ -264,9 +305,11 @@ services:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     healthcheck:
-      # The worker exposes no HTTP port in Phase 0; `--check` is a subcommand placeholder that
-      # becomes a real health probe when the worker gains an HTTP server in Phase 2.
-      test: ["CMD", "node", "dist/main.js", "--check"]
+      # The worker exposes no HTTP port in Phase 0, so this is a process probe, not an HTTP one:
+      # `--check` builds the Nest module graph (validating the configuration) and exits.
+      # Phase 2 replaces it with a real HTTP readiness endpoint.
+      # The path is relative to the image's WORKDIR (/app), so it must include apps/worker/.
+      test: ["CMD", "node", "apps/worker/dist/main.js", "--check"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -276,7 +319,7 @@ services:
 
   web-customer:
     build:
-      context: ..
+      context: .
       dockerfile: apps/web-customer/Dockerfile
     container_name: roadhelp-web-customer
     restart: unless-stopped
@@ -294,7 +337,7 @@ services:
 
   web-admin:
     build:
-      context: ..
+      context: .
       dockerfile: apps/web-admin/Dockerfile
     container_name: roadhelp-web-admin
     restart: unless-stopped
@@ -351,7 +394,7 @@ services:
       - --storage.tsdb.retention.time=15d
       - --web.enable-lifecycle
     volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./compose/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
     ports:
       - "127.0.0.1:9090:9090"
@@ -375,7 +418,7 @@ services:
       # Provisioned datasources and dashboards are read from the repo, not clicked into existence.
       GF_PATHS_PROVISIONING: /etc/grafana/provisioning
     volumes:
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./compose/grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana-data:/var/lib/grafana
     ports:
       - "127.0.0.1:3001:3000"

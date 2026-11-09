@@ -1,12 +1,7 @@
 import { Controller, Get, Logger, Query, ValidationPipe } from "@nestjs/common";
+import { Transform } from "class-transformer";
 import { IsIn, IsInt, IsOptional, Max, Min } from "class-validator";
-import {
-  computePrice,
-  DomainError,
-  type Money,
-  type PriceResult,
-  type VehicleClass,
-} from "@roadhelp/shared";
+import { DomainError, type PriceResult, type VehicleClass } from "@roadhelp/shared";
 import { TariffService } from "./tariff.service.js";
 
 /**
@@ -15,11 +10,14 @@ import { TariffService } from "./tariff.service.js";
  * `class-validator` is what makes the whitelist real: a field that is not declared here is *rejected*
  * (docs/SECURITY.md §3, Tampering / mass assignment), not stripped. A client that cannot smuggle a
  * `price` into the request cannot change the price it is quoted (ADR-0010).
+ *
+ * `@Transform` is not decoration: HTTP query parameters arrive as strings, so without it every valid
+ * quote is rejected with "distanceMeters must be an integer number". Coercion happens at the boundary
+ * and validation then checks the resulting number.
  */
-
-/** The query contract for a quote. Exported so the contract can be tested on its own. */
 export class TariffQuoteDto {
   /** Routing distance in metres (OSRM). Straight-line distance is only the degraded fallback. */
+  @Transform(({ value }: { value: unknown }) => toNumber(value))
   @IsInt()
   @Min(0)
   @Max(1_000_000)
@@ -29,6 +27,7 @@ export class TariffQuoteDto {
   vehicleClass!: VehicleClass;
 
   /** Local Algerian hour (0-23) for the night surcharge window; null neutralises the surcharge. */
+  @Transform(({ value }: { value: unknown }) => toNumber(value))
   @IsOptional()
   @IsInt()
   @Min(0)
@@ -36,14 +35,20 @@ export class TariffQuoteDto {
   localHour?: number | null;
 }
 
+/**
+ * Parse a query value into a number, leaving anything unparseable as-is so `@IsInt` rejects it with
+ * its own message rather than a coercion error. `Number("abc")` is NaN, which fails `isInt` cleanly.
+ */
+function toNumber(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  if (value.trim().length === 0) return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : value;
+}
+
 /** A client-supplied price is a protocol error, not a request. */
 interface TamperedPriceBody {
   price?: number;
-}
-
-interface QuoteResponse {
-  readonly result: PriceResult;
-  readonly total: Money;
 }
 
 /**
@@ -51,6 +56,9 @@ interface QuoteResponse {
  *
  * The price is computed from the inputs only. A quote is never a commitment: the authoritative price
  * is frozen into an immutable snapshot when the customer confirms (docs/API-DESIGN.md §3, Phase 3).
+ *
+ * The response is the flat `PriceResult` from `packages/shared`, which is what `openapi.yaml` documents
+ * and what `packages/api-client` consumes — so a client reads `total.amountMinor` directly.
  */
 @Controller("tariffs")
 export class TariffController {
@@ -62,7 +70,7 @@ export class TariffController {
   quote(
     @Query(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
     query: TariffQuoteDto,
-  ): QuoteResponse {
+  ): PriceResult {
     const quote = this.tariffs.compute({
       distanceMeters: Number(query.distanceMeters),
       vehicleClass: query.vehicleClass,
@@ -73,7 +81,7 @@ export class TariffController {
       `quoted ${String(query.distanceMeters)} m ${query.vehicleClass} -> ` +
         `${String(quote.total.amountMinor)} ${quote.total.currency}`,
     );
-    return quote;
+    return quote.result;
   }
 
   /**
@@ -94,5 +102,3 @@ export class TariffController {
     }
   }
 }
-
-export { computePrice };
