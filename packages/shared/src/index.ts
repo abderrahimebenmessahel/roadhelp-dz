@@ -18,3 +18,4 @@ export * from "./dispatch.js";
 export * from "./geo.js";
 export * from "./diagnostic.js";
 export * from "./i18n-keys.js";
+export * from "./region.js";
