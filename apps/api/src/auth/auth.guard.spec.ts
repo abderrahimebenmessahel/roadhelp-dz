@@ -25,6 +25,8 @@ import { TokenService } from "./token.service.js";
 function makeEnv(overrides: Record<string, unknown> = {}): Env {
   return buildConfig({
     API_PUBLIC_URL: "http://localhost:4000",
+
+    OSRM_BASE_URL: "http://localhost:5000",
     DATABASE_URL: "postgresql://roadhelp:test@localhost:5432/roadhelp_test",
     EMERGENCY_NUMBERS: "الحماية المدنية|Protection Civile|14",
     SEED_BASE_FARE_MINOR: 120000,

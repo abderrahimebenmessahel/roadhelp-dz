@@ -16,7 +16,9 @@
     "strictPropertyInitialization": false,
     "rootDir": "src",
     "outDir": "dist",
-    "declaration": false,
+    // Declarations are required: apps/api imports this package's built output in its integration
+    // tests, and without .d.ts files the import degrades to `any`.
+    "declaration": true,
     "sourceMap": true,
     "noEmit": false,
     "types": ["node"]

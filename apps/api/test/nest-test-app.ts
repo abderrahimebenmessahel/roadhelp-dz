@@ -141,6 +141,8 @@ function fallbackEnv(): Env {
   return buildConfig({
     NODE_ENV: "test",
     API_PUBLIC_URL: "http://localhost:4000",
+
+    OSRM_BASE_URL: "http://localhost:5000",
     EMERGENCY_NUMBERS: "الحماية المدنية|Protection Civile|14",
     SEED_BASE_FARE_MINOR: 120000,
     SEED_PER_KM_MINOR: 450,

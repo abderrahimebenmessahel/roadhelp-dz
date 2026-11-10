@@ -125,6 +125,11 @@ export const envSchema = z.object({
   // discouraged (docs/INTEGRATIONS.md §3: the SMS and email adapters arrive with notifications).
   OTP_DELIVERER: z.enum(["console", "sms-generic-http", "email"]).default("console"),
 
+  // ── Routing (ADR-0011): self-hosted OSRM only, never the public demo server ───────────────
+  OSRM_BASE_URL: z.string().url("OSRM_BASE_URL must be a URL, e.g. http://osrm:5000"),
+  OSRM_TIMEOUT_MS: z.coerce.number().int().positive().default(2500),
+  OSRM_MAX_RETRIES: z.coerce.number().int().positive().default(2),
+  OSRM_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(86400),
   // ── Provider document storage (docs/ADR/0008, docs/KNOWN-LIMITS.md KL-21) ─────────────────────
   // `memory` is the in-memory recorder (the integration tests, and a developer machine that cannot
   // pull the MinIO image — KL-21); `minio` is the real object store. A production deployment MUST say

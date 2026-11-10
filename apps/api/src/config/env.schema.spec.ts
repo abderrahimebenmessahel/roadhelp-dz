@@ -3,6 +3,8 @@ import { buildConfig, parseEmergencyNumbers } from "./env.schema.js";
 
 const VALID: Record<string, unknown> = {
   API_PUBLIC_URL: "http://localhost:4000",
+
+  OSRM_BASE_URL: "http://localhost:5000",
   // Required, because an application that boots with no connection string fails on the first query
   // (AGENTS.md §2.2).
   DATABASE_URL: "postgresql://roadhelp:change-me@localhost:5432/roadhelp",

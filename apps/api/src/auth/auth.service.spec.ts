@@ -42,6 +42,8 @@ function mobileNumber(index: number): string {
 function makeEnv(overrides: Record<string, unknown> = {}): Env {
   return buildConfig({
     API_PUBLIC_URL: "http://localhost:4000",
+
+    OSRM_BASE_URL: "http://localhost:5000",
     // Required since the schema moved DATABASE_URL to a validated, non-nullable field: an app that
     // boots without a connection string fails on the first query, not at boot (AGENTS.md §2.2).
     DATABASE_URL: "postgresql://roadhelp:test@localhost:5432/roadhelp_test",

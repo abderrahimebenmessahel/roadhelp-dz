@@ -17,8 +17,9 @@ export default defineConfig({
     environment: "node",
     reporters: ["default"],
     passWithNoTests: false,
-    testTimeout: 120_000,
-    hookTimeout: 240_000,
+    // Phase 2 drives 500 requests through the real acceptance path; the default 120 s cuts it off.
+    testTimeout: 900_000,
+    hookTimeout: 300_000,
     teardownTimeout: 60_000,
     fileParallelism: false,
   },
