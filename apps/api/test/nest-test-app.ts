@@ -1,0 +1,159 @@
+/**
+ * The HTTP test harness: a real Nest application over a real PostGIS container.
+ *
+ * Why this exists as a helper rather than inline in each spec: the point of these tests is the HTTP
+ * status codes — a 403 for object-level authorization, a 400 for a missing rejection reason, a 404 for
+ * an invisible entry. Those statuses are produced by Nest plus the problem-details filter, so the tests
+ * must go through the real module graph; a service-level test can only assert an error code.
+ *
+ * The caller is attached by a middleware that reads a header. That is deliberately test-only plumbing:
+ * the real authentication guard (apps/api/src/auth, Phase 1) attaches `request.user` itself, and this
+ * harness reads exactly what that guard would have attached. It is also why the middleware validates
+ * the role instead of trusting it — the same contract `readCaller` enforces in production.
+ */
+
+import type { INestApplication, Type } from "@nestjs/common";
+import { Test, type TestingModuleBuilder } from "@nestjs/testing";
+import request from "supertest";
+import type { Kysely } from "kysely";
+import { ProblemDetailsFilter } from "../src/common/problem-details.filter.js";
+import { createDatabase, DATABASE, type Database } from "../src/db/database.js";
+import { buildConfig } from "../src/config/env.schema.js";
+import type { Env } from "../src/config/env.schema.js";
+import { ENV_TOKEN } from "../src/app.module.js";
+import { DOCUMENT_STORAGE } from "../src/providers/document-storage.js";
+import type { DocumentStorage } from "../src/providers/document-storage.js";
+
+export interface TestAppOptions {
+  /** The module under test (`DirectoryModule`, `ProvidersModule`, …). */
+  readonly moduleClass: Type<unknown>;
+  /** A Kysely instance pointing at the testcontainer. */
+  readonly database: Kysely<Database>;
+  /** The typed configuration, provided under the app's `ENV` token. */
+  readonly env?: Env;
+  /** A storage adapter the test wants to inspect (overrides the module's own provider). */
+  readonly storage?: DocumentStorage;
+}
+
+/** The agent type `supertest` actually returns, so this file never names a type it does not have. */
+type HttpAgent = ReturnType<typeof request>;
+
+export interface TestApp {
+  readonly app: INestApplication;
+  /** An anonymous GET, for the public routes. */
+  get(path: string): ReturnType<HttpAgent["get"]>;
+  /** An anonymous POST. */
+  post(path: string): ReturnType<HttpAgent["post"]>;
+  /** A request with a caller attached, the way the Phase 1 auth guard will attach one. */
+  as(userId: string, role: string): HttpAgent;
+  /** A request with no caller at all; identical to `get`/`post` on this object. */
+  anonymous(): HttpAgent;
+}
+
+/**
+ * Boot the module graph against the testcontainer.
+ *
+ * The database and (when supplied) the storage adapter are overridden, so nothing reaches the real
+ * `DATABASE_URL` or a real MinIO. Everything else — pipes, filters, decorators, the guards' absence —
+ * is the application's own.
+ */
+export async function createApiTestApp(options: TestAppOptions): Promise<TestApp> {
+  let builder: TestingModuleBuilder = Test.createTestingModule({
+    imports: [options.moduleClass],
+  });
+
+  builder = builder
+    .overrideProvider(DATABASE)
+    .useValue(options.database)
+    // The typed environment is a global provider in the real app module; a module that injects it (the
+    // providers module injects it for the storage adapter) needs it here too.
+    .overrideProvider(ENV_TOKEN)
+    .useValue(options.env ?? fallbackEnv());
+
+  if (options.storage !== undefined) {
+    builder = builder.overrideProvider(DOCUMENT_STORAGE).useValue(options.storage);
+  }
+
+  const moduleRef = await builder.compile();
+  const app = moduleRef.createNestApplication();
+
+  // The same global wiring as main.ts, so a status code produced by the filter is the production one.
+  app.setGlobalPrefix("v1");
+  app.useGlobalFilters(new ProblemDetailsFilter());
+
+  // Test-only caller injection (see the file comment).
+  app.use(
+    (
+      request: { headers: Record<string, unknown>; user?: unknown },
+      _response: unknown,
+      next: () => void,
+    ) => {
+      const userId = request.headers["x-test-user"];
+      const role = request.headers["x-test-role"];
+      if (typeof userId === "string" && userId.length > 0 && typeof role === "string") {
+        request.user = { userId, role };
+      }
+      next();
+    },
+  );
+
+  await app.init();
+  // `getHttpServer()` is loosely typed in Nest's own API; the cast is the single place that is true.
+  const agent = request(app.getHttpServer() as Parameters<typeof request>[0]);
+
+  return {
+    app,
+    get: (path: string): ReturnType<HttpAgent["get"]> => agent.get(path),
+    post: (path: string): ReturnType<HttpAgent["post"]> => agent.post(path),
+    as: (userId: string, role: string): HttpAgent =>
+      agent.set({ "x-test-user": userId, "x-test-role": role }),
+    anonymous: (): HttpAgent => agent,
+  };
+}
+
+/**
+ * A minimal valid environment, built through the REAL schema.
+ *
+ * Going through `buildConfig` rather than casting an object literal means this stays correct as the
+ * schema grows (the auth module is adding variables in parallel), and a missing required variable
+ * fails here instead of quietly producing `undefined` at the point of use.
+ */
+function fallbackEnv(): Env {
+  return buildConfig({
+    NODE_ENV: "test",
+    API_PUBLIC_URL: "http://localhost:4000",
+    EMERGENCY_NUMBERS: "الحماية المدنية|Protection Civile|14",
+    SEED_BASE_FARE_MINOR: 120000,
+    SEED_PER_KM_MINOR: 450,
+    SEED_MIN_FARE_MINOR: 80000,
+    SEED_MAX_FARE_MINOR: 800000,
+    SEED_CANCEL_FEE_MINOR: 30000,
+    SEED_GRACE_WINDOW_SECONDS: 120,
+    SEED_NIGHT_SURCHARGE_BP: 2000,
+    SEED_REMOTE_SURCHARGE_BP: 1500,
+    DOCUMENT_STORAGE: "memory",
+    // The auth module's and the database's required variables. They are never USED by these tests
+    // (no token is signed, and the DATABASE token is overridden with the testcontainer's own client),
+    // but the configuration is validated as a whole, so a module that injects `ENV` needs them.
+    DATABASE_URL: "postgresql://roadhelp:unused@localhost:5432/unused_integration_fixture",
+    JWT_ACCESS_SECRET: "integration-test-only-not-a-secret",
+    JWT_ISSUER: "roadhelp-dz-test",
+    JWT_AUDIENCE: "roadhelp-dz-test",
+  });
+}
+
+/**
+ * Supertest types a response body as `any`; nothing in a spec wants `any`.
+ *
+ * Reading every body through this one function is what keeps `@typescript-eslint/no-unsafe-*` honest
+ * without a per-line cast: the shape is declared at the call site, where the test knows what it asked
+ * for, and an unexpected field is a test failure rather than silent `undefined`.
+ */
+export function bodyOf<T>(response: { readonly body: unknown }): T {
+  return response.body as T;
+}
+
+/** Open a Kysely instance for a testcontainer's connection string. */
+export function databaseFor(connectionString: string): Kysely<Database> {
+  return createDatabase(connectionString);
+}

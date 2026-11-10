@@ -8,16 +8,26 @@
 
 import { Injectable, Logger } from "@nestjs/common";
 import {
+  algeriaLocalSecondsSinceMidnight,
   computePrice,
-  multiplierFor,
   validateTariff,
+  type Clock,
   type Money,
   type PriceInput,
   type PriceResult,
   type Tariff,
   type VehicleClass,
 } from "@roadhelp/shared";
-import type { Env } from "../config/env.schema.js";
+
+// Re-exported so a consumer of this module has one import site for the tariff vocabulary; the
+// definitions stay in @roadhelp/shared, which is where they are tested.
+export type { Money, Tariff };
+
+/** The local Algerian hour (0-23) at an instant, derived from the injected clock. */
+function localHourAt(atUnixSeconds: number): number {
+  const { secondsSinceMidnight } = algeriaLocalSecondsSinceMidnight(atUnixSeconds);
+  return Math.floor(secondsSinceMidnight / 3600);
+}
 
 /**
  * The port for reading tariffs.
@@ -25,25 +35,23 @@ import type { Env } from "../config/env.schema.js";
  * Physically this is an interface read by the module; the PostGIS-backed implementation lands in
  * Phase 1 with the migrations. The seam is deliberate and documented, not a hidden stub.
  */
+/**
+ * The port for reading tariffs.
+ *
+ * One method, deliberately. The Phase 0 version had an `activeSnapshot()` alongside it "for callers
+ * that must not pay an await", and the review found where that led: the database store cannot honour
+ * a synchronous price read without caching, a cached price is a price that can be wrong, and the sync
+ * method was what kept the env store in place. Async is the honest shape for "read the row that
+ * applies now".
+ */
 export interface TariffStore {
-  /**
-   * The tariff in force now. Async because the Phase 1 database implementation reads a row; the
-   * environment-backed Phase 0 implementation resolves immediately.
-   */
+  /** The tariff in force `now()`, with its vehicle-class multipliers. */
   active(): Promise<Tariff>;
-  /**
-   * The same tariff without a promise, for the callers that must not pay an `await`.
-   *
-   * Both exist so that the Phase 1 swap replaces one class and changes nothing at the call sites.
-   */
-  activeSnapshot(): Tariff;
 }
 
 export interface QuoteInput {
   readonly distanceMeters: number;
   readonly vehicleClass: VehicleClass;
-  /** Local Algerian hour (0-23) for the night window. Null neutralises the surcharge. */
-  readonly localHour: number | null;
 }
 
 export interface ChargedQuote {
@@ -54,46 +62,50 @@ export interface ChargedQuote {
 @Injectable()
 export class TariffService {
   private readonly logger = new Logger(TariffService.name);
-  private readonly store: TariffStore;
-
-  constructor(env: Env) {
-    this.store = new EnvTariffStore(env);
-  }
 
   /**
-   * The seed snapshot, for the cases that must not pay an `await`.
+   * The store is injected (ADR-0008), so the environment-backed store is a provider rather than a
+   * hardcoded construction.
    *
-   * Kept separate from the async path so a caller that only wants the current numbers does not have
-   * to construct a promise it immediately awaits.
+   * The clock is injected too. Without it, `atUnixSeconds` came from `Date.now()` at the call site,
+   * which is untestable and is how the night surcharge ended up being decided by the caller (see the
+   * controller: `localHour` is no longer a client input, so the hour is derived here from the clock).
    */
-  activeTariff(): Tariff {
-    return this.store.activeSnapshot();
+  constructor(
+    private readonly store: TariffStore,
+    private readonly clock: Clock,
+  ) {}
+
+  /** The tariff in force now, so an admin route can show what a quote would be. */
+  async activeTariff(): Promise<Tariff> {
+    return validateTariffAndSnapshot(await this.store.active());
   }
 
   /**
    * Compute a quote.
    *
-   * This is a quote, never a commitment: the authoritative price is frozen into an immutable
-   * snapshot when the customer confirms (docs/API-DESIGN.md §3, Phase 3).
+   * This is a quote, never a commitment: the authoritative price is frozen into an immutable snapshot
+   * when the customer confirms (docs/API-DESIGN.md §3, Phase 3).
+   *
+   * The night surcharge's local hour is derived from the injected clock, never from the request: a
+   * price-determining input must not be under the caller's control (ADR-0010). A client that can
+   * suppress the night surcharge can be quoted 20% below the tariff and have that number frozen into
+   * the snapshot at confirmation.
    */
-  compute(input: QuoteInput): ChargedQuote {
+  async compute(input: QuoteInput): Promise<ChargedQuote> {
     this.assertInput(input);
-    return this.computeWith(this.store.activeSnapshot(), input);
-  }
-
-  async computeAsync(input: QuoteInput): Promise<ChargedQuote> {
-    this.assertInput(input);
-    // The store is async today so that the Phase 1 database implementation is a drop-in replacement.
     const tariff = validateTariffAndSnapshot(await this.store.active());
     return this.computeWith(tariff, input);
   }
 
   private computeWith(tariff: Tariff, input: QuoteInput): ChargedQuote {
+    const atUnixSeconds = this.clock.unixSeconds();
     const priceInput: PriceInput = {
       distanceMeters: input.distanceMeters,
       vehicleClass: input.vehicleClass,
-      atUnixSeconds: Math.floor(Date.now() / 1000),
-      localHour: input.localHour,
+      atUnixSeconds,
+      // The hour is derived from the clock, server-side, every time.
+      localHour: localHourAt(atUnixSeconds),
     };
     const result = computePrice(tariff, priceInput);
 
@@ -117,14 +129,6 @@ export class TariffService {
         "distanceMeters must not exceed 1 000 000 (1 000 km); check the routing call",
       );
     }
-    if (
-      input.localHour !== null &&
-      (!Number.isInteger(input.localHour) || input.localHour < 0 || input.localHour > 23)
-    ) {
-      throw new RangeError(
-        `localHour must be an integer 0-23 or null, received ${String(input.localHour)}`,
-      );
-    }
   }
 }
 
@@ -139,47 +143,3 @@ function validateTariffAndSnapshot(tariff: Tariff): Tariff {
  * This is a Phase 0 stand-in. It is stated as such here, in `docs/ARCHITECTURE.md` and in
  * `docs/KNOWN-LIMITS.md` KL-03, so nobody mistakes it for the production tariff store.
  */
-class EnvTariffStore implements TariffStore {
-  constructor(private readonly env: Env) {}
-
-  activeSnapshot(): Tariff {
-    return this.build();
-  }
-
-  async active(): Promise<Tariff> {
-    // Async because the Phase 1 implementation reads a row from a database. Returning a resolved
-    // promise here is honest: the store's contract is async, and Phase 2 will await a real query.
-    return Promise.resolve(this.build());
-  }
-
-  private build(): Tariff {
-    const tariff: Tariff = {
-      id: "seed-tariff",
-      name: this.env.SEED_TARIFF_NAME,
-      version: 1,
-      currency: "DZD",
-      baseFareMinor: this.env.SEED_BASE_FARE_MINOR,
-      perKmFareMinor: this.env.SEED_PER_KM_MINOR,
-      minFareMinor: this.env.SEED_MIN_FARE_MINOR,
-      maxFareMinor: this.env.SEED_MAX_FARE_MINOR,
-      cancelFeeMinor: this.env.SEED_CANCEL_FEE_MINOR,
-      graceWindowSeconds: this.env.SEED_GRACE_WINDOW_SECONDS,
-      nightSurchargeBp: this.env.SEED_NIGHT_SURCHARGE_BP,
-      remoteSurchargeBp: this.env.SEED_REMOTE_SURCHARGE_BP,
-      nightWindow: { startHour: 22, endHour: 6 },
-      remoteThresholdKm: this.env.SEED_REMOTE_THRESHOLD_KM,
-      vehicleClassMultipliersBp: {
-        MOTORBIKE: 10000,
-        CITADINE: 10000,
-        BERLINE: 11500,
-        SUV_4X4: 12500,
-        UTILITAIRE: 13500,
-        POIDS_LOURD: 18000,
-      },
-    };
-    validateTariff(tariff);
-    return tariff;
-  }
-}
-
-export { multiplierFor };

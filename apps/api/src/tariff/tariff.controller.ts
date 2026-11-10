@@ -1,6 +1,6 @@
 import { Controller, Get, Logger, Query, ValidationPipe } from "@nestjs/common";
 import { Transform } from "class-transformer";
-import { IsIn, IsInt, IsOptional, Max, Min } from "class-validator";
+import { IsIn, IsInt, Max, Min } from "class-validator";
 import { DomainError, type PriceResult, type VehicleClass } from "@roadhelp/shared";
 import { TariffService } from "./tariff.service.js";
 
@@ -25,14 +25,6 @@ export class TariffQuoteDto {
 
   @IsIn(["MOTORBIKE", "CITADINE", "BERLINE", "SUV_4X4", "UTILITAIRE", "POIDS_LOURD"])
   vehicleClass!: VehicleClass;
-
-  /** Local Algerian hour (0-23) for the night surcharge window; null neutralises the surcharge. */
-  @Transform(({ value }: { value: unknown }) => toNumber(value))
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  @Max(23)
-  localHour?: number | null;
 }
 
 /**
@@ -67,14 +59,17 @@ export class TariffController {
   constructor(private readonly tariffs: TariffService) {}
 
   @Get("quote")
-  quote(
+  async quote(
     @Query(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
     query: TariffQuoteDto,
-  ): PriceResult {
-    const quote = this.tariffs.compute({
+  ): Promise<PriceResult> {
+    // Note what is NOT in the query: the local hour. It used to be, and the code review found the
+    // consequence — a client that omits it at 02:00 is quoted 20% below the tariff's price, and that
+    // number is frozen into the immutable snapshot at confirmation (ADR-0010). The hour is now
+    // derived server-side from the injected clock, so a price-determining input cannot be supplied.
+    const quote = await this.tariffs.compute({
       distanceMeters: Number(query.distanceMeters),
       vehicleClass: query.vehicleClass,
-      localHour: query.localHour ?? null,
     });
 
     this.logger.debug(

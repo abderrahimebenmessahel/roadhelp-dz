@@ -11,11 +11,7 @@
  */
 
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import pg from "pg";
-
-const HERE = dirname(fileURLToPath(import.meta.url));
 
 /** The image the compose stack uses, so the tests exercise the same PostGIS version. */
 export const POSTGIS_IMAGE = "postgis/postgis:16-3.4";

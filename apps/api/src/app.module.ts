@@ -1,22 +1,40 @@
 import { Global, Module } from "@nestjs/common";
 import { APP_FILTER, APP_PIPE } from "@nestjs/core";
 import { ValidationPipe } from "@nestjs/common";
+import pg from "pg";
+import { systemClock } from "@roadhelp/shared";
 import { buildConfig, type Env } from "./config/env.schema.js";
+import { createPool } from "./db/repository.js";
 import { ProblemDetailsFilter } from "./common/problem-details.filter.js";
 import { TariffModule } from "./tariff/tariff.module.js";
-import { TariffService } from "./tariff/tariff.service.js";
+import { TARIFF_STORE_PROVIDER, CLOCK_PROVIDER } from "./tariff/tokens.js";
+import type { TariffStore } from "./tariff/tariff.service.js";
+import { PostgresTariffStore } from "./tariff/tariff-store.js";
+import { EnvTariffStore } from "./tariff/env-tariff.store.js";
 import { HealthModule } from "./health/health.module.js";
 import { DiagnosticModule } from "./diagnostic/diagnostic.module.js";
 
 /** The token the tariff factory injects. Exported so tests can supply a config. */
 export const ENV_TOKEN = "ENV";
 
+/** The pool token, so a test can inject a pool pointed at its own container. */
+export const PG_POOL = "PG_POOL";
+
+/** The clock token: time is injected, never read from a global inside a domain rule. */
+export const CLOCK = "CLOCK";
+
+/** Selects which tariff store serves. `postgres` is the default; `env` is the seeded fallback. */
+export const TARIFF_STORE = "TARIFF_STORE";
+
 /**
  * The application module.
  *
- * Two things are deliberately global:
- *  - the typed configuration, so no module re-parses `process.env`, and
- *  - the problem-details filter and the validation pipe, so no route can opt out of them.
+ * Three things are deliberately global:
+ *  - the typed configuration, so no module re-parses `process.env`;
+ *  - the problem-details filter and the validation pipe, so no route can opt out of them;
+ *  - the pool, the clock and the tariff store, so a feature module never constructs a connection or
+ *    reads the wall clock itself.
+ *  - the clock, so no domain rule reads a global.
  */
 @Global()
 @Module({
@@ -28,9 +46,25 @@ export const ENV_TOKEN = "ENV";
       useFactory: (): Env => buildConfig(process.env as Record<string, unknown>),
     },
     {
-      provide: TariffService,
+      provide: PG_POOL,
       inject: [ENV_TOKEN],
-      useFactory: (env: Env): TariffService => new TariffService(env),
+      useFactory: (env: Env): pg.Pool => createPool(env.DATABASE_URL),
+    },
+    { provide: CLOCK_PROVIDER, useValue: systemClock },
+    {
+      provide: TARIFF_STORE_PROVIDER,
+      inject: [PG_POOL, ENV_TOKEN],
+      useFactory: (pool: pg.Pool, env: Env): TariffStore => {
+        // The database store is the default: a price must be replayable from the row its snapshot
+        // points at, which an environment variable cannot be after a redeploy (ADR-0010). The env
+        // store is the fallback for a deployment with no reachable database, and it is selected by
+        // configuration rather than by a hardcoded branch.
+        // TARIFF_STORE is a configuration token, not an Env field: the store choice is a deployment
+        // decision, and a test overrides the provider rather than the environment.
+        const selected: string = process.env["TARIFF_STORE"] ?? "postgres";
+        if (selected === "env") return new EnvTariffStore(env);
+        return new PostgresTariffStore(pool);
+      },
     },
     { provide: APP_FILTER, useClass: ProblemDetailsFilter },
     // `forbidNonWhitelisted` is the security property: a client cannot smuggle an extra field
@@ -44,6 +78,17 @@ export const ENV_TOKEN = "ENV";
       }),
     },
   ],
-  exports: [ENV_TOKEN, TariffService],
+  // TariffService is deliberately NOT re-exported here: TariffModule owns and exports it, and the
+  // version that app.module provided was what kept the env store hardcoded. Listing it here made
+  // Nest scan for a provider this module no longer declares.
+  exports: [ENV_TOKEN, PG_POOL, CLOCK_PROVIDER, TARIFF_STORE_PROVIDER],
 })
 export class AppModule {}
+
+/**
+ * The environment-backed store, kept for deployments without a database.
+ *
+ * It is constructed here rather than imported from `tariff.service.ts` because the service module
+ * should not own the choice of adapter: `app.module.ts` decides what the store is, and a test decides
+ * differently. Its behaviour is the Phase 0 behaviour — read the seed values from the environment.
+ */

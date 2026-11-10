@@ -211,3 +211,217 @@ describe("RoadHelpApiClient", () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("RoadHelpApiClient auth flow (ADR-0007)", () => {
+  const TOKENS = {
+    accessToken: "header.payload.signature",
+    refreshToken: "opaque-rotating-token",
+    expiresIn: 900,
+    user: {
+      id: "0f4a6b1c-2d3e-4f50-8a9b-0c1d2e3f4a5b",
+      phoneMasked: "+213 555 … 3456",
+      role: "CUSTOMER" as const,
+      locale: "ar" as const,
+      consentGiven: false,
+    },
+  };
+
+  it("posts the phone number to the OTP request endpoint and returns the documented shape", async () => {
+    const bodies: string[] = [];
+    const client = clientWith((url, init) => {
+      bodies.push(String(init?.body));
+      return jsonResponse({ sent: true, channel: "SMS", expiresInSeconds: 600 });
+    });
+
+    const result = await client.requestOtp({ phone: "0555 12 34 56", channel: "SMS" });
+
+    expect(result).toEqual({ sent: true, channel: "SMS", expiresInSeconds: 600 });
+    expect(JSON.parse(bodies[0] ?? "{}")).toEqual({ phone: "0555 12 34 56", channel: "SMS" });
+    // The shape the spec promises has no code field, and neither does the client's type.
+    expect(Object.keys(result)).toEqual(["sent", "channel", "expiresInSeconds"]);
+  });
+
+  it("omits an absent channel rather than sending null", async () => {
+    const bodies: string[] = [];
+    const client = clientWith((_url, init) => {
+      bodies.push(String(init?.body));
+      return jsonResponse({ sent: true, channel: "SMS", expiresInSeconds: 600 });
+    });
+
+    await client.requestOtp({ phone: "0555 12 34 56" });
+    expect(JSON.parse(bodies[0] ?? "{}")).toEqual({ phone: "0555 12 34 56" });
+  });
+
+  it("verifies a code into a session", async () => {
+    const client = clientWith(() => jsonResponse(TOKENS));
+
+    const session = await client.verifyOtp({ phone: "0555 12 34 56", code: "123456" });
+
+    expect(session.refreshToken).toBe("opaque-rotating-token");
+    expect(session.user.phoneMasked).toBe("+213 555 … 3456");
+    expect(session.user.consentGiven).toBe(false);
+  });
+
+  it("refreshes a session with the rotating token in the body, not a header", async () => {
+    // `| undefined` is required by exactOptionalPropertyTypes: the header may legitimately be absent.
+    let seen: { body?: string | undefined; authorization?: string | undefined } = {};
+    const client = clientWith((_url, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      seen = { body: String(init?.body), authorization: headers["Authorization"] };
+      return jsonResponse(TOKENS);
+    });
+
+    await client.refreshSession({ refreshToken: "opaque-rotating-token" });
+
+    expect(JSON.parse(seen.body ?? "{}")).toEqual({ refreshToken: "opaque-rotating-token" });
+    expect(seen.authorization).toBeUndefined();
+  });
+
+  it("answers logout with no body on 204, and still raises an RFC 7807 error on failure", async () => {
+    const okClient = clientWith(() => new Response(null, { status: 204 }));
+    await expect(okClient.logoutSession({ refreshToken: "t" })).resolves.toBeUndefined();
+
+    const failing = clientWith(() =>
+      jsonResponse(
+        {
+          type: "about:blank",
+          title: "Authentication is required",
+          status: 401,
+          detail: "x",
+          code: "unauthenticated",
+          requestId: "r",
+        },
+        { status: 401 },
+      ),
+    );
+    const error = await failing
+      .logoutSession({ refreshToken: "revoked" })
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ApiError);
+    if (error instanceof ApiError) {
+      expect(error.problem.code).toBe("unauthenticated");
+    }
+  });
+});
+
+/** A client that carries an access token, for the authenticated write routes. */
+function authenticatedClientWith(handler: (url: string, init?: RequestInit) => Response) {
+  return new RoadHelpApiClient({
+    baseUrl: BASE,
+    accessToken: "test-access-token",
+    fetchImpl: handler as unknown as typeof fetch,
+  });
+}
+
+describe("the directory and provider client methods", () => {
+  const ENTRY = {
+    id: "entry-1",
+    type: "MECHANIC",
+    name: "Garage Al Baraka",
+    phoneMasked: "+213 661 … 4567",
+    location: { lat: 36.7538, lng: 3.0588 },
+    address: "12 rue de la Libération",
+    wilaya: "16",
+    status: "APPROVED",
+    duplicateOfId: null,
+    verifiedBy: null,
+    createdAt: "2026-11-09T10:00:00.000Z",
+  };
+
+  it("builds the documented bracketed query for a directory search", async () => {
+    const calls: string[] = [];
+    const client = clientWith((url) => {
+      calls.push(url);
+      return jsonResponse({ items: [ENTRY] });
+    });
+
+    const items = await client.searchDirectoryEntries({
+      type: "MECHANIC",
+      near: { lat: 36.7538, lng: 3.0588 },
+      radius: 8000,
+      wilaya: "16",
+      limit: 20,
+    });
+
+    // docs/API-DESIGN.md §6 documents `?near[lat]=&near[lng]=&radius=&type=`.
+    expect(calls[0]).toBe(
+      "http://api.test/v1/directory/entries?type=MECHANIC&near%5Blat%5D=36.7538&near%5Blng%5D=3.0588&radius=8000&wilaya=16&limit=20",
+    );
+    // The `{ items }` envelope is unwrapped, so a caller reads the array directly.
+    expect(items).toEqual([ENTRY]);
+  });
+
+  it("searches with no parameters at all", async () => {
+    const calls: string[] = [];
+    const client = clientWith((url) => {
+      calls.push(url);
+      return jsonResponse({ items: [] });
+    });
+
+    await client.searchDirectoryEntries({});
+
+    expect(calls[0]).toBe("http://api.test/v1/directory/entries");
+  });
+
+  it("sends a directory entry to the documented path and unwraps the envelope", async () => {
+    const calls: string[] = [];
+    // Authenticated: a write without a token is refused client-side rather than sent.
+    const client = authenticatedClientWith((url) => {
+      calls.push(url);
+      return jsonResponse({ entry: ENTRY, duplicateOfIds: [] });
+    });
+
+    const created = await client.createDirectoryEntry({
+      type: "MECHANIC",
+      name: "Garage Al Baraka",
+      phone: "0555 12 34 56",
+      location: { lat: 36.7538, lng: 3.0588 },
+      wilaya: "16",
+    });
+
+    expect(calls[0]).toBe("http://api.test/v1/directory/entries");
+    expect(created.entry.status).toBe("APPROVED");
+    expect(created.duplicateOfIds).toEqual([]);
+  });
+
+  it("mints a document upload URL and records the upload with the key the server gave", async () => {
+    const calls: string[] = [];
+    const client = authenticatedClientWith((url) => {
+      calls.push(url);
+      return jsonResponse({
+        objectKey: "provider-documents/p1/r1/d1",
+        url: "http://minio.test/put",
+        expiresAt: "2026-11-09T10:05:00.000Z",
+        contentType: "image/jpeg",
+      });
+    });
+
+    const target = await client.createDocumentUploadUrl({
+      requirementId: "r1",
+      contentType: "image/jpeg",
+    });
+
+    expect(calls[0]).toBe("http://api.test/v1/providers/me/documents/upload-url");
+    expect(target.objectKey).toBe("provider-documents/p1/r1/d1");
+  });
+
+  it("reads the caller's own verification status with no parameters", async () => {
+    const calls: string[] = [];
+    const client = authenticatedClientWith((url) => {
+      calls.push(url);
+      return jsonResponse({
+        providerId: "p1",
+        providerClass: "TOW_TRUCK",
+        providerStatus: "PENDING",
+        isComplete: false,
+        missingDocumentTypes: ["ID_CARD"],
+        requirements: [],
+      });
+    });
+
+    const status = await client.getProviderVerification();
+
+    expect(calls[0]).toBe("http://api.test/v1/providers/me/verification");
+    expect(status.isComplete).toBe(false);
+  });
+});

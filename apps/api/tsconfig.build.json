@@ -1,0 +1,11 @@
+{
+  // The BUILD program: `src` only, single rootDir, so `nest build` emits `dist/main.js` exactly
+  // where the Dockerfile and `pnpm test:smoke` expect it (`node dist/main.js`). Everything that
+  // needs the wider program — `pnpm typecheck`, `pnpm lint` — uses tsconfig.json instead.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "src"
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules", "dist", "test", "vitest.config.ts", "vitest.integration.config.ts"]
+}

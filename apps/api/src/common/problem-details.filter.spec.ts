@@ -85,7 +85,7 @@ describe("ProblemDetailsFilter", () => {
     expect(String(body["detail"])).toContain("Illegal request transition");
   });
 
-  it("maps an unconfigured integration to 500, so a broken adapter never silently half-works", () => {
+  it("maps an unconfigured integration to 503, so a broken adapter never silently half-works", () => {
     const { host, written } = fakeHost();
     // The real error class, so the assertion covers the message a deployment would actually see.
     new ProblemDetailsFilter().catch(
@@ -93,7 +93,9 @@ describe("ProblemDetailsFilter", () => {
       host,
     );
 
-    expect(written.status).toBe(500);
+    // 503 rather than 500: the missing configuration is the deployment's to fix, and a generic
+    // "internal error" would hide that the adapter was selected-but-unconfigured (docs/ADR/0008).
+    expect(written.status).toBe(503);
     const body = written.body as Record<string, unknown>;
     expect(body["code"]).toBe("integration_not_configured");
     expect(String(body["detail"])).toContain("sms-generic-http");

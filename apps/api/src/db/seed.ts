@@ -286,7 +286,7 @@ export async function runSeed(databaseUrl: string, options: SeedOptions = {}): P
       const tariff = await client.query(
         "SELECT id, base_fare_minor, per_km_minor FROM tariffs ORDER BY version LIMIT 1",
       );
-      const tariffRow = tariff.rows[0];
+      const tariffRow = tariff.rows[0] as Record<string, unknown> | undefined;
       if (tariffRow === undefined) {
         throw new Error("no tariff row exists; run the migrations before seeding");
       }

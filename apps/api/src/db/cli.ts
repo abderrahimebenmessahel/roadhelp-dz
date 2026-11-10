@@ -11,7 +11,6 @@
  * deployment cannot silently migrate the wrong database.
  */
 
-import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
@@ -77,19 +76,6 @@ async function migrateDown(url: string): Promise<void> {
   if (rolled.length === 0) log("  nothing to roll back");
 }
 
-async function migrateDownAll(url: string): Promise<void> {
-  const { runner } = await import("node-pg-migrate");
-  const rolled = await runner({
-    databaseUrl: url,
-    dir: join(HERE, "migrations"),
-    direction: "down",
-    count: Number.POSITIVE_INFINITY,
-    migrationsTable: "pgmigrations",
-    log: (line) => log(`  ${String(line)}`),
-  });
-  if (rolled.length === 0) log("  nothing to roll back");
-}
-
 async function main(): Promise<void> {
   const command = (process.argv[2] ?? "status") as Command;
   const url = databaseUrl();
@@ -121,7 +107,7 @@ async function main(): Promise<void> {
       break;
     default:
       throw new Error(
-        `unknown command "${command}"; expected migrate, down, verify, status, reset, seed`,
+        `unknown command "${String(command as string)}"; expected migrate, down, verify, status, reset, seed`,
       );
   }
 }
@@ -142,13 +128,14 @@ async function showStatus(url: string): Promise<void> {
   await client.connect();
   try {
     const exists = await client.query("SELECT to_regclass('pgmigrations') IS NOT NULL AS present");
-    if (exists.rows[0]?.["present"] !== true) {
+    const existsRow = exists.rows[0] as Record<string, unknown> | undefined;
+    if (existsRow?.["present"] !== true) {
       log("  the migrations table does not exist yet; run 'pnpm db:migrate' first");
       return;
     }
     const run = await client.query("SELECT name, run_on FROM pgmigrations ORDER BY id DESC");
     log(`  ${String(run.rowCount)} migration(s) applied, most recent first:`);
-    for (const row of run.rows)
+    for (const row of run.rows as Record<string, unknown>[])
       log(`    ${String(row["name"])}  (${new Date(String(row["run_on"])).toISOString()})`);
   } finally {
     await client.end().catch(() => undefined);

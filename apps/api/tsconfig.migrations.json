@@ -1,0 +1,18 @@
+{
+  // The migration files are CommonJS and are run directly by node-pg-migrate, so they live outside
+  // the ESM program the package's tsconfig declares and outside rootDir: src.
+  // This program exists so ESLint's type-aware rules can still lint them: allowJs reads them without
+  // checkJs, which would otherwise demand every pgm helper be typed.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "strict": false,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["src/db/migrations/**/*.cjs"]
+}

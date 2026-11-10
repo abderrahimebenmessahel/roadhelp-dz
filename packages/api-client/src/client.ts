@@ -11,11 +11,27 @@
 
 import {
   ApiError,
+  type AuthTokens,
+  type CreatedDirectoryEntry,
+  type CreateDirectoryEntry,
+  type CreateDirectoryReport,
   type DiagnosisResult,
   type DiagnosticQuestion,
+  type DirectoryEntry,
+  type DirectoryReport,
+  type DirectorySearchQuery,
+  type DocumentContentType,
+  type DocumentUploadTarget,
   type HealthStatus,
+  type OtpRequest,
+  type OtpRequestResult,
+  type OtpVerify,
   type ProblemDetails,
+  type ProviderDocument,
+  type ProviderVerificationStatus,
+  type SubmitProviderDocument,
   type PriceResult,
+  type RefreshRequest,
   type VehicleClass,
 } from "./types.js";
 
@@ -100,6 +116,115 @@ export class RoadHelpApiClient {
     return this.post<DiagnosisResult>("/diagnostic", { symptoms }, false);
   }
 
+  /**
+   * Add an entry to the community directory.
+   *
+   * The entry starts `PENDING` (or `DUPLICATE`), so it is invisible until an administrator approves
+   * it — the response tells the caller which case it is.
+   */
+  async createDirectoryEntry(entry: CreateDirectoryEntry): Promise<CreatedDirectoryEntry> {
+    return this.post<CreatedDirectoryEntry>("/directory/entries", entry, true);
+  }
+
+  /**
+   * Search the APPROVED directory.
+   *
+   * Public (no token needed), and the server masks the phone number of every approved entry for a
+   * caller who is not an administrator and not the author.
+   */
+  async searchDirectoryEntries(query: DirectorySearchQuery): Promise<readonly DirectoryEntry[]> {
+    const search = new URLSearchParams();
+    if (query.type !== undefined) search.set("type", query.type);
+    if (query.near !== undefined) {
+      search.set("near[lat]", String(query.near.lat));
+      search.set("near[lng]", String(query.near.lng));
+    }
+    if (query.radius !== undefined) search.set("radius", String(query.radius));
+    if (query.wilaya !== undefined) search.set("wilaya", query.wilaya);
+    if (query.limit !== undefined) search.set("limit", String(query.limit));
+    const queryString = search.toString();
+    const path =
+      queryString.length === 0 ? "/directory/entries" : `/directory/entries?${queryString}`;
+    const response = await this.get<{ items: readonly DirectoryEntry[] }>(path, false);
+    return response.items;
+  }
+
+  /**
+   * One directory entry.
+   *
+   * A pending entry is `not_found` for anybody but its author and an administrator: an unapproved
+   * submission is not public knowledge.
+   */
+  async getDirectoryEntry(entryId: string): Promise<DirectoryEntry> {
+    return this.get<DirectoryEntry>(`/directory/entries/${entryId}`, false);
+  }
+
+  /** Report wrong data about an entry. Any signed-in user, including the entry's author. */
+  async reportDirectoryEntry(
+    entryId: string,
+    report: CreateDirectoryReport,
+  ): Promise<DirectoryReport> {
+    return this.post<DirectoryReport>(`/directory/entries/${entryId}/reports`, report, true);
+  }
+
+  /**
+   * The caller's own provider verification status.
+   *
+   * The requirements are admin-configured data, so this list changes without a client change when an
+   * administrator adds a document type. `SATISFIED` never means "valid" (docs/LEGAL-CHECKLIST.md §3).
+   */
+  async getProviderVerification(): Promise<ProviderVerificationStatus> {
+    return this.get<ProviderVerificationStatus>("/providers/me/verification", true);
+  }
+
+  /**
+   * A pre-signed upload URL for one document.
+   *
+   * PUT the bytes to `url`, then call {@link submitProviderDocument} with the returned `objectKey`.
+   * The URL is short-lived and the object itself is private.
+   */
+  async createDocumentUploadUrl(params: {
+    requirementId: string;
+    contentType: DocumentContentType;
+  }): Promise<DocumentUploadTarget> {
+    return this.post<DocumentUploadTarget>("/providers/me/documents/upload-url", params, true);
+  }
+
+  /** Record that a document was uploaded. The row starts `PENDING`; nothing is approved here. */
+  async submitProviderDocument(document: SubmitProviderDocument): Promise<ProviderDocument> {
+    return this.post<ProviderDocument>("/providers/me/documents", document, true);
+  }
+
+  /**
+   * Request a login code (ADR-0007).
+   *
+   * The response carries no code — delivery is a server-side adapter, so a code never appears in an
+   * HTTP body. `OtpChannel` defaults to SMS server-side; passing it here only selects the fallback.
+   */
+  async requestOtp(input: OtpRequest): Promise<OtpRequestResult> {
+    return this.post<OtpRequestResult>("/auth/otp/request", input, false);
+  }
+
+  /** Exchange a code for a session: an access token, a refresh token, and the user view. */
+  async verifyOtp(input: OtpVerify): Promise<AuthTokens> {
+    return this.post<AuthTokens>("/auth/otp/verify", input, false);
+  }
+
+  /** Rotate the refresh token: the presented one dies, a new pair comes back (ADR-0007). */
+  async refreshSession(input: RefreshRequest): Promise<AuthTokens> {
+    return this.post<AuthTokens>("/auth/refresh", input, false);
+  }
+
+  /**
+   * Revoke the session family.
+   *
+   * A separate path from `post` because the documented success is `204` with no body, and the
+   * generic parser would try to read JSON from it.
+   */
+  async logoutSession(input: RefreshRequest): Promise<void> {
+    await this.postNoContent("/auth/logout", input);
+  }
+
   async request(path: string, init: RequestInit, requiresAuth: boolean): Promise<Response> {
     const token = this.options.accessToken;
     if (requiresAuth && (token === undefined || token === null || token.length === 0)) {
@@ -133,6 +258,19 @@ export class RoadHelpApiClient {
       requiresAuth,
     );
     return this.parse<T>(response);
+  }
+
+  /** POST for a `204` endpoint: an empty body is the success, anything else is an error. */
+  private async postNoContent(path: string, body: unknown): Promise<void> {
+    const response = await this.request(
+      path,
+      { method: "POST", body: JSON.stringify(body) },
+      false,
+    );
+    if (response.status === 204) return;
+    // A 2xx that is not the documented 204 is not a successful logout; `parse` raises the RFC 7807
+    // error for every non-2xx, and a bodyless 200 fails JSON parsing rather than passing silently.
+    await this.parse<void>(response);
   }
 
   /**

@@ -82,6 +82,53 @@ export const envSchema = z.object({
 
   RATE_LIMIT_GLOBAL_RPM: z.coerce.number().int().positive().default(600),
 
+  // ── Authentication (ADR-0007: OTP login, short-lived JWTs, rotating refresh tokens) ───────────
+  // The signing key is env-only and rotatable: a compromise is handled by bumping TOKEN_VERSION,
+  // which invalidates every issued access token at once (docs/SECURITY.md §3, Elevation of
+  // privilege). It has no default on purpose — a hard-coded secret is banned (AGENTS.md §2.2).
+  JWT_ACCESS_SECRET: z.string().min(1),
+  JWT_ISSUER: z.string().min(1),
+  JWT_AUDIENCE: z.string().min(1),
+  ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(30),
+  TOKEN_VERSION: z.coerce.number().int().positive().default(1),
+  OTP_TTL_SECONDS: z.coerce.number().int().positive().default(600),
+  OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
+  // The two OTP rate limits from docs/API-DESIGN.md §2, configurable per deployment
+  // (docs/SECURITY.md §5: "limits are configurable").
+  OTP_MAX_PER_NUMBER_PER_15MIN: z.coerce.number().int().positive().default(3),
+  OTP_MAX_PER_IP_PER_HOUR: z.coerce.number().int().positive().default(20),
+  // Empty means "not configured". The auth module then fails loudly with
+  // IntegrationNotConfiguredError rather than allowing unlimited OTPs (AGENTS.md §2.2,
+  // docs/SECURITY.md §3, Denial of service: the rate-limited path must never silently degrade).
+  REDIS_URL: z
+    .string()
+    .default("")
+    .transform((value) => (value.length === 0 ? null : value)),
+  // The identity tables live in the primary database; the same variable the migration CLI uses.
+  //
+  // Required, never nullable-with-a-default: an application that boots with no connection string and
+  // then fails on the first query is the "silently broken integration" AGENTS.md §2.2 bans. A missing
+  // value must stop the boot with its name in the message.
+  DATABASE_URL: z.string().url("DATABASE_URL must be a postgresql:// connection string"),
+
+  // ── Provider document storage (docs/ADR/0008, docs/KNOWN-LIMITS.md KL-21) ─────────────────────
+  // `memory` is the in-memory recorder (the integration tests, and a developer machine that cannot
+  // pull the MinIO image — KL-21); `minio` is the real object store. A production deployment MUST say
+  // `minio` explicitly, because defaulting to memory there would silently lose every uploaded ID
+  // document on restart — the exact quiet wrongness AGENTS.md §2.2 bans.
+  DOCUMENT_STORAGE: z.enum(["memory", "minio"]).default("memory"),
+  S3_ENDPOINT: z.string().default(""),
+  S3_REGION: z.string().default(""),
+  S3_BUCKET: z.string().default(""),
+  S3_ACCESS_KEY: z.string().default(""),
+  S3_SECRET_KEY: z.string().default(""),
+  // A string enum rather than a boolean on purpose: `z.coerce.boolean()` turns "false" into true,
+  // and an unexpected value here must fail the boot rather than be guessed.
+  S3_FORCE_PATH_STYLE: z.enum(["true", "false"]).default("true"),
+  // Signed-URL lifetime for provider documents (docs/SECURITY.md §5: 5 minutes).
+  S3_PRESIGN_TTL_SECONDS: z.coerce.number().int().positive().default(300),
+
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   // Optional: when empty, error reporting stays disabled rather than pointing at a made-up endpoint.
   SENTRY_DSN: z
@@ -108,10 +155,48 @@ export function buildConfig(raw: Record<string, unknown>): Env {
     );
   }
   const env = parsed.data;
+  // Cross-field rules that are not expressible in a single Zod branch, kept here so there is one
+  // place that decides "this configuration is deployable" (the same discipline the per-field schema
+  // follows).
+  assertStorageConfiguration(env);
   return {
     ...env,
     EMERGENCY_NUMBERS: env.EMERGENCY_NUMBERS,
   };
+}
+
+/** The variables the MinIO adapter needs, in the order a failure should list them. */
+const S3_VARIABLES = [
+  "S3_ENDPOINT",
+  "S3_REGION",
+  "S3_BUCKET",
+  "S3_ACCESS_KEY",
+  "S3_SECRET_KEY",
+] as const;
+
+/**
+ * The document-storage configuration must be complete, and production must not default to memory.
+ *
+ * A selected adapter that is missing its variables is a deployment error, not a default to invent
+ * (docs/ADR/0008); a production deployment that silently stored ID documents in RAM would lose them
+ * on restart and then claim to have reviewed them (docs/LEGAL-CHECKLIST.md §3).
+ */
+function assertStorageConfiguration(env: Env): void {
+  if (env.DOCUMENT_STORAGE === "minio") {
+    const missing = S3_VARIABLES.filter((name) => env[name].trim().length === 0);
+    if (missing.length > 0) {
+      throw new Error(
+        `Refusing to start: DOCUMENT_STORAGE=minio but ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not set. ` +
+          "A configured-but-unreachable storage adapter must fail the boot, not fall back (AGENTS.md §2.2).",
+      );
+    }
+  }
+  if (env.NODE_ENV === "production" && env.DOCUMENT_STORAGE !== "minio") {
+    throw new Error(
+      "Refusing to start: NODE_ENV=production must set DOCUMENT_STORAGE=minio. " +
+        "The in-memory storage loses every uploaded document on restart (docs/KNOWN-LIMITS.md KL-21).",
+    );
+  }
 }
 
 /** Parse only the emergency-number list, for a unit test that does not need a whole environment. */

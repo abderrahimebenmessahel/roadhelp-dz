@@ -36,7 +36,11 @@ const DOMAIN_TO_HTTP: Readonly<Record<DomainError["code"], number>> = {
   invalid_phone: 400,
   currency_mismatch: 400,
   negative_amount: 400,
-  integration_not_configured: 500,
+  // 503, not 500: an adapter the environment selects but does not configure is a dependency the
+  // deployment must fix, and a 5xx that says "internal error" hides that (docs/ADR-0008:
+  // "Refusing to start with a silently broken integration" is the in-process form; this is the
+  // in-request form for the paths that reach an adapter per request).
+  integration_not_configured: 503,
 };
 
 const PROBLEM_TYPE = (status: number): string =>

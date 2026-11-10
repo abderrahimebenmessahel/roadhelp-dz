@@ -3,6 +3,9 @@ import { buildConfig, parseEmergencyNumbers } from "./env.schema.js";
 
 const VALID: Record<string, unknown> = {
   API_PUBLIC_URL: "http://localhost:4000",
+  // Required, because an application that boots with no connection string fails on the first query
+  // (AGENTS.md §2.2).
+  DATABASE_URL: "postgresql://roadhelp:change-me@localhost:5432/roadhelp",
   EMERGENCY_NUMBERS:
     "الحماية المدنية|Protection Civile|14;الدرك الوطني|Gendarmerie Nationale|1055;الشرطة|Police Nationale|17",
   SEED_BASE_FARE_MINOR: 120000,
@@ -13,6 +16,10 @@ const VALID: Record<string, unknown> = {
   SEED_GRACE_WINDOW_SECONDS: 120,
   SEED_NIGHT_SURCHARGE_BP: 2000,
   SEED_REMOTE_SURCHARGE_BP: 1500,
+  // The auth identity (ADR-0007). No defaults for the signing key: a hard-coded secret is banned.
+  JWT_ACCESS_SECRET: "unit-test-signing-secret-not-a-real-one",
+  JWT_ISSUER: "roadhelp-dz-test",
+  JWT_AUDIENCE: "roadhelp-dz-test",
 };
 
 describe("parseEmergencyNumbers", () => {
@@ -87,6 +94,60 @@ describe("buildConfig", () => {
     );
   });
 
+  describe("the document storage configuration", () => {
+    const MINIO_ENV = {
+      DOCUMENT_STORAGE: "minio",
+      S3_ENDPOINT: "http://localhost:9000",
+      S3_REGION: "us-east-1",
+      S3_BUCKET: "roadhelp-documents",
+      S3_ACCESS_KEY: "roadhelp",
+      S3_SECRET_KEY: "change-me-local-only",
+      S3_FORCE_PATH_STYLE: "true",
+      S3_PRESIGN_TTL_SECONDS: 300,
+    };
+
+    it("defaults to the in-memory storage, because no MinIO image is reachable (KL-21)", () => {
+      const config = buildConfig(VALID);
+      expect(config.DOCUMENT_STORAGE).toBe("memory");
+    });
+
+    it("accepts a complete MinIO configuration", () => {
+      const config = buildConfig({ ...VALID, ...MINIO_ENV });
+      expect(config.DOCUMENT_STORAGE).toBe("minio");
+      expect(config.S3_BUCKET).toBe("roadhelp-documents");
+      expect(config.S3_PRESIGN_TTL_SECONDS).toBe(300);
+    });
+
+    it("refuses to start when minio is selected but its variables are missing", () => {
+      // A configured-but-broken adapter must fail the boot, not fall back to memory (AGENTS.md §2.2).
+      expect(() => buildConfig({ ...VALID, DOCUMENT_STORAGE: "minio" })).toThrow(
+        /DOCUMENT_STORAGE=minio but S3_ENDPOINT/,
+      );
+      expect(() => buildConfig({ ...VALID, ...MINIO_ENV, S3_SECRET_KEY: "" })).toThrow(
+        /S3_SECRET_KEY is not set/,
+      );
+    });
+
+    it("refuses an unknown storage adapter", () => {
+      expect(() => buildConfig({ ...VALID, DOCUMENT_STORAGE: "filesystem" })).toThrow(
+        /Refusing to start/,
+      );
+    });
+
+    it("refuses to let production default to the in-memory storage", () => {
+      // Every uploaded ID document would be lost on restart, and the platform would still claim to
+      // have reviewed it (docs/LEGAL-CHECKLIST.md §3).
+      expect(() =>
+        buildConfig({ ...VALID, NODE_ENV: "production", DOCUMENT_STORAGE: "memory" }),
+      ).toThrow(/NODE_ENV=production must set DOCUMENT_STORAGE=minio/);
+    });
+
+    it("accepts production with the MinIO adapter configured", () => {
+      const config = buildConfig({ ...VALID, ...MINIO_ENV, NODE_ENV: "production" });
+      expect(config.DOCUMENT_STORAGE).toBe("minio");
+    });
+  });
+
   it("treats an empty SENTRY_DSN as disabled rather than as a configured endpoint", () => {
     expect(buildConfig({ ...VALID, SENTRY_DSN: "" }).SENTRY_DSN).toBeNull();
     expect(buildConfig({ ...VALID, SENTRY_DSN: "https://sentry.example/1" }).SENTRY_DSN).toBe(
@@ -104,5 +165,46 @@ describe("buildConfig", () => {
     expect(() => buildConfig({ ...VALID, PORT: "-1" })).toThrow();
     expect(() => buildConfig({ ...VALID, PORT: "1.5" })).toThrow();
     expect(() => buildConfig({ ...VALID, PORT: "abc" })).toThrow();
+  });
+});
+
+describe("auth configuration (ADR-0007)", () => {
+  it("requires the JWT signing key, issuer and audience, with no hard-coded default", () => {
+    // A missing signing key must fail the boot; a default secret would be a hidden backdoor.
+    expect(() => buildConfig({ ...VALID, JWT_ACCESS_SECRET: undefined })).toThrow(
+      /JWT_ACCESS_SECRET/,
+    );
+    expect(() => buildConfig({ ...VALID, JWT_ISSUER: "" })).toThrow(/JWT_ISSUER/);
+  });
+
+  it("defaults the documented token lifetimes and OTP limits from .env.example", () => {
+    const config = buildConfig(VALID);
+    expect(config.ACCESS_TOKEN_TTL_SECONDS).toBe(900);
+    expect(config.REFRESH_TOKEN_TTL_DAYS).toBe(30);
+    expect(config.TOKEN_VERSION).toBe(1);
+    expect(config.OTP_TTL_SECONDS).toBe(600);
+    expect(config.OTP_MAX_ATTEMPTS).toBe(5);
+    expect(config.OTP_MAX_PER_NUMBER_PER_15MIN).toBe(3);
+    expect(config.OTP_MAX_PER_IP_PER_HOUR).toBe(20);
+  });
+
+  it("treats an empty REDIS_URL as not configured, but refuses an empty DATABASE_URL", () => {
+    // REDIS_URL may be absent: the app should then fail loudly on the code path that needs it, which
+    // is what IntegrationNotConfiguredError is for. DATABASE_URL may not: every feature module reads
+    // from it, so an application that boots without one fails on the first query instead of at boot.
+    expect(buildConfig({ ...VALID, REDIS_URL: "" }).REDIS_URL).toBeNull();
+    expect(buildConfig({ ...VALID, REDIS_URL: "redis://localhost:6379/0" }).REDIS_URL).toBe(
+      "redis://localhost:6379/0",
+    );
+    expect(() => buildConfig({ ...VALID, DATABASE_URL: "" })).toThrow(/DATABASE_URL/);
+    expect(() => buildConfig({ ...VALID, DATABASE_URL: "not-a-url" })).toThrow(/DATABASE_URL/);
+  });
+
+  it("refuses a token version or OTP attempt cap of zero", () => {
+    // A zero attempt cap means no code ever verifies; a zero token version collides with a
+    // missing claim and would silently accept a token minted without one.
+    expect(() => buildConfig({ ...VALID, TOKEN_VERSION: 0 })).toThrow();
+    expect(() => buildConfig({ ...VALID, OTP_MAX_ATTEMPTS: 0 })).toThrow();
+    expect(() => buildConfig({ ...VALID, OTP_TTL_SECONDS: -1 })).toThrow();
   });
 });

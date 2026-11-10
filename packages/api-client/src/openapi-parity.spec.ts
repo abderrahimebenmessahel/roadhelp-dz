@@ -50,13 +50,33 @@ const CLIENT_OPERATIONS: readonly { readonly method: string; readonly operation:
   { method: "quoteTariff", operation: "quoteTariff" },
   { method: "diagnosticQuestions", operation: "getDiagnosticQuestions" },
   { method: "diagnose", operation: "postDiagnosis" },
+  { method: "requestOtp", operation: "requestOtp" },
+  { method: "verifyOtp", operation: "verifyOtp" },
+  { method: "refreshSession", operation: "refreshSession" },
+  { method: "logoutSession", operation: "logoutSession" },
+  // The community directory (docs/API-DESIGN.md §6).
+  { method: "createDirectoryEntry", operation: "createDirectoryEntry" },
+  { method: "searchDirectoryEntries", operation: "searchDirectoryEntries" },
+  { method: "getDirectoryEntry", operation: "getDirectoryEntry" },
+  { method: "reportDirectoryEntry", operation: "reportDirectoryEntry" },
+  // Provider document verification (docs/API-DESIGN.md §2).
+  { method: "getProviderVerification", operation: "getProviderVerification" },
+  { method: "createDocumentUploadUrl", operation: "createDocumentUploadUrl" },
+  { method: "submitProviderDocument", operation: "submitProviderDocument" },
 ];
 
 /**
  * Prototype methods that are deliberately NOT endpoints: the transport helpers. Anything else must
  * appear in the table, so an endpoint method added without a spec entry is caught here.
  */
-const NON_ENDPOINT_METHODS = new Set(["constructor", "request", "get", "post", "parse"]);
+const NON_ENDPOINT_METHODS = new Set([
+  "constructor",
+  "request",
+  "get",
+  "post",
+  "postNoContent",
+  "parse",
+]);
 
 const CLIENT_METHODS = Object.getOwnPropertyNames(RoadHelpApiClient.prototype).filter(
   (name) => !NON_ENDPOINT_METHODS.has(name),
@@ -81,6 +101,14 @@ describe("openapi parity", () => {
       "DiagnosticQuestion",
       "DiagnosisResult",
       "ProblemDetails",
+      // The auth flow's types (ADR-0007).
+      "OtpChannel",
+      "OtpRequest",
+      "OtpRequestResult",
+      "OtpVerify",
+      "RefreshRequest",
+      "AuthenticatedUser",
+      "AuthTokens",
     ];
     for (const name of required) {
       expect(

@@ -112,11 +112,26 @@ offers are cancelled.
 `id, provider_id, service_type enum(problem_type-derived), vehicle_class enum(vehicle_class)`.
 The join of capability × vehicle class is what dispatch filters on. Unique `(provider_id, service_type, vehicle_class)`.
 
+### `document_requirements` — ADMIN-CONFIGURABLE (migration 004)
+
+`id, document_type text CHECK(upper-snake-case), is_required bool, applies_to_provider_class text null (= every class), requires_expiry bool, review_status enum(PENDING|APPROVED|REJECTED), description_ar, description_fr, is_active bool, created_by, created_at, updated_at`.
+Unique on `(document_type, applies_to_provider_class)` via two partial unique indexes (one for the
+class-wide rows, one for the class-specific ones), so `verificationStatus` can never be ambiguous.
+**The owner's decision (docs/ASSUMPTIONS.md): which documents a provider must hand over is DATA, not
+code.** A new document type is a row an administrator inserts — never a migration, never a code
+change, never a Postgres enum. The six defaults are seeded as rows (matching `packages/shared`'s
+`DOCUMENT_TYPES`): ID_CARD, DRIVING_LICENCE, TOWING_LICENCE (TOW_TRUCK only), VEHICLE_REGISTRATION,
+INSURANCE, TRUCK_PHOTO (TOW_TRUCK only, optional). A lawyer's answer changes a row, and the
+integration test `test/providers.integration.spec.ts` proves that the verification output follows
+without a deploy.
+
 ### `provider_documents`
 
-`id, provider_id, type enum(ID_CARD|DRIVING_LICENCE|TOWING_LICENCE|VEHICLE_REGISTRATION|INSURANCE|TRUCK_PHOTO), storage_key, status enum(PENDING|APPROVED|REJECTED), rejection_reason, reviewed_by, reviewed_at, expires_at null, created_at`.
+`id, provider_id, requirement_id (fk document_requirements, ON DELETE RESTRICT), storage_key, status enum(PENDING|APPROVED|REJECTED), rejection_reason, reviewed_by, reviewed_at, expires_at null, created_at`.
 Only MinIO keys are stored, never blob data. `expires_at` drives a verification-expiry warning job.
-The app records documents; it **never asserts that a licence is valid** (see `docs/LEGAL-CHECKLIST.md`).
+A partial unique index allows one PENDING document per (provider, requirement) — the same mechanism
+ADR-0015 uses for offers — and a CHECK makes a rejection reason mandatory.
+The app records documents; it **never asserts that a licence is valid** (see `docs/LEGAL-CHECKLIST.md` §3).
 
 ### `provider_positions`
 

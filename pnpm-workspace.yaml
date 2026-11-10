@@ -1,16 +1,13 @@
 packages:
-  - "apps/*"
-  # apps/mobile-provider is deliberately excluded: the Expo/React Native dependency tree is a Phase 4
-  # deliverable (docs/KNOWN-LIMITS.md KL-05), and pulling it into the root install would make a
-  # `pnpm install` cost roughly a gigabyte for code that cannot be built yet.
+  - apps/*
   - "!apps/mobile-provider"
-  - "packages/*"
-
-# Post-install scripts are opt-in, one package at a time (pnpm 12 refuses to run them silently).
-# Each entry below exists because the package cannot work without its native/binary build step.
+  - packages/*
 allowBuilds:
   esbuild: true
-  # NestJS reads its DI metadata from the compiled output; its core build step is required.
   "@nestjs/core": true
-  # bullmq's optional dependency for structured-clone support; the queue silently degrades without it.
-  "msgpackr-extract": true
+  msgpackr-extract: true
+  ssh2: true
+  cpu-features: true
+  protobufjs: true
+minimumReleaseAgeExclude:
+  - jose@6.2.17

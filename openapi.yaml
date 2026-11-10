@@ -14,8 +14,9 @@ info:
   description: |
     Free, non-profit roadside-assistance platform for Algeria.
 
-    **Status: Phase 0.** Only the tariff quote, the diagnostic tree, and the health endpoints exist.
-    The request flow is Phase 3 and the partner API is Phase 6 (see `docs/ROADMAP.md`).
+    **Status: Phase 1.** The tariff quote, the diagnostic tree, the health endpoints and the OTP
+    auth flow (`/auth/*`) exist. The request flow is Phase 3 and the partner API is Phase 6 (see
+    `docs/ROADMAP.md`).
 
     **Money:** all amounts are integer minor units with an explicit currency. The client never sends a
     price; prices are computed server-side only (ADR-0010).
@@ -32,10 +33,28 @@ servers:
 tags:
   - name: health
     description: Liveness and readiness.
+  - name: auth
+    description: |
+      OTP login with rotating refresh tokens (ADR-0007). The phone number IS the identity: it is
+      normalised server-side, codes are stored hashed and never echoed back, and a wrong code is
+      indistinguishable from an unknown number.
   - name: tariffs
     description: Price computation. Quotes only; confirmation freezes an immutable snapshot.
   - name: diagnostic
     description: The rule-based symptom tree that maps a driver's report to the right service.
+  - name: directory
+    description: |
+      The crowd-sourced mechanic directory. Entries are `PENDING` until an administrator approves
+      them, duplicates are flagged and never merged, and a phone number is masked unless the caller is
+      the author or an administrator (docs/SECURITY.md §1). The moderation routes are deliberately
+      absent from this published spec.
+  - name: providers
+    description: |
+      Provider document verification. The list of required documents is admin-configurable data, so
+      the answer to "what do you still owe" is read at request time and a new document type needs no
+      deploy. The platform records what an administrator reviewed; it never asserts that a licence is
+      valid (docs/LEGAL-CHECKLIST.md §3). The configuration and review routes are deliberately absent
+      from this published spec.
 
 paths:
   /health/live:
@@ -190,8 +209,695 @@ paths:
         "400":
           $ref: "#/components/responses/ProblemDetails"
 
+  /auth/otp/request:
+    post:
+      tags: [auth]
+      summary: Request a login code
+      description: |
+        Sends a 6-digit code to an Algerian mobile number by SMS (email is the fallback when SMS is
+        unavailable). The code itself is **never** in this response — not in a development mode
+        either: delivery is a server-side adapter (docs/ARCHITECTURE.md §notifications), and a code
+        that appears in an HTTP response body is a code an attacker can read.
+
+        Rate limited twice over: 3 requests per 15 minutes per phone number and 20 per hour per IP
+        (docs/API-DESIGN.md §2). Both refusals are `429` with `Retry-After`; the per-number bucket's
+        counters ride on `X-RateLimit-Limit` / `-Remaining` / `-Reset`.
+
+        A number that is not a valid Algerian number is rejected here with `invalid_input`; a valid
+        number is never told whether it is registered.
+      operationId: requestOtp
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OtpRequest"
+      responses:
+        "200":
+          description: |
+            The code was dispatched. The response says nothing about whether the number is registered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OtpRequestResult"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /auth/otp/verify:
+    post:
+      tags: [auth]
+      summary: Exchange a code for a session
+      description: |
+        Verifies a code and returns an access token, a refresh token, and the authenticated user.
+        A first-time number is registered here as a `CUSTOMER` account with no consent on file —
+        `user.consentGiven` is false until the consent flow completes, and no service is available
+        before it (docs/SECURITY.md §4, Law 18-07).
+
+        Every failure — a wrong code, an expired code, a code whose 5-attempt cap is spent, or a
+        number that never requested one — is the **same** `400 invalid_input`. That is deliberate:
+        a distinguishable response would enumerate registered numbers (docs/SECURITY.md §3-I).
+      operationId: verifyOtp
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OtpVerify"
+      responses:
+        "200":
+          description: The session, exactly as documented in `AuthTokens`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokens"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: Rotate a refresh token
+      description: |
+        Exchanges a refresh token for a new token pair. Every accepted refresh **rotates**: the
+        presented token is revoked and the new one continues its family.
+
+        Presenting a token that was already revoked is treated as a replay and revokes the whole
+        family — the current token included (ADR-0007). A stolen token is therefore usable only
+        until the real client next refreshes, and its use kills the thief's own session too.
+      operationId: refreshSession
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "200":
+          description: The rotated session.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokens"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Revoke a session
+      description: |
+        Revokes the presented token's whole family, so a rotated sibling cannot outlive the logout.
+        Idempotent: a token this deployment never knew changes nothing and the answer is the same
+        204, because confirming a token was real would be an enumeration signal.
+      operationId: logoutSession
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefreshRequest"
+      responses:
+        "204":
+          description: The session is gone (or was never known).
+
+  /directory/entries:
+    post:
+      tags: [directory]
+      summary: Add a mechanic, vulcanisateur or fuel station to the directory
+      description: |
+        New entries are `PENDING` and invisible until an administrator approves them. Duplicate
+        detection runs on create (the same normalised name, or the same type within 60 m) and flags
+        the row as `DUPLICATE` — it is never merged, and the response names the entries a moderator
+        should compare against.
+      operationId: createDirectoryEntry
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateDirectoryEntry"
+      responses:
+        "201":
+          description: The entry, `PENDING` or `DUPLICATE`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedDirectoryEntry"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "409":
+          $ref: "#/components/responses/ProblemDetails"
+    get:
+      tags: [directory]
+      summary: Search the approved directory
+      description: |
+        Returns approved entries only. An anonymous caller sees a MASKED phone number; an
+        administrator sees the full E.164 number. A pending entry is never in the result set, so its
+        number cannot leak through a search (docs/SECURITY.md §1).
+      operationId: searchDirectoryEntries
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: near[lat]
+          in: query
+          required: false
+          description: Latitude of the search centre. Requires `near[lng]`; the radius defaults to 8000 m.
+          schema: { type: number, minimum: -90, maximum: 90 }
+        - name: near[lng]
+          in: query
+          required: false
+          description: Longitude of the search centre.
+          schema: { type: number, minimum: -180, maximum: 180 }
+        - name: radius
+          in: query
+          required: false
+          description: Radius in metres, at most 50000. Only together with `near[lat]` and `near[lng]`.
+          schema: { type: integer, minimum: 1, maximum: 50000 }
+        - name: type
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/DirectoryEntryType"
+        - name: wilaya
+          in: query
+          required: false
+          description: One of Algeria's 58 wilaya codes.
+          schema: { type: string, pattern: '^(0[1-9]|[1-4][0-9]|5[0-8])$' }
+        - name: limit
+          in: query
+          required: false
+          description: Page size, at most 100.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        "200":
+          description: The matching approved entries, ordered by distance when a centre was given.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DirectoryEntry"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /directory/entries/{entryId}:
+    get:
+      tags: [directory]
+      summary: One directory entry
+      description: |
+        An approved entry is public. A pending, rejected or duplicate entry is visible to its author
+        and to administrators only; for anybody else it is `404`, because an unapproved submission is
+        not public knowledge.
+      operationId: getDirectoryEntry
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: entryId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The entry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DirectoryEntry"
+        "404":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /directory/entries/{entryId}/reports:
+    post:
+      tags: [directory]
+      summary: Report wrong data about an entry
+      description: |
+        Any signed-in user may report, including the entry's own author. An `OTHER` report must
+        describe the problem, or it cannot be acted on.
+      operationId: reportDirectoryEntry
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: entryId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateDirectoryReport"
+      responses:
+        "201":
+          description: The report, `OPEN`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DirectoryReport"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "404":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /providers/me/verification:
+    get:
+      tags: [providers]
+      summary: What this provider still owes, and what has been reviewed
+      description: |
+        The requirements are ADMIN-CONFIGURABLE rows, so this list changes when an administrator adds
+        a document type — with no deploy. The status vocabulary is "reviewed and approved", never
+        "licence valid": the platform records what an administrator reviewed and when
+        (docs/LEGAL-CHECKLIST.md §3).
+      operationId: getProviderVerification
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The provider's verification status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderVerificationStatus"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /providers/me/documents/upload-url:
+    post:
+      tags: [providers]
+      summary: A pre-signed upload URL for one document
+      description: |
+        The object key is minted here, on the server, from the authenticated provider's id: a client
+        never names its own key. PUT the bytes to the returned URL, then record the upload with
+        `POST /providers/me/documents`.
+      operationId: createDocumentUploadUrl
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DocumentUploadUrlRequest"
+      responses:
+        "201":
+          description: The pre-signed target.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentUploadTarget"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /providers/me/documents:
+    post:
+      tags: [providers]
+      summary: Record that a document was uploaded
+      description: |
+        Creates a `PENDING` document row. The storage key must name THIS provider and THIS
+        requirement — a key belonging to somebody else is refused. A requirement that demands an
+        expiry requires one, and a document that has already expired is refused.
+      operationId: submitProviderDocument
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmitProviderDocument"
+      responses:
+        "201":
+          description: The recorded document, `PENDING`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderDocument"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+
 components:
   schemas:
+    GeoPoint:
+      type: object
+      description: WGS84 degrees. Stored as a PostGIS geography(Point,4326).
+      required: [lat, lng]
+      properties:
+        lat: { type: number, minimum: -90, maximum: 90 }
+        lng: { type: number, minimum: -180, maximum: 180 }
+
+    DirectoryEntryType:
+      type: string
+      description: The kinds of place the community directory carries.
+      enum: [MECHANIC, VULCANISATEUR, FUEL_STATION, TOW_PRO]
+
+    DirectoryReportReason:
+      type: string
+      description: |
+        Why an entry was reported. `OTHER` must carry a description, or a moderator cannot act on it.
+      enum: [WRONG_DATA, CLOSED, PRICE, OTHER]
+
+    CreateDirectoryEntry:
+      type: object
+      description: |
+        A new directory entry. Unknown fields are REJECTED, not stripped, so a `status` cannot be
+        smuggled in (docs/SECURITY.md §3, Tampering).
+      required: [type, name, phone, location, wilaya]
+      properties:
+        type:
+          $ref: "#/components/schemas/DirectoryEntryType"
+        name: { type: string, minLength: 1, maxLength: 200 }
+        phone:
+          type: string
+          description: An Algerian number in any common form; stored normalised to E.164.
+        location:
+          $ref: "#/components/schemas/GeoPoint"
+        address: { type: [string, "null"], maxLength: 300 }
+        wilaya:
+          type: string
+          description: One of Algeria's 58 wilaya codes.
+          pattern: '^(0[1-9]|[1-4][0-9]|5[0-8])$'
+
+    DirectoryEntry:
+      type: object
+      description: |
+        One entry, as a caller may see it. `phoneE164` is present only for an administrator or the
+        author; `phoneMasked` only for everybody else, and only on an approved entry — a pending
+        entry's number is never returned at all.
+      required: [id, type, name, location, wilaya, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        type:
+          $ref: "#/components/schemas/DirectoryEntryType"
+        name: { type: string }
+        phoneE164:
+          type: [string, "null"]
+          description: The full E.164 number. Only for an administrator or the entry's author.
+        phoneMasked:
+          type: [string, "null"]
+          description: "A masked number, e.g. `+213 555 … 34 56`."
+        location:
+          $ref: "#/components/schemas/GeoPoint"
+        address: { type: [string, "null"] }
+        wilaya: { type: string }
+        status:
+          type: string
+          enum: [PENDING, APPROVED, REJECTED, DUPLICATE]
+        distanceMeters:
+          type: [number, "null"]
+          description: Distance from the search centre, present only when the query gave one.
+        duplicateOfId:
+          type: [string, "null"]
+          format: uuid
+          description: The row a moderator should keep, when a moderator decided this is a duplicate.
+        verifiedBy:
+          type: [string, "null"]
+          format: uuid
+          description: The administrator who decided the status.
+        createdAt: { type: string, format: date-time }
+
+    CreatedDirectoryEntry:
+      type: object
+      description: A created entry, plus the duplicates it was flagged against.
+      required: [entry, duplicateOfIds]
+      properties:
+        entry:
+          $ref: "#/components/schemas/DirectoryEntry"
+        duplicateOfIds:
+          type: array
+          description: The entries an administrator should compare against. Never merged automatically.
+          items: { type: string, format: uuid }
+
+    CreateDirectoryReport:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          $ref: "#/components/schemas/DirectoryReportReason"
+        description: { type: [string, "null"], maxLength: 2000 }
+
+    DirectoryReport:
+      type: object
+      required: [id, entryId, reason, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        entryId: { type: string, format: uuid }
+        reason:
+          $ref: "#/components/schemas/DirectoryReportReason"
+        description: { type: [string, "null"] }
+        status:
+          type: string
+          enum: [OPEN, ACTIONED, DISMISSED]
+        createdAt: { type: string, format: date-time }
+
+    ProviderVerificationStatus:
+      type: object
+      description: |
+        Which admin-configured requirements a provider has satisfied, which are missing, and which
+        expire soon. `SATISFIED` means "reviewed and approved by an administrator" — never "valid"
+        (docs/LEGAL-CHECKLIST.md §3).
+      required: [providerId, providerClass, providerStatus, isComplete, missingDocumentTypes, requirements]
+      properties:
+        providerId: { type: string, format: uuid }
+        providerClass:
+          type: string
+          enum: [TOW_TRUCK, MOBILE_MECHANIC, VULCANISATEUR, FUEL_DELIVERY]
+        providerStatus:
+          type: string
+          enum: [PENDING, VERIFIED, SUSPENDED, BANNED]
+        isComplete:
+          type: boolean
+          description: True when every REQUIRED, ACTIVE requirement for this class is reviewed and approved.
+        missingDocumentTypes:
+          type: array
+          description: The document types still missing, for the provider app's checklist.
+          items: { type: string }
+        requirements:
+          type: array
+          items:
+            $ref: "#/components/schemas/RequirementVerification"
+
+    RequirementVerification:
+      type: object
+      description: One requirement's state for one provider.
+      required: [requirementId, documentType, isRequired, requiresExpiry, state, documentId, expiresAt, expiringWithin30Days]
+      properties:
+        requirementId: { type: string, format: uuid }
+        documentType:
+          type: string
+          description: "Free text, upper-snake-case: a document type is configuration, not a code constant."
+        isRequired: { type: boolean }
+        requiresExpiry: { type: boolean }
+        descriptionAr: { type: [string, "null"] }
+        descriptionFr: { type: [string, "null"] }
+        state:
+          type: string
+          description: |
+            `SATISFIED` (reviewed and approved), `AWAITING_REVIEW`, `REJECTED`, `MISSING`,
+            `NOT_SUBMITTED`, `EXPIRY_MISSING` (an expiry the requirement demands was never recorded),
+            `EXPIRED`. Never "valid".
+          enum: [SATISFIED, AWAITING_REVIEW, REJECTED, MISSING, NOT_SUBMITTED, EXPIRY_MISSING, EXPIRED]
+        documentId: { type: [string, "null"], format: uuid }
+        expiresAt: { type: [string, "null"], format: date-time }
+        expiringWithin30Days: { type: boolean }
+
+    DocumentUploadUrlRequest:
+      type: object
+      required: [requirementId, contentType]
+      properties:
+        requirementId: { type: string, format: uuid }
+        contentType:
+          type: string
+          description: What the bytes are. An allow-list, so a document store cannot host anything else.
+          enum: [application/pdf, image/jpeg, image/png, image/heic, image/webp]
+
+    DocumentUploadTarget:
+      type: object
+      required: [objectKey, url, expiresAt, contentType]
+      properties:
+        objectKey:
+          type: string
+          description: Minted by the server; record it with `POST /providers/me/documents`.
+        url:
+          type: string
+          description: A short-lived pre-signed PUT URL. The object itself is private.
+        expiresAt: { type: string, format: date-time }
+        contentType: { type: string }
+
+    SubmitProviderDocument:
+      type: object
+      description: |
+        Records the upload. `expiresAt` is required when the requirement demands an expiry and must be
+        in the future: a document that has already expired is not evidence.
+      required: [requirementId, storageKey]
+      properties:
+        requirementId: { type: string, format: uuid }
+        storageKey:
+          type: string
+          description: The key the pre-signed upload returned. It must name this provider.
+        expiresAt: { type: [string, "null"], format: date-time }
+
+    ProviderDocument:
+      type: object
+      description: |
+        A provider's own view of a document. The reviewer's identity is deliberately absent — an
+        internal identifier — and lives in the audit log instead (AGENTS.md §2.8).
+      required: [id, requirementId, storageKey, status, rejectionReason, expiresAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        requirementId: { type: string, format: uuid }
+        storageKey: { type: string }
+        status:
+          type: string
+          enum: [PENDING, APPROVED, REJECTED]
+        rejectionReason: { type: [string, "null"] }
+        expiresAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+        reviewedAt:
+          type: [string, "null"]
+          format: date-time
+          description: When an administrator decided it, rather than who.
+    OtpChannel:
+      type: string
+      description: |
+        How a login code is delivered. `SMS` is the default and the only channel a mobile line can
+        receive; `EMAIL` is the fallback when SMS is unavailable (ADR-0007).
+      enum: [SMS, EMAIL]
+
+    UserRole:
+      type: string
+      description: |
+        The account's role, from `@roadhelp/shared`'s `USER_ROLES`. It decides what the bearer guard
+        allows; it is never settable from a request body — elevation is an admin action.
+      enum: [CUSTOMER, PROVIDER, ADMIN, PARTNER, SUPER_ADMIN]
+
+    OtpRequest:
+      type: object
+      description: |
+        A login-code request. Unknown fields are rejected, not stripped (docs/API-DESIGN.md §1).
+      required: [phone]
+      properties:
+        phone:
+          type: string
+          maxLength: 32
+          description: Any Algerian input form (`0555 12 34 56`, `+213555123456`); normalised server-side.
+        channel:
+          $ref: "#/components/schemas/OtpChannel"
+
+    OtpRequestResult:
+      type: object
+      description: |
+        The whole answer to a code request. There is no `code` field, by design — see the endpoint
+        description.
+      required: [sent, channel, expiresInSeconds]
+      properties:
+        sent:
+          type: boolean
+          const: true
+        channel:
+          $ref: "#/components/schemas/OtpChannel"
+        expiresInSeconds:
+          type: integer
+          minimum: 1
+          description: How long the code stays valid; the client's cue for the resend affordance.
+
+    OtpVerify:
+      type: object
+      required: [phone, code]
+      properties:
+        phone:
+          type: string
+          maxLength: 32
+        code:
+          type: string
+          pattern: "^[0-9]{6}$"
+          description: The 6 digits that were sent.
+        deviceName:
+          type: string
+          maxLength: 128
+          description: Optional free-text device label (e.g. "Chrome Android"); persisted in a later migration.
+
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: The opaque rotating token from a previous verify or refresh.
+
+    AuthenticatedUser:
+      type: object
+      description: |
+        The authenticated account, as a client may see it. The phone number is masked: a response
+        body never carries a dialable number (docs/SECURITY.md §3-I). `consentGiven` is false for a
+        brand-new account — no consent, no service (docs/SECURITY.md §4).
+      required: [id, phoneMasked, role, locale, consentGiven]
+      properties:
+        id:
+          type: string
+          format: uuid
+        phoneMasked:
+          type: string
+          description: e.g. `+213 555 … 34 56`.
+        role:
+          $ref: "#/components/schemas/UserRole"
+        locale:
+          type: string
+          enum: [ar, fr]
+        consentGiven:
+          type: boolean
+
+    AuthTokens:
+      type: object
+      description: |
+        A minted session: a short-lived access JWT (`expiresIn` seconds) and the next refresh token
+        in the family (ADR-0007).
+      required: [accessToken, refreshToken, expiresIn, user]
+      properties:
+        accessToken:
+          type: string
+          description: "A bearer JWT for `Authorization: Bearer <token>`."
+        refreshToken:
+          type: string
+          description: Opaque, single-use, rotating. Store it; never send it anywhere but /auth/refresh.
+        expiresIn:
+          type: integer
+          minimum: 1
+          description: Access-token lifetime in seconds.
+        user:
+          $ref: "#/components/schemas/AuthenticatedUser"
+
     Currency:
       type: string
       description: ISO 4217. Algeria uses DZD.
@@ -357,5 +1063,6 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: |
-        Short-lived access tokens from `POST /v1/auth/otp/verify` (Phase 1, ADR-0007). No endpoint in
-        Phase 0 requires authentication, because the request flow does not exist yet.
+        Short-lived access tokens from `POST /v1/auth/otp/verify` (ADR-0007). The auth endpoints
+        themselves need no credential — each is a login entry point or a credential exchange, and
+        each is documented `security: []` accordingly.

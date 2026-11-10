@@ -92,7 +92,7 @@ export class RequestStateMachineRepo {
     const result = await this.pool.query("SELECT status FROM service_requests WHERE id = $1", [
       requestId,
     ]);
-    const status = result.rows[0]?.["status"];
+    const status = (result.rows[0] as Record<string, unknown> | undefined)?.["status"];
     return typeof status === "string" ? (status as RequestStatus) : null;
   }
 
@@ -124,7 +124,7 @@ export class RequestStateMachineRepo {
          FROM request_status_history WHERE request_id = $1 ORDER BY created_at ASC, id ASC`,
       [requestId],
     );
-    return result.rows.map((row) => ({
+    return (result.rows as Record<string, unknown>[]).map((row) => ({
       from: (row["from_status"] as RequestStatus | null) ?? null,
       to: row["to_status"] as RequestStatus,
       at: new Date(String(row["created_at"])),
@@ -148,7 +148,7 @@ export class RequestStateMachineRepo {
        RETURNING request_id`,
       [offerId, providerId],
     );
-    const requestId = updated.rows[0]?.["request_id"];
+    const requestId = (updated.rows[0] as Record<string, unknown> | undefined)?.["request_id"];
     if (requestId === undefined) {
       return { won: false, requestId: null };
     }

@@ -14,11 +14,13 @@
 
 import {
   coarsenPoint,
+  DEFAULT_LAUNCH_REGION,
   haversineMeters,
   isValidPoint,
   PROBLEM_TYPES,
   PROVIDER_CLASSES,
   REQUEST_STATUSES,
+  simulationArea,
   VEHICLE_CLASSES,
   type GeoPoint,
   type ProblemType,
@@ -27,15 +29,14 @@ import {
   type VehicleClass,
 } from "@roadhelp/shared";
 
-/** The area the simulation covers: Algiers and the eastern start of the A1. */
-export const SIMULATION_AREA = {
-  // Overwrite this for another pilot region; the bounds only shape the generated points.
-  minLat: 36.6,
-  maxLat: 36.95,
-  minLng: 2.9,
-  maxLng: 3.6,
-  name: "Algiers + eastern A1 corridor",
-} as const;
+/**
+ * The area the simulation covers.
+ *
+ * Not a hard-coded box: it is the owner's launch region expanded to a bounding box, so a pilot
+ * anywhere in Algeria is a configuration change (docs/ASSUMPTIONS.md A26). Phase 0 simulated Algiers;
+ * Phase 1 simulates Sétif and Bordj Bou Arreridj with a 25 km margin.
+ */
+export const SIMULATION_AREA = simulationArea(DEFAULT_LAUNCH_REGION);
 
 export interface SimulatedProvider {
   readonly id: string;
