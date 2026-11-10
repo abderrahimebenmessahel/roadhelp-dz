@@ -8,3 +8,6 @@ pnpm-lock.yaml
 openapi.yaml
 docs/ADR/README.md
 **/*.min.*
+
+# Prettier has no shell-script parser; scripts/maps and scripts/load are shell.
+**/*.sh

@@ -165,22 +165,39 @@ services:
   #   $ curl -sH "Authorization: Bearer $TOKEN"   #       https://registry-1.docker.io/v2/osrm/osrm-backend/tags/list
   #   ... 5.25.0 is the maximum ...
   # (v5.27.1, which the earlier draft pinned, returns "not found").
+  # Routing: a self-hosted OSRM serving the graph built from the launch-region extract.
+  #
+  # The graph is NOT committed and NOT built by this file. `pnpm maps:download && pnpm maps:osrm`
+  # builds data/maps/car/region.osrm from the OSM extract clipped to the launch region's bounding box
+  # (scripts/maps/, and the bbox comes from packages/shared's DEFAULT_LAUNCH_REGION). The service then
+  # stays unhealthy until that file exists, so a missing graph is visible rather than a silently
+  # wrong distance. Never the public OSRM demo server (docs/ADR/0011).
+  #
+  # Behind the "maps" profile because the graph needs a build step first; start with:
+  #   docker compose ... --profile maps up -d
   osrm:
     image: osrm/osrm-backend:v5.25.0
     container_name: roadhelp-osrm
-    restart: "no"
+    restart: unless-stopped
     profiles: ["maps"]
-    command: ["/bin/sh", "-c", "sleep infinity"]
+    command: ["osrm-routed", "/data/region.osrm"]
     volumes:
-      - osrm-data:/data
+      # An ABSOLUTE path. A relative "volumes:" entry is resolved against the compose file's
+      # directory, and this stack's project directory is the repository root, so ".." walked out of
+      # it entirely and the container saw an empty /data. Recorded because the failure message
+      # ("Required files are missing") does not look like a path bug.
+      - ./data/maps:/data:ro
     ports:
       - "127.0.0.1:5000:5000"
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5000/nearest/v1/driving/3.05,36.74"]
-      interval: 15s
-      timeout: 5s
-      retries: 8
-      start_period: 3600s
+      # A real route through the launch region, not a ping: Sétif to Bordj Bou Arreridj.
+      test:
+        - CMD-SHELL
+        - curl -fsS "http://127.0.0.1:5000/route/v1/driving/5.41,36.19;4.76,36.07?overview=false" | grep -q '"code":"Ok"'
+      interval: 30s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
     networks: [roadhelp]
     logging: *default-logging
 
