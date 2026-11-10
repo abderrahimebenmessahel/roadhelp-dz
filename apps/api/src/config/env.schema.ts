@@ -120,6 +120,11 @@ export const envSchema = z.object({
   // value must stop the boot with its name in the message.
   DATABASE_URL: z.string().url("DATABASE_URL must be a postgresql:// connection string"),
 
+  // How a login code reaches a user. `console` prints it, which is the right behaviour in
+  // development and a security hole in production, so it is refused there rather than merely
+  // discouraged (docs/INTEGRATIONS.md §3: the SMS and email adapters arrive with notifications).
+  OTP_DELIVERER: z.enum(["console", "sms-generic-http", "email"]).default("console"),
+
   // ── Provider document storage (docs/ADR/0008, docs/KNOWN-LIMITS.md KL-21) ─────────────────────
   // `memory` is the in-memory recorder (the integration tests, and a developer machine that cannot
   // pull the MinIO image — KL-21); `minio` is the real object store. A production deployment MUST say

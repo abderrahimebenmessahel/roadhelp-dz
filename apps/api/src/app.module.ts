@@ -9,10 +9,15 @@ import { ProblemDetailsFilter } from "./common/problem-details.filter.js";
 import { TariffModule } from "./tariff/tariff.module.js";
 import { TARIFF_STORE_PROVIDER, CLOCK_PROVIDER } from "./tariff/tokens.js";
 import type { TariffStore } from "./tariff/tariff.service.js";
+import type { OtpDeliveryPort } from "./auth/auth.service.js";
 import { PostgresTariffStore } from "./tariff/tariff-store.js";
 import { EnvTariffStore } from "./tariff/env-tariff.store.js";
 import { HealthModule } from "./health/health.module.js";
 import { DiagnosticModule } from "./diagnostic/diagnostic.module.js";
+import { AuthModule } from "./auth/auth.module.js";
+import { DirectoryModule } from "./directory/directory.module.js";
+import { ProvidersModule } from "./providers/providers.module.js";
+import { ConsoleOtpDelivery, NoDeliveryAdapter, OTP_DELIVERY } from "./auth/delivery.adapter.js";
 
 /** The token the tariff factory injects. Exported so tests can supply a config. */
 export const ENV_TOKEN = "ENV";
@@ -38,7 +43,17 @@ export const TARIFF_STORE = "TARIFF_STORE";
  */
 @Global()
 @Module({
-  imports: [TariffModule, HealthModule, DiagnosticModule],
+  // Auth, directory and providers are wired here. Auth's module deliberately does not default its
+  // OTP delivery port (a fake delivery is a fake success path), so the adapter is supplied one level
+  // up, which is also where the production guard lives.
+  imports: [
+    TariffModule,
+    HealthModule,
+    DiagnosticModule,
+    AuthModule,
+    DirectoryModule,
+    ProvidersModule,
+  ],
   providers: [
     // Built once here and injected everywhere. A malformed environment fails the boot here, loudly.
     {
@@ -51,6 +66,12 @@ export const TARIFF_STORE = "TARIFF_STORE";
       useFactory: (env: Env): pg.Pool => createPool(env.DATABASE_URL),
     },
     { provide: CLOCK_PROVIDER, useValue: systemClock },
+    {
+      provide: OTP_DELIVERY,
+      inject: [ENV_TOKEN],
+      useFactory: (env: Env): OtpDeliveryPort =>
+        env.OTP_DELIVERER === "console" ? new ConsoleOtpDelivery(env) : new NoDeliveryAdapter(),
+    },
     {
       provide: TARIFF_STORE_PROVIDER,
       inject: [PG_POOL, ENV_TOKEN],
@@ -81,7 +102,9 @@ export const TARIFF_STORE = "TARIFF_STORE";
   // TariffService is deliberately NOT re-exported here: TariffModule owns and exports it, and the
   // version that app.module provided was what kept the env store hardcoded. Listing it here made
   // Nest scan for a provider this module no longer declares.
-  exports: [ENV_TOKEN, PG_POOL, CLOCK_PROVIDER, TARIFF_STORE_PROVIDER],
+  // Everything a feature module injects: the configuration, the pool, both injected clocks, and the
+  // OTP delivery adapter. TariffService is deliberately NOT re-exported (TariffModule owns it).
+  exports: [ENV_TOKEN, PG_POOL, CLOCK_PROVIDER, TARIFF_STORE_PROVIDER, OTP_DELIVERY],
 })
 export class AppModule {}
 

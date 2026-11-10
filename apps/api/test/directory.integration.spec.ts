@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { DirectoryModule } from "../src/directory/directory.module.js";
 import { startTestDatabase, type TestDatabase } from "./postgis-container.js";
-import { bodyOf, createApiTestApp, databaseFor } from "./nest-test-app.js";
+import { bodyOf, createApiTestApp } from "./nest-test-app.js";
 
 /** Algiers city centre: the launcher wilaya, and a real point on the map. */
 const ALGER = { lat: 36.7538, lng: 3.0588 };
@@ -50,7 +50,7 @@ describe("the community directory against real PostGIS", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: DirectoryModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
       });
       const author = await seedUser(db, "CUSTOMER", "auteur");
       const created = await test
@@ -79,7 +79,7 @@ describe("the community directory against real PostGIS", () => {
       expect(String(rows.rows[1]?.["duplicate_of_id"])).toBe(
         String(bodyOf<{ entry: { id: string } }>(created).entry.id),
       );
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -90,7 +90,7 @@ describe("the community directory against real PostGIS", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: DirectoryModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
       });
       const author = await seedUser(db, "CUSTOMER", "auteur");
       const original = await test
@@ -142,7 +142,7 @@ describe("the community directory against real PostGIS", () => {
       expect(names).toContain("directory_entries_location_gist");
       expect(names).toContain("directory_entries_name_normalised");
       expect(bodyOf<{ entry: { id: string } }>(original).entry.id).toBeDefined();
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -153,7 +153,7 @@ describe("the community directory against real PostGIS", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: DirectoryModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
       });
       const author = await seedUser(db, "CUSTOMER", "auteur");
       await test
@@ -178,7 +178,7 @@ describe("the community directory against real PostGIS", () => {
         .expect(201);
 
       expect(bodyOf<{ entry: { status: string } }>(farAway).entry.status).toBe("PENDING");
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -189,7 +189,7 @@ describe("the community directory against real PostGIS", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: DirectoryModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
       });
       const author = await seedUser(db, "CUSTOMER", "auteur");
       const stranger = await seedUser(db, "CUSTOMER", "inconnu");
@@ -222,7 +222,7 @@ describe("the community directory against real PostGIS", () => {
       // Search never sees it either, so its number cannot leak through the list.
       const search = await test.get("/v1/directory/entries").expect(200);
       expect(bodyOf<{ items: unknown[] }>(search).items).toEqual([]);
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -233,7 +233,7 @@ describe("the community directory against real PostGIS", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: DirectoryModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
       });
       const author = await seedUser(db, "CUSTOMER", "auteur");
       const admin = await seedUser(db, "ADMIN", "administrateur");
@@ -295,7 +295,7 @@ describe("the community directory against real PostGIS", () => {
       expect(bodyOf<{ items: { phoneE164: string }[] }>(asAdmin).items[0]?.phoneE164).toBe(
         "+213661234567",
       );
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -306,7 +306,7 @@ describe("the community directory against real PostGIS", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: DirectoryModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
       });
       const author = await seedUser(db, "CUSTOMER", "auteur");
       const admin = await seedUser(db, "ADMIN", "administrateur");
@@ -337,7 +337,7 @@ describe("the community directory against real PostGIS", () => {
       expect(String(approval?.["actor_id"])).toBe(admin);
       expect(approval?.["before"]).toMatchObject({ status: "PENDING" });
       expect(approval?.["after"]).toMatchObject({ status: "APPROVED" });
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -348,7 +348,7 @@ describe("the community directory against real PostGIS", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: DirectoryModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
       });
       const author = await seedUser(db, "CUSTOMER", "auteur");
       const admin = await seedUser(db, "ADMIN", "administrateur");
@@ -375,7 +375,7 @@ describe("the community directory against real PostGIS", () => {
         expect(row["user_agent"], `user_agent on ${String(row["action"])}`).not.toBeNull();
         expect(String(row["user_agent"])).toBe("roadhelp-integration-test");
       }
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -386,7 +386,7 @@ describe("the community directory against real PostGIS", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: DirectoryModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
       });
       const author = await seedUser(db, "CUSTOMER", "auteur");
       const admin = await seedUser(db, "ADMIN", "administrateur");
@@ -419,7 +419,7 @@ describe("the community directory against real PostGIS", () => {
         .get(`/v1/directory/entries/${created.body.entry.id}`)
         .set({ "x-test-user": author, "x-test-role": "CUSTOMER" })
         .expect(200);
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -430,7 +430,7 @@ describe("the community directory against real PostGIS", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: DirectoryModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
       });
       const author = await seedUser(db, "CUSTOMER", "auteur");
       const otherCustomer = await seedUser(db, "CUSTOMER", "autre");
@@ -463,7 +463,7 @@ describe("the community directory against real PostGIS", () => {
       expect(bodyOf<{ items: { id: string }[] }>(queue).items.map((item) => item.id)).toEqual([
         bodyOf<{ entry: { id: string } }>(created).entry.id,
       ]);
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -474,7 +474,7 @@ describe("the community directory against real PostGIS", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: DirectoryModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
       });
       const author = await seedUser(db, "CUSTOMER", "auteur");
       const admin = await seedUser(db, "ADMIN", "administrateur");
@@ -506,7 +506,7 @@ describe("the community directory against real PostGIS", () => {
       );
       expect(rows.rows[0]?.["status"]).toBe("APPROVED");
       expect(String(rows.rows[0]?.["verified_by"])).toBe(admin);
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -517,7 +517,7 @@ describe("the community directory against real PostGIS", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: DirectoryModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
       });
       const author = await seedUser(db, "CUSTOMER", "auteur");
 
@@ -543,7 +543,7 @@ describe("the community directory against real PostGIS", () => {
            VALUES ('MECHANIC', 'X', '0555000001', ST_SetSRID(ST_MakePoint(3.05, 36.75), 4326), '16')`,
         ),
       ).rejects.toThrow(/phone_is_e164/);
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -554,7 +554,7 @@ describe("the community directory against real PostGIS", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: DirectoryModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
       });
       const author = await seedUser(db, "CUSTOMER", "auteur");
 
@@ -579,7 +579,7 @@ describe("the community directory against real PostGIS", () => {
       );
       expect(rows.rows[0]?.["reason"]).toBe("CLOSED");
       expect(String(rows.rows[0]?.["reporter_id"])).toBe(author);
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -590,7 +590,7 @@ describe("the community directory against real PostGIS", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: DirectoryModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
       });
       const author = await seedUser(db, "CUSTOMER", "auteur");
 
@@ -608,7 +608,7 @@ describe("the community directory against real PostGIS", () => {
 
       const count = await db.client.query("SELECT count(*)::int AS n FROM directory_entries");
       expect(count.rows[0]?.["n"]).toBe(0);
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }

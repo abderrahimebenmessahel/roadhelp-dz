@@ -18,7 +18,7 @@
 import { Kysely, PostgresDialect, type Generated, type RawBuilder, type Transaction } from "kysely";
 import type { ColumnType } from "kysely";
 import type { UserRole } from "@roadhelp/shared";
-import { Pool } from "pg";
+import pg from "pg";
 
 /**
  * A PostGIS `geography` column.
@@ -194,7 +194,7 @@ export function createDatabase(
       "DATABASE_URL is not set. Refusing to guess which database to open (docs/ADR/0008).",
     );
   }
-  const pool = new Pool({ connectionString: url });
+  const pool = new pg.Pool({ connectionString: url });
   return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
 }
 

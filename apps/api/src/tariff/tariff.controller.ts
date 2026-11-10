@@ -1,8 +1,10 @@
-import { Controller, Get, Logger, Query, ValidationPipe } from "@nestjs/common";
+import { Controller, Get, Inject, Logger, Query } from "@nestjs/common";
 import { Transform } from "class-transformer";
 import { IsIn, IsInt, Max, Min } from "class-validator";
 import { DomainError, type PriceResult, type VehicleClass } from "@roadhelp/shared";
-import { TariffService } from "./tariff.service.js";
+import { parseTariffQuoteQuery } from "./tariff.schemas.js";
+import { TARIFF_SERVICE } from "./tokens.js";
+import type { TariffService } from "./tariff.service.js";
 
 /**
  * The query contract for a quote.
@@ -56,25 +58,29 @@ interface TamperedPriceBody {
 export class TariffController {
   private readonly logger = new Logger(TariffController.name);
 
-  constructor(private readonly tariffs: TariffService) {}
+  /**
+   * The token is explicit for the same reason as every other constructor here: the dev server runs
+   * through esbuild, which emits no `design:paramtypes`, so a class-typed parameter would arrive as
+   * `undefined` and the route would fail with "Cannot read properties of undefined".
+   */
+  constructor(@Inject(TARIFF_SERVICE) private readonly tariffs: TariffService) {}
 
   @Get("quote")
-  async quote(
-    @Query(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }))
-    query: TariffQuoteDto,
-  ): Promise<PriceResult> {
-    // Note what is NOT in the query: the local hour. It used to be, and the code review found the
-    // consequence — a client that omits it at 02:00 is quoted 20% below the tariff's price, and that
-    // number is frozen into the immutable snapshot at confirmation (ADR-0010). The hour is now
-    // derived server-side from the injected clock, so a price-determining input cannot be supplied.
+  async quote(@Query() query: unknown): Promise<PriceResult> {
+    // Parsed here, not by a parameter-level ValidationPipe: a pipe on `@Query()` does not reject
+    // unknown fields on a GET query, so `localHour` and `price` would have been accepted and ignored.
+    // A price-determining input being *ignored* is not the same as being rejected — a client that
+    // sends `price` must be told the request was malformed, not silently repriced (ADR-0010).
+    const parsed = parseTariffQuoteQuery(query);
+
     const quote = await this.tariffs.compute({
-      distanceMeters: Number(query.distanceMeters),
-      vehicleClass: query.vehicleClass,
+      distanceMeters: parsed.distanceMeters,
+      vehicleClass: parsed.vehicleClass,
     });
 
     this.logger.debug(
-      `quoted ${String(query.distanceMeters)} m ${query.vehicleClass} -> ` +
-        `${String(quote.total.amountMinor)} ${quote.total.currency}`,
+      `quoted ${String(parsed.distanceMeters)} m ${parsed.vehicleClass} -> ` +
+        `${String(quote.result.total.amountMinor)} ${quote.result.total.currency}`,
     );
     return quote.result;
   }

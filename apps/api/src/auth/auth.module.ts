@@ -7,13 +7,12 @@
  * §2.2, docs/SECURITY.md §3-D). `DATABASE_URL` is enforced one level earlier — the environment
  * schema requires it, so a deployment that lacks it never reaches this module.
  *
- * `OTP_DELIVERY` has no default, on purpose. How a code reaches a user — SMS gateway, email, or a
- * console print for local development — is the notifications module's concern (ADR-0008: adapters
- * sit behind ports selected by env), and a fake delivery here would be a fake success path. The
- * importing module (or a test) must supply an implementation; Nest fails the boot if it does not.
- * That is why this module is not yet imported by `AppModule`: the delivery adapter it would pair
- * with lands with the notifications module, and until then this module is exercised by its unit
- * and integration suites rather than left half-wired.
+ * `OTP_DELIVERY` has no default in this module, on purpose. How a code reaches a user — SMS gateway,
+ * email, or a console print for local development — is an adapter concern (ADR-0008: adapters sit
+ * behind ports selected by env), and a fake delivery here would be a fake success path. The app module
+ * supplies it, because that is where `OTP_DELIVERER` is read and where the production guard lives:
+ * an application that boots with no delivery configured would silently accept requests and deliver
+ * nothing, so `NullOtpDelivery` fails the request loudly instead.
  */
 
 import { Module } from "@nestjs/common";

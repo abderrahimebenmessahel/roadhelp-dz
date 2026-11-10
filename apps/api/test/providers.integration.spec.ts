@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto";
 import { ProvidersModule } from "../src/providers/providers.module.js";
 import { RecordingDocumentStorage } from "../src/providers/recording-document-storage.js";
 import { startTestDatabase, type TestDatabase } from "./postgis-container.js";
-import { bodyOf, createApiTestApp, databaseFor } from "./nest-test-app.js";
+import { bodyOf, createApiTestApp } from "./nest-test-app.js";
 
 /** The requirement ids migration 004 seeds. */
 const REQ_ID_CARD = "00000000-0000-4000-a000-000000000001";
@@ -61,7 +61,7 @@ describe("provider document verification against a real database", () => {
       const storage = new RecordingDocumentStorage();
       const test = await createApiTestApp({
         moduleClass: ProvidersModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
         storage,
       });
       const seeded = await seedProvider(db);
@@ -134,7 +134,7 @@ describe("provider document verification against a real database", () => {
           (r) => r.state !== "VALID",
         ),
       ).toBe(true);
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -146,7 +146,7 @@ describe("provider document verification against a real database", () => {
       const storage = new RecordingDocumentStorage();
       const test = await createApiTestApp({
         moduleClass: ProvidersModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
         storage,
       });
       const seeded = await seedProvider(db);
@@ -207,7 +207,7 @@ describe("provider document verification against a real database", () => {
         status: "REJECTED",
         rejectionReason: "photo illisible",
       });
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -219,7 +219,7 @@ describe("provider document verification against a real database", () => {
       const storage = new RecordingDocumentStorage();
       const test = await createApiTestApp({
         moduleClass: ProvidersModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
         storage,
       });
       const seeded = await seedProvider(db);
@@ -240,7 +240,7 @@ describe("provider document verification against a real database", () => {
 
       const count = await db.client.query("SELECT count(*)::int AS n FROM provider_documents");
       expect(count.rows[0]?.["n"]).toBe(0);
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -252,7 +252,7 @@ describe("provider document verification against a real database", () => {
       const storage = new RecordingDocumentStorage();
       const test = await createApiTestApp({
         moduleClass: ProvidersModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
         storage,
       });
       const seeded = await seedProvider(db);
@@ -294,7 +294,7 @@ describe("provider document verification against a real database", () => {
       );
       expect(row.rows[0]?.["storage_key"]).toBe(bodyOf<{ objectKey: string }>(upload).objectKey);
       expect(row.rows[0]?.["status"]).toBe("PENDING");
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -306,7 +306,7 @@ describe("provider document verification against a real database", () => {
       const storage = new RecordingDocumentStorage();
       const test = await createApiTestApp({
         moduleClass: ProvidersModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
         storage,
       });
       const seeded = await seedProvider(db);
@@ -340,7 +340,7 @@ describe("provider document verification against a real database", () => {
         requirements: { documentType: string; state: string; expiringWithin30Days: boolean }[];
       }>(status).requirements.find((requirement) => requirement.documentType === "DRIVING_LICENCE");
       expect(licence).toMatchObject({ state: "SATISFIED", expiringWithin30Days: true });
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -351,7 +351,7 @@ describe("provider document verification against a real database", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: ProvidersModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
         storage: new RecordingDocumentStorage(),
       });
       const seeded = await seedProvider(db);
@@ -373,7 +373,7 @@ describe("provider document verification against a real database", () => {
         .get(`/v1/admin/providers/${seeded.providerId}/verification`)
         .set({ "x-test-user": otherUser, "x-test-role": "PROVIDER" })
         .expect(403);
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -384,7 +384,7 @@ describe("provider document verification against a real database", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: ProvidersModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
         storage: new RecordingDocumentStorage(),
       });
       const seeded = await seedProvider(db);
@@ -409,7 +409,7 @@ describe("provider document verification against a real database", () => {
         .get(`/v1/admin/providers/${seeded.providerId}/verification`)
         .set({ "x-test-user": seeded.adminUserId, "x-test-role": "ADMIN" })
         .expect(200);
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -420,7 +420,7 @@ describe("provider document verification against a real database", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: ProvidersModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
         storage: new RecordingDocumentStorage(),
       });
       const seeded = await seedProvider(db);
@@ -452,7 +452,7 @@ describe("provider document verification against a real database", () => {
         expect(row["ip"]).not.toBeNull();
         expect(row["user_agent"]).toBe("roadhelp-integration-test");
       }
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }
@@ -463,7 +463,7 @@ describe("provider document verification against a real database", () => {
     try {
       const test = await createApiTestApp({
         moduleClass: ProvidersModule,
-        database: databaseFor(db.connectionString),
+        connectionString: db.connectionString,
         storage: new RecordingDocumentStorage(),
       });
       const seeded = await seedProvider(db);
@@ -502,7 +502,7 @@ describe("provider document verification against a real database", () => {
         [bodyOf<{ id: string }>(created).id],
       );
       expect(retired.rows[0]?.["is_active"]).toBe(false);
-      await test.app.close();
+      await test.close();
     } finally {
       await db.stop();
     }

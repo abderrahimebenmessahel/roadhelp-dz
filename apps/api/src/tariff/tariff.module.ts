@@ -1,9 +1,9 @@
 import { Module } from "@nestjs/common";
 import type { Clock } from "@roadhelp/shared";
-import { TARIFF_STORE_PROVIDER, CLOCK_PROVIDER } from "./tokens.js";
-import type { TariffStore } from "./tariff.service.js";
+import { TARIFF_STORE_PROVIDER, CLOCK_PROVIDER, TARIFF_SERVICE } from "./tokens.js";
 import { TariffController } from "./tariff.controller.js";
 import { TariffService } from "./tariff.service.js";
+import type { TariffStore } from "./tariff.service.js";
 
 @Module({
   controllers: [TariffController],
@@ -13,12 +13,12 @@ import { TariffService } from "./tariff.service.js";
     // The env fallback exists so a deployment without a reachable database still prices a quote from
     // the seed configuration — but TARIFF_STORE selects it, so the switch is a configuration change.
     {
-      provide: TariffService,
+      provide: TARIFF_SERVICE,
       inject: [TARIFF_STORE_PROVIDER, CLOCK_PROVIDER],
       useFactory: (store: TariffStore, clock: Clock): TariffService =>
         new TariffService(store, clock),
     },
   ],
-  exports: [TariffService],
+  exports: [TARIFF_SERVICE],
 })
 export class TariffModule {}

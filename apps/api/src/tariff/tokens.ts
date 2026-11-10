@@ -7,3 +7,5 @@
  */
 export const TARIFF_STORE_PROVIDER = "TARIFF_STORE";
 export const CLOCK_PROVIDER = "CLOCK";
+/** The tariff service token, so a controller does not depend on decorator metadata. */
+export const TARIFF_SERVICE = "TARIFF_SERVICE";

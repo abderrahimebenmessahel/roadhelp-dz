@@ -15,9 +15,8 @@
 import type { INestApplication, Type } from "@nestjs/common";
 import { Test, type TestingModuleBuilder } from "@nestjs/testing";
 import request from "supertest";
-import type { Kysely } from "kysely";
 import { ProblemDetailsFilter } from "../src/common/problem-details.filter.js";
-import { createDatabase, DATABASE, type Database } from "../src/db/database.js";
+import { createDatabase, DATABASE } from "../src/db/database.js";
 import { buildConfig } from "../src/config/env.schema.js";
 import type { Env } from "../src/config/env.schema.js";
 import { ENV_TOKEN } from "../src/app.module.js";
@@ -27,8 +26,8 @@ import type { DocumentStorage } from "../src/providers/document-storage.js";
 export interface TestAppOptions {
   /** The module under test (`DirectoryModule`, `ProvidersModule`, …). */
   readonly moduleClass: Type<unknown>;
-  /** A Kysely instance pointing at the testcontainer. */
-  readonly database: Kysely<Database>;
+  /** The testcontainer's connection string. The harness opens the pool, and owns closing it. */
+  readonly connectionString: string;
   /** The typed configuration, provided under the app's `ENV` token. */
   readonly env?: Env;
   /** A storage adapter the test wants to inspect (overrides the module's own provider). */
@@ -40,6 +39,15 @@ type HttpAgent = ReturnType<typeof request>;
 
 export interface TestApp {
   readonly app: INestApplication;
+  /**
+   * Close the application AND the database pool it opened.
+   *
+   * The pool must be closed by whoever opened it. A pool left open past the container's stop is a
+   * socket that dies with the container, and node-postgres reports that as an unhandled `error`
+   * event — which vitest then counts as dozens of failures in whichever suite happened to be
+   * running. Both suites were green before the fix; the failures were the leak, not the tests.
+   */
+  close(): Promise<void>;
   /** An anonymous GET, for the public routes. */
   get(path: string): ReturnType<HttpAgent["get"]>;
   /** An anonymous POST. */
@@ -58,13 +66,16 @@ export interface TestApp {
  * is the application's own.
  */
 export async function createApiTestApp(options: TestAppOptions): Promise<TestApp> {
+  // The harness owns the pool: it is built from the connection string here and destroyed by close().
+  const database = createDatabase(options.connectionString);
+
   let builder: TestingModuleBuilder = Test.createTestingModule({
     imports: [options.moduleClass],
   });
 
   builder = builder
     .overrideProvider(DATABASE)
-    .useValue(options.database)
+    .useValue(database)
     // The typed environment is a global provider in the real app module; a module that injects it (the
     // providers module injects it for the storage adapter) needs it here too.
     .overrideProvider(ENV_TOKEN)
@@ -107,6 +118,10 @@ export async function createApiTestApp(options: TestAppOptions): Promise<TestApp
 
   return {
     app,
+    close: async (): Promise<void> => {
+      await app.close();
+      await database.destroy();
+    },
     get: (path: string): ReturnType<HttpAgent["get"]> => agent.get(path),
     post: (path: string): ReturnType<HttpAgent["post"]> => agent.post(path),
     as: (userId: string, role: string): HttpAgent =>
@@ -155,9 +170,4 @@ function fallbackEnv(): Env {
  */
 export function bodyOf<T>(response: { readonly body: unknown }): T {
   return response.body as T;
-}
-
-/** Open a Kysely instance for a testcontainer's connection string. */
-export function databaseFor(connectionString: string): Kysely<Database> {
-  return createDatabase(connectionString);
 }

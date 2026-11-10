@@ -6,7 +6,8 @@
  * reimplemented here — this service only decides which tariff applies and validates the inputs.
  */
 
-import { Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
+import { CLOCK_PROVIDER, TARIFF_STORE_PROVIDER } from "./tokens.js";
 import {
   algeriaLocalSecondsSinceMidnight,
   computePrice,
@@ -71,9 +72,16 @@ export class TariffService {
    * which is untestable and is how the night surcharge ended up being decided by the caller (see the
    * controller: `localHour` is no longer a client input, so the hour is derived here from the clock).
    */
+  /**
+   * Both dependencies carry an explicit `@Inject` token.
+   *
+   * This is not decoration: the dev server runs through esbuild, which emits no `design:paramtypes`
+   * metadata, so a class-typed parameter resolves to `undefined` and the service dies with
+   * "Cannot read properties of undefined". The tokens are what Nest has to go on.
+   */
   constructor(
-    private readonly store: TariffStore,
-    private readonly clock: Clock,
+    @Inject(TARIFF_STORE_PROVIDER) private readonly store: TariffStore,
+    @Inject(CLOCK_PROVIDER) private readonly clock: Clock,
   ) {}
 
   /** The tariff in force now, so an admin route can show what a quote would be. */
