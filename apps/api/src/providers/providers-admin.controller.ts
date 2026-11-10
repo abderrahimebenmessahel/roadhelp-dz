@@ -27,6 +27,7 @@ import {
 } from "@nestjs/common";
 import { DomainError } from "@roadhelp/shared";
 import { CurrentCaller, requireCaller } from "../audit/caller.decorator.js";
+import { assertResourceId } from "../audit/resource-ids.js";
 import type { Caller } from "../audit/audit-log.service.js";
 import { ProvidersService } from "./providers.service.js";
 import {
@@ -73,12 +74,12 @@ export class ProvidersAdminController {
 
   @Patch("document-requirements/:id")
   async updateRequirement(
-    @Param("id") id: string,
+    @Param("id") requirementId: string,
     @Body() body: unknown,
     @CurrentCaller() caller: Caller | null,
   ): ReturnType<ProvidersService["updateRequirement"]> {
     return this.providers.updateRequirement(
-      id,
+      assertResourceId(requirementId, "document requirement"),
       parseUpdateDocumentRequirement(body),
       requireCaller(caller),
     );
@@ -88,29 +89,35 @@ export class ProvidersAdminController {
   @Post("document-requirements/:id/deactivate")
   @HttpCode(HttpStatus.OK)
   async deactivateRequirement(
-    @Param("id") id: string,
+    @Param("id") requirementId: string,
     @CurrentCaller() caller: Caller | null,
   ): ReturnType<ProvidersService["deactivateRequirement"]> {
-    return this.providers.deactivateRequirement(id, requireCaller(caller));
+    return this.providers.deactivateRequirement(
+      assertResourceId(requirementId, "document requirement"),
+      requireCaller(caller),
+    );
   }
 
   @Get("providers/:id/verification")
   async providerVerification(
-    @Param("id") id: string,
+    @Param("id") providerId: string,
     @CurrentCaller() caller: Caller | null,
   ): ReturnType<ProvidersService["verificationStatus"]> {
-    return this.providers.verificationStatus(requireCaller(caller), id);
+    return this.providers.verificationStatus(
+      requireCaller(caller),
+      assertResourceId(providerId, "provider"),
+    );
   }
 
   @Post("documents/:id/review")
   @HttpCode(HttpStatus.OK)
   async reviewDocument(
-    @Param("id") id: string,
+    @Param("id") documentId: string,
     @Body() body: unknown,
     @CurrentCaller() caller: Caller | null,
   ): ReturnType<ProvidersService["reviewDocument"]> {
     return this.providers.reviewDocument(
-      id,
+      assertResourceId(documentId, "provider document"),
       parseReviewProviderDocument(body),
       requireCaller(caller),
     );
@@ -119,10 +126,13 @@ export class ProvidersAdminController {
   @Post("documents/:id/download-url")
   @HttpCode(HttpStatus.OK)
   async createDownloadUrl(
-    @Param("id") id: string,
+    @Param("id") documentId: string,
     @CurrentCaller() caller: Caller | null,
   ): ReturnType<ProvidersService["createDownloadUrl"]> {
-    return this.providers.createDownloadUrl(id, requireCaller(caller));
+    return this.providers.createDownloadUrl(
+      assertResourceId(documentId, "provider document"),
+      requireCaller(caller),
+    );
   }
 }
 

@@ -19,7 +19,13 @@
  * runner is the kind of error that costs an afternoon.
  */
 
-function assertProvidersExists(pgm) {
+/**
+ * Refuse to run unless migration 004's `providers` table exists.
+ *
+ * A plain `references "providers"` in the CREATE TABLE below would fail with a cryptic error if the
+ * application runs the migrations out of order; naming the missing dependency makes it obvious.
+ */
+function assertProvidersExists(/** @type {MigrationBuilder} */ pgm) {
   pgm.sql(`
     DO $$
     BEGIN
@@ -30,7 +36,7 @@ function assertProvidersExists(pgm) {
   `);
 }
 
-exports.up = (pgm) => {
+exports.up = (/** @type {MigrationBuilder} */ pgm) => {
   assertProvidersExists(pgm);
   pgm.createType("request_status", [
     "DRAFT",
@@ -214,7 +220,7 @@ exports.up = (pgm) => {
   }
 };
 
-exports.down = (pgm) => {
+exports.down = (/** @type {MigrationBuilder} */ pgm) => {
   pgm.sql(`DROP INDEX IF EXISTS offers_one_open_per_provider;`);
   pgm.sql(`DROP INDEX IF EXISTS offers_one_accepted_per_request;`);
   pgm.dropTable("offers");

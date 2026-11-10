@@ -8,11 +8,16 @@
     "module": "CommonJS",
     "moduleResolution": "node",
     "allowJs": true,
+    // No checkJs: node-pg-migrate's `pgm` argument is untyped, and type-checking the migrations
+    // would demand a declaration file for the DSL. But `strict` MUST stay on, because eslint's
+    // type-aware rules read this config and a few of them require strictNullChecks.
     "checkJs": false,
     "noEmit": true,
-    "strict": false,
+    "strict": true,
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src/db/migrations/**/*.cjs"]
+  // The DSL declaration must be in the program: without it `pgm` is `any` in every migration and
+  // eslint's type-aware rules fire on every DSL call.
+  "include": ["src/db/migrations/**/*.cjs", "src/db/pgm.d.cts"]
 }

@@ -12,7 +12,7 @@ import { DomainError, fixedClock } from "@roadhelp/shared";
 import type { Kysely } from "kysely";
 import type { Database } from "../db/database.js";
 import type { AuditLogger, Caller } from "../audit/audit-log.service.js";
-import { readCaller } from "../audit/caller.decorator.js";
+import { callerFromRequest, readCaller } from "../audit/caller.decorator.js";
 import { DirectoryAdminController, DirectoryController } from "./directory.controller.js";
 import { DirectoryService } from "./directory.service.js";
 import { FakeDirectoryStore } from "./directory.store.fake.js";
@@ -254,6 +254,70 @@ describe("the administrator routes", () => {
 
     expect(page.items).toHaveLength(1);
     expect(page.items[0]?.phoneE164).toBe("+213661234567");
+  });
+});
+
+describe("callerFromRequest", () => {
+  it("takes the ip and the user agent from the transport, so an audit row can say from where", () => {
+    const caller = callerFromRequest({
+      user: { userId: "user-1", role: "CUSTOMER" },
+      ip: "10.1.2.3",
+      headers: { "user-agent": "Mozilla/5.0 (Android 12)" },
+    });
+
+    // Both are needed: WHO acted is in the identity, FROM WHERE is only available at this moment.
+    expect(caller).toEqual({
+      userId: "user-1",
+      role: "CUSTOMER",
+      ip: "10.1.2.3",
+      userAgent: "Mozilla/5.0 (Android 12)",
+    });
+  });
+
+  it("still returns null when there is no caller, and tolerates a transport with neither field", () => {
+    expect(callerFromRequest({ ip: "10.1.2.3", headers: {} })).toBeNull();
+
+    expect(callerFromRequest({ user: { userId: "u", role: "CUSTOMER" }, headers: {} })).toEqual({
+      userId: "u",
+      role: "CUSTOMER",
+      ip: null,
+      userAgent: null,
+    });
+  });
+});
+
+describe("the path-parameter boundary", () => {
+  it("answers 404 for a non-UUID id, rather than handing the database an invalid uuid", async () => {
+    const { controller, adminController, service } = createControllers();
+    const created = await service.createEntry({ ...BODY, name: "Pneus Saïd" }, CUSTOMER);
+    const realId = created.entry.id;
+
+    // Without the check this is `invalid input syntax for type uuid` from Postgres: a 500 that tells
+    // the client nothing and the server something it already knew.
+    const error = await rejection(controller.findById("not-a-uuid", null));
+    expect(error.code).toBe("not_found");
+    expect(error.message).toContain("no directory entry with id not-a-uuid");
+
+    for (const call of [
+      () => controller.reportEntry("not-a-uuid", { reason: "CLOSED" }, CUSTOMER),
+      () => adminController.approve("not-a-uuid", ADMIN),
+      () => adminController.reject("not-a-uuid", { reason: "wrong data" }, ADMIN),
+      () => adminController.markDuplicate("not-a-uuid", { duplicateOfId: realId }, ADMIN),
+    ]) {
+      const failure = await rejection(call());
+      expect(failure.code).toBe("not_found");
+    }
+  });
+
+  it("passes a well-formed UUID through, so a real id still reaches the service", async () => {
+    const { controller, service, store } = createControllers();
+    const created = await service.createEntry({ ...BODY, name: "Pneus Saïd" }, CUSTOMER);
+    const realId = created.entry.id;
+
+    const found = await controller.findById(realId, CUSTOMER);
+
+    expect(found.id).toBe(realId);
+    expect(store.entries).toHaveLength(1);
   });
 });
 

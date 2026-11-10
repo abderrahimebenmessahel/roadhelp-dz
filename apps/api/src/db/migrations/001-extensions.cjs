@@ -13,13 +13,13 @@
  *    invariant (ADR-0015) is expressed with.
  */
 
-exports.up = (pgm) => {
+exports.up = (/** @type {MigrationBuilder} */ pgm) => {
   pgm.createExtension("postgis", { ifNotExists: true });
   pgm.createExtension("btree_gist", { ifNotExists: true });
   pgm.createExtension("pgcrypto", { ifNotExists: true });
 };
 
-exports.down = (pgm) => {
+exports.down = (/** @type {MigrationBuilder} */ pgm) => {
   pgm.dropExtension("pgcrypto");
   pgm.dropExtension("btree_gist");
   pgm.dropExtension("postgis");

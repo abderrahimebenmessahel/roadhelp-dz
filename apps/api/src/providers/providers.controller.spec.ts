@@ -19,6 +19,8 @@ import { RecordingDocumentStorage } from "./recording-document-storage.js";
 import { parseReviewProviderDocument, parseSubmitProviderDocument } from "./providers.schemas.js";
 
 const NOW = new Date("2026-11-09T10:00:00.000Z");
+/** A real UUID: the routes validate id shape at the boundary, so fixtures must use one. */
+const PROVIDER_ID = "00000000-0000-4000-a000-0000000000ff";
 
 function fakeDatabase(): Kysely<Database> {
   const db = {
@@ -45,7 +47,7 @@ function createControllers(): {
   const storage = new RecordingDocumentStorage();
   const service = new ProvidersService(fakeDatabase(), store, AUDIT, fixedClock(NOW), storage);
   store.providers.push({
-    id: "provider-1",
+    id: PROVIDER_ID,
     userId: PROVIDER.userId,
     providerClass: "TOW_TRUCK",
     legalName: "Remorquage Sétif",
@@ -89,7 +91,8 @@ describe("POST /v1/providers/me/documents/upload-url", () => {
       { requirementId: "00000000-0000-4000-a000-000000000001", contentType: "application/pdf" },
       PROVIDER,
     );
-    expect(upload.objectKey).toContain("provider-1");
+    // The key names the PROVIDER, which is what makes the later storage-key check an authorization.
+    expect(upload.objectKey).toContain(`provider-documents/${PROVIDER_ID}/`);
 
     // The content type is an allow-list: a document store that accepts anything can be used to host
     // anything, and this is a free platform with no moderation surface for arbitrary uploads.
@@ -159,7 +162,7 @@ describe("GET /v1/providers/me/verification", () => {
 
     const status = await publicController.verification(PROVIDER);
 
-    expect(status.providerId).toBe("provider-1");
+    expect(status.providerId).toBe(PROVIDER_ID);
     expect(status.isComplete).toBe(false);
     expect(status.missingDocumentTypes).toEqual(["ID_CARD"]);
   });
@@ -198,7 +201,7 @@ describe("the administrator routes", () => {
           CUSTOMER,
         ),
       () => adminController.deactivateRequirement("00000000-0000-4000-a000-000000000001", CUSTOMER),
-      () => adminController.providerVerification("provider-1", CUSTOMER),
+      () => adminController.providerVerification(PROVIDER_ID, CUSTOMER),
       () =>
         adminController.reviewDocument(
           "00000000-0000-0000-0000-000000000000",

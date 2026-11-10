@@ -112,7 +112,13 @@ export class PostgresDirectoryStore implements DirectoryStore {
       WHERE type = ${criteria.type}
         AND status <> 'REJECTED'
         AND (
-          normalise_directory_name(name) = normalise_directory_name(${criteria.name})
+          -- Two rules, and BOTH are scoped to a place (docs/API-DESIGN.md §6):
+          --  (a) the same normalised name within NAME_RADIUS of the submitted point, and
+          --  (b) the same type within 60 m.
+          -- A same-name entry 1000 km away is a DIFFERENT business that happens to share a name —
+          -- flagging it would send a moderator a comparison they cannot act on.
+          ST_DWithin(location, ${pointExpression(criteria.location)}::geography, ${criteria.nameRadiusMeters})
+            AND normalise_directory_name(name) = normalise_directory_name(${criteria.name})
           OR ST_DWithin(location, ${pointExpression(criteria.location)}::geography, ${criteria.radiusMeters})
         )
       ORDER BY created_at ASC

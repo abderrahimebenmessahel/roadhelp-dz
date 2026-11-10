@@ -24,6 +24,13 @@ import type {
   UserRow,
 } from "./auth.store.js";
 
+/**
+ * The one failure message a caller may return for a bad code, an unknown number AND an inactive
+ * account. Distinguishing them would tell a prober which phone numbers exist and which are banned
+ * (docs/SECURITY.md §3, Spoofing / account enumeration).
+ */
+const GENERIC_SIGN_IN_FAILURE = "That phone number or code is not valid";
+
 const USER_COLUMNS = `id, phone_e164, role, status, display_name, locale, consent_given_at, consent_version`;
 const OTP_COLUMNS = `id, phone_e164, code_hash, channel, purpose, attempts, expires_at, consumed_at`;
 const TOKEN_COLUMNS = `id, user_id, token_hash, family_id, replaces_id, revoked_at, expires_at`;
@@ -64,6 +71,17 @@ export class PgAuthStore implements AuthStore {
         "conflict",
         "The account for this phone number was removed while signing in; please try again.",
       );
+    }
+
+    // A suspended or deleted account must not mint a session (found by review: verifyOtp succeeded
+    // for a banned user, and only the NEXT request's guard noticed — minting credentials and a
+    // refresh_tokens row in the meantime). The guard keeps working as the second layer; this is the
+    // first, at the only moment the credentials are created.
+    //
+    // The message is deliberately the same generic failure the caller already returns for a wrong
+    // code, because "this account is suspended" would tell a prober which numbers exist.
+    if (existing.status !== "ACTIVE") {
+      throw new DomainError("unauthenticated", GENERIC_SIGN_IN_FAILURE);
     }
     return existing;
   }

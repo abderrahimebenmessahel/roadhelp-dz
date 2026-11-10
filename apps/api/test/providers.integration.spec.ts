@@ -379,6 +379,85 @@ describe("provider document verification against a real database", () => {
     }
   }, 240_000);
 
+  it("returns 404, not 500, for a path parameter that is not a UUID", async () => {
+    const db = await startTestDatabase();
+    try {
+      const test = await createApiTestApp({
+        moduleClass: ProvidersModule,
+        database: databaseFor(db.connectionString),
+        storage: new RecordingDocumentStorage(),
+      });
+      const seeded = await seedProvider(db);
+
+      // The database would answer `invalid input syntax for type uuid`; the boundary answers 404.
+      await test
+        .get(`/v1/admin/providers/not-a-uuid/verification`)
+        .set({ "x-test-user": seeded.adminUserId, "x-test-role": "ADMIN" })
+        .expect(404);
+      await test
+        .post("/v1/admin/documents/not-a-uuid/review")
+        .set({ "x-test-user": seeded.adminUserId, "x-test-role": "ADMIN" })
+        .send({ decision: "APPROVED" })
+        .expect(404);
+      await test
+        .post("/v1/admin/document-requirements/not-a-uuid/deactivate")
+        .set({ "x-test-user": seeded.adminUserId, "x-test-role": "ADMIN" })
+        .expect(404);
+
+      // And the real id still works, so the check is not swallowing everything.
+      await test
+        .get(`/v1/admin/providers/${seeded.providerId}/verification`)
+        .set({ "x-test-user": seeded.adminUserId, "x-test-role": "ADMIN" })
+        .expect(200);
+      await test.app.close();
+    } finally {
+      await db.stop();
+    }
+  }, 240_000);
+
+  it("records the ip and the user agent on the audit rows it writes", async () => {
+    const db = await startTestDatabase();
+    try {
+      const test = await createApiTestApp({
+        moduleClass: ProvidersModule,
+        database: databaseFor(db.connectionString),
+        storage: new RecordingDocumentStorage(),
+      });
+      const seeded = await seedProvider(db);
+
+      const upload = await test
+        .post("/v1/providers/me/documents/upload-url")
+        .set({ "x-test-user": seeded.providerUserId, "x-test-role": "PROVIDER" })
+        .send({ requirementId: REQ_ID_CARD, contentType: "image/jpeg" })
+        .expect(201);
+      const document = await test
+        .post("/v1/providers/me/documents")
+        .set({ "x-test-user": seeded.providerUserId, "x-test-role": "PROVIDER" })
+        .send({ requirementId: REQ_ID_CARD, storageKey: upload.body.objectKey })
+        .expect(201);
+      await test
+        .post(`/v1/admin/documents/${document.body.id}/review`)
+        .set({ "x-test-user": seeded.adminUserId, "x-test-role": "ADMIN" })
+        .send({ decision: "APPROVED" })
+        .expect(200);
+
+      const audit = await db.client.query(
+        `SELECT action, ip, user_agent FROM audit_log ORDER BY created_at`,
+      );
+      expect(audit.rows.map((row) => String(row["action"]))).toEqual([
+        "provider_document.submitted",
+        "provider_document.reviewed",
+      ]);
+      for (const row of audit.rows) {
+        expect(row["ip"]).not.toBeNull();
+        expect(row["user_agent"]).toBe("roadhelp-integration-test");
+      }
+      await test.app.close();
+    } finally {
+      await db.stop();
+    }
+  }, 240_000);
+
   it("audits a requirement created by an administrator", async () => {
     const db = await startTestDatabase();
     try {

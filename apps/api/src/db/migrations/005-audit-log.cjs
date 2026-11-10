@@ -17,7 +17,7 @@
  * silently stop covering new features.
  */
 
-exports.up = (pgm) => {
+exports.up = (/** @type {MigrationBuilder} */ pgm) => {
   pgm.createTable("audit_log", {
     id: { type: "uuid", primaryKey: true, default: pgm.func("gen_random_uuid()") },
     // null for a system action (a cron job, a purge run) rather than a person.
@@ -61,7 +61,7 @@ exports.up = (pgm) => {
   `);
 };
 
-exports.down = (pgm) => {
+exports.down = (/** @type {MigrationBuilder} */ pgm) => {
   pgm.sql(`DROP TRIGGER IF EXISTS audit_log_no_truncate ON audit_log;`);
   pgm.sql(`DROP TRIGGER IF EXISTS audit_log_append_only ON audit_log;`);
   pgm.sql(`DROP FUNCTION IF EXISTS reject_audit_mutation();`);

@@ -86,7 +86,15 @@ export const envSchema = z.object({
   // The signing key is env-only and rotatable: a compromise is handled by bumping TOKEN_VERSION,
   // which invalidates every issued access token at once (docs/SECURITY.md §3, Elevation of
   // privilege). It has no default on purpose — a hard-coded secret is banned (AGENTS.md §2.2).
-  JWT_ACCESS_SECRET: z.string().min(1),
+  // A one-character HS256 key signs tokens an attacker forges offline in seconds. The secret is the
+  // single value whose leak is "catastrophic" (docs/SECURITY.md §3-E), so it is length-checked here
+  // and rotatable via TOKEN_VERSION rather than being any non-empty string.
+  JWT_ACCESS_SECRET: z
+    .string()
+    .min(
+      32,
+      "JWT_ACCESS_SECRET must be at least 32 characters; a short HS256 key is forgeable offline",
+    ),
   JWT_ISSUER: z.string().min(1),
   JWT_AUDIENCE: z.string().min(1),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(900),

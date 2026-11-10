@@ -148,6 +148,42 @@ describe("the community directory against real PostGIS", () => {
     }
   }, 240_000);
 
+  it("does not flag a same-named entry 1000 km away, because the name rule is scoped to a place", async () => {
+    const db = await startTestDatabase();
+    try {
+      const test = await createApiTestApp({
+        moduleClass: DirectoryModule,
+        database: databaseFor(db.connectionString),
+      });
+      const author = await seedUser(db, "CUSTOMER", "auteur");
+      await test
+        .post("/v1/directory/entries")
+        .set({ "x-test-user": author, "x-test-role": "CUSTOMER" })
+        .send(VALID_BODY)
+        .expect(201);
+
+      // Same name, same type, ~1000 km away (9 degrees of latitude ≈ 1000 km): a DIFFERENT business
+      // that happens to share a name. Flagging it would hand a moderator a comparison they cannot act
+      // on, and the two entries are in different wilayas.
+      const farAway = await test
+        .post("/v1/directory/entries")
+        .set({ "x-test-user": author, "x-test-role": "CUSTOMER" })
+        .send({
+          ...VALID_BODY,
+          name: "Garage Al Baraka",
+          phone: "0551 99 88 77",
+          location: { lat: ALGER.lat + 9, lng: ALGER.lng },
+          wilaya: "11",
+        })
+        .expect(201);
+
+      expect(bodyOf<{ entry: { status: string } }>(farAway).entry.status).toBe("PENDING");
+      await test.app.close();
+    } finally {
+      await db.stop();
+    }
+  }, 240_000);
+
   it("never returns a pending entry's phone to a non-owner, and hides the entry entirely", async () => {
     const db = await startTestDatabase();
     try {
@@ -307,6 +343,88 @@ describe("the community directory against real PostGIS", () => {
     }
   }, 240_000);
 
+  it("records the ip and the user agent on every audit row, so a decision can be traced to a place", async () => {
+    const db = await startTestDatabase();
+    try {
+      const test = await createApiTestApp({
+        moduleClass: DirectoryModule,
+        database: databaseFor(db.connectionString),
+      });
+      const author = await seedUser(db, "CUSTOMER", "auteur");
+      const admin = await seedUser(db, "ADMIN", "administrateur");
+
+      const created = await test
+        .post("/v1/directory/entries")
+        .set({ "x-test-user": author, "x-test-role": "CUSTOMER" })
+        .send(VALID_BODY)
+        .expect(201);
+      await test
+        .post(`/v1/admin/directory/entries/${created.body.entry.id}/approve`)
+        .set({ "x-test-user": admin, "x-test-role": "ADMIN" })
+        .expect(200);
+
+      const audit = await db.client.query(
+        `SELECT action, actor_id, ip, user_agent FROM audit_log ORDER BY created_at`,
+      );
+      expect(audit.rows).toHaveLength(2);
+      // Neither column may be NULL: WHO acted is the identity, FROM WHERE is only available at the
+      // moment of the request (a reviewer found them NULL for every row in the first pass).
+      for (const row of audit.rows) {
+        expect(row["ip"], `ip on ${String(row["action"])}`).not.toBeNull();
+        expect(String(row["ip"]).length).toBeGreaterThan(0);
+        expect(row["user_agent"], `user_agent on ${String(row["action"])}`).not.toBeNull();
+        expect(String(row["user_agent"])).toBe("roadhelp-integration-test");
+      }
+      await test.app.close();
+    } finally {
+      await db.stop();
+    }
+  }, 240_000);
+
+  it("returns 404 — not 500 — for a path parameter that is not a UUID", async () => {
+    const db = await startTestDatabase();
+    try {
+      const test = await createApiTestApp({
+        moduleClass: DirectoryModule,
+        database: databaseFor(db.connectionString),
+      });
+      const author = await seedUser(db, "CUSTOMER", "auteur");
+      const admin = await seedUser(db, "ADMIN", "administrateur");
+      const created = await test
+        .post("/v1/directory/entries")
+        .set({ "x-test-user": author, "x-test-role": "CUSTOMER" })
+        .send(VALID_BODY)
+        .expect(201);
+
+      // Postgres answers `invalid input syntax for type uuid` to this; the boundary answers 404
+      // before the database is ever asked, which is both honest and non-leaking.
+      await test
+        .get("/v1/directory/entries/not-a-uuid")
+        .expect(404)
+        .expect((response) => {
+          expect(bodyOf<{ code: string }>(response).code).toBe("not_found");
+        });
+      await test
+        .post("/v1/directory/entries/not-a-uuid/reports")
+        .set({ "x-test-user": author, "x-test-role": "CUSTOMER" })
+        .send({ reason: "CLOSED" })
+        .expect(404);
+      await test
+        .post("/v1/admin/directory/entries/not-a-uuid/approve")
+        .set({ "x-test-user": admin, "x-test-role": "ADMIN" })
+        .expect(404);
+
+      // The real id still works, so the check is not swallowing everything.
+      await test
+        .get(`/v1/directory/entries/${created.body.entry.id}`)
+        .set({ "x-test-user": author, "x-test-role": "CUSTOMER" })
+        .expect(200);
+      await test.app.close();
+    } finally {
+      await db.stop();
+    }
+  }, 240_000);
+
   it("returns 403 — not 404 — when a non-administrator tries to mutate somebody else's entry", async () => {
     const db = await startTestDatabase();
     try {
@@ -336,7 +454,8 @@ describe("the community directory against real PostGIS", () => {
         expect(bodyOf<{ code: string }>(response).code).toBe("forbidden");
       }
 
-      // The entry is untouched, and the queue still holds it for an administrator.
+      // The entry is untouched, and the ADMIN controller is really mounted: its queue route answers
+      // an administrator with 200 and a customer with 403.
       const queue = await test
         .get("/v1/admin/directory/entries")
         .set({ "x-test-user": admin, "x-test-role": "ADMIN" })

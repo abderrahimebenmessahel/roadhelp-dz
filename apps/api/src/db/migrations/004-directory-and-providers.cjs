@@ -30,7 +30,7 @@
  * NOT created here (docs/DATA-MODEL.md §10).
  */
 
-exports.up = (pgm) => {
+exports.up = (/** @type {MigrationBuilder} */ pgm) => {
   // --- Enums. Each has a runtime counterpart in packages/shared, asserted by CI.
   pgm.createType("directory_entry_type", ["MECHANIC", "VULCANISATEUR", "FUEL_STATION", "TOW_PRO"]);
   pgm.createType("directory_entry_status", ["PENDING", "APPROVED", "REJECTED", "DUPLICATE"]);
@@ -391,7 +391,7 @@ exports.up = (pgm) => {
   }
 };
 
-exports.down = (pgm) => {
+exports.down = (/** @type {MigrationBuilder} */ pgm) => {
   pgm.dropTable("provider_documents");
   pgm.dropTable("document_requirements");
   pgm.dropTable("provider_capabilities");

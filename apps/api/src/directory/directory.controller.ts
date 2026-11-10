@@ -26,6 +26,7 @@ import {
   Query,
 } from "@nestjs/common";
 import { CurrentCaller, requireCaller } from "../audit/caller.decorator.js";
+import { assertResourceId } from "../audit/resource-ids.js";
 import type { Caller } from "../audit/audit-log.service.js";
 import { DirectoryService } from "./directory.service.js";
 import { MODERATION_QUEUE_LIMIT } from "./directory.schemas.js";
@@ -71,21 +72,25 @@ export class DirectoryController {
 
   @Get("entries/:id")
   async findById(
-    @Param("id") id: string,
+    @Param("id") entryId: string,
     @CurrentCaller() caller: Caller | null,
   ): Promise<ReturnType<DirectoryService["findById"]>> {
-    return this.directory.findById(id, caller);
+    return this.directory.findById(assertResourceId(entryId, "directory entry"), caller);
   }
 
   /** Report wrong data. Any authenticated caller, including the entry's own author. */
   @Post("entries/:id/reports")
   @HttpCode(CREATED)
   async reportEntry(
-    @Param("id") id: string,
+    @Param("id") entryId: string,
     @Body() body: unknown,
     @CurrentCaller() caller: Caller | null,
   ): Promise<ReturnType<DirectoryService["reportEntry"]>> {
-    return this.directory.reportEntry(id, parseReportDirectoryEntry(body), requireCaller(caller));
+    return this.directory.reportEntry(
+      assertResourceId(entryId, "directory entry"),
+      parseReportDirectoryEntry(body),
+      requireCaller(caller),
+    );
   }
 }
 
@@ -116,31 +121,38 @@ export class DirectoryAdminController {
   @Post("entries/:id/approve")
   @HttpCode(HttpStatus.OK)
   async approve(
-    @Param("id") id: string,
+    @Param("id") entryId: string,
     @CurrentCaller() caller: Caller | null,
   ): Promise<ReturnType<DirectoryService["approve"]>> {
-    return this.directory.approve(id, requireCaller(caller));
+    return this.directory.approve(
+      assertResourceId(entryId, "directory entry"),
+      requireCaller(caller),
+    );
   }
 
   @Post("entries/:id/reject")
   @HttpCode(HttpStatus.OK)
   async reject(
-    @Param("id") id: string,
+    @Param("id") entryId: string,
     @Body() body: unknown,
     @CurrentCaller() caller: Caller | null,
   ): Promise<ReturnType<DirectoryService["reject"]>> {
-    return this.directory.reject(id, parseRejectDirectoryEntry(body).reason, requireCaller(caller));
+    return this.directory.reject(
+      assertResourceId(entryId, "directory entry"),
+      parseRejectDirectoryEntry(body).reason,
+      requireCaller(caller),
+    );
   }
 
   @Post("entries/:id/duplicate")
   @HttpCode(HttpStatus.OK)
   async markDuplicate(
-    @Param("id") id: string,
+    @Param("id") entryId: string,
     @Body() body: unknown,
     @CurrentCaller() caller: Caller | null,
   ): Promise<ReturnType<DirectoryService["markDuplicate"]>> {
     return this.directory.markDuplicate(
-      id,
+      assertResourceId(entryId, "directory entry"),
       parseMarkDuplicateDirectoryEntry(body).duplicateOfId,
       requireCaller(caller),
     );

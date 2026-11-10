@@ -212,7 +212,7 @@ function integrationEnv(
     SEED_GRACE_WINDOW_SECONDS: 120,
     SEED_NIGHT_SURCHARGE_BP: 2000,
     SEED_REMOTE_SURCHARGE_BP: 1500,
-    JWT_ACCESS_SECRET: "integration-test-access-secret",
+    JWT_ACCESS_SECRET: "integration-test-access-secret-with-enough-length",
     JWT_ISSUER: "roadhelp-dz-integration",
     JWT_AUDIENCE: "roadhelp-dz-integration",
     DATABASE_URL: databaseUrl,

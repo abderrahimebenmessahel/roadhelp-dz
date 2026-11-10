@@ -69,35 +69,11 @@ export default tseslint.config(
     },
   },
   {
-    // The node-pg-migrate migrations are CommonJS `.cjs` run directly by the tool (ADR-0003), so they
-    // are outside every tsconfig. They still get the repo's syntax and style rules — a schema change
-    // that nobody lints is a schema change nobody reads — but NOT the type-aware rules, which need a
-    // program these files are not part of. `disableTypeChecked` is typescript-eslint's own preset for
-    // exactly this case; without it, every type-aware rule throws instead of no-op'ing.
-    // The preset is spread FIRST so this block's own `languageOptions` (the CommonJS globals) survive.
-    ...tseslint.configs.disableTypeChecked,
-    name: "roadhelp/migration-files",
-    files: ["**/src/db/migrations/*.cjs"],
-    languageOptions: {
-      ecmaVersion: 2022,
-      sourceType: "commonjs",
-      // The migration DSL is `exports.up = (pgm) => …`; without these, `exports` and `require` are
-      // flagged as undefined globals in every single file.
-      globals: {
-        module: "writable",
-        exports: "writable",
-        require: "readonly",
-        process: "readonly",
-      },
-      parserOptions: { projectService: false },
-    },
-  },
-  {
     // node-pg-migrate runs .cjs files directly, so they are CommonJS and sit outside the package's ESM
     // program and outside rootDir: src. Their own tsconfig.migrations.json is what lets the
     // type-aware rules resolve them; without it every migration file is a lint parsing error.
     name: "roadhelp/migration-files",
-    files: ["**/src/db/migrations/**/*.cjs"],
+    files: ["**/src/db/migrations/**/*.cjs", "**/src/db/**/*.d.cts"],
     languageOptions: {
       parserOptions: {
         // projectService OFF here, so the explicit `project` array is what governs: projectService

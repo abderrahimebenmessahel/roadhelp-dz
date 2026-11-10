@@ -54,7 +54,7 @@ function makeEnv(overrides: Record<string, unknown> = {}): Env {
     SEED_GRACE_WINDOW_SECONDS: 120,
     SEED_NIGHT_SURCHARGE_BP: 2000,
     SEED_REMOTE_SURCHARGE_BP: 1500,
-    JWT_ACCESS_SECRET: "unit-test-access-secret",
+    JWT_ACCESS_SECRET: "unit-test-access-secret-that-is-at-least-32-chars",
     JWT_ISSUER: "roadhelp-dz-test",
     JWT_AUDIENCE: "roadhelp-dz-test",
     ...overrides,

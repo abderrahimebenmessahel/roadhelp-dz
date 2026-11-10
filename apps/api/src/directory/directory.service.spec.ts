@@ -19,6 +19,7 @@ import {
 } from "../audit/audit-log.service.js";
 import {
   DIRECTORY_TRANSITIONS,
+  DUPLICATE_NAME_RADIUS_METERS,
   DUPLICATE_RADIUS_METERS,
   DirectoryService,
 } from "./directory.service.js";
@@ -174,8 +175,50 @@ describe("createEntry", () => {
     expect(faraway.entry.status).toBe("PENDING");
   });
 
-  it("has a 60 m radius, the documented duplicate rule", () => {
+  it("does not flag a same-named entry 1000 km away: the name rule is scoped to a place", async () => {
+    const { service, store } = createService();
+    await service.createEntry(parseCreateDirectoryEntry(validCreate()), CUSTOMER);
+
+    // Same name, same type, ~1000 km away (9 degrees of latitude): a different business that happens
+    // to share a name. Flagging it would hand a moderator a comparison they cannot act on.
+    const farAway = await service.createEntry(
+      parseCreateDirectoryEntry(
+        validCreate({
+          name: "Garage Al Baraka",
+          phone: "0551 99 88 77",
+          location: { lat: ALGER.lat + 9, lng: ALGER.lng },
+          wilaya: "11", // Tamanrasset
+        }),
+      ),
+      CUSTOMER,
+    );
+
+    expect(farAway.entry.status).toBe("PENDING");
+    expect(farAway.duplicateOfIds).toEqual([]);
+    expect(store.entries).toHaveLength(2);
+  });
+
+  it("still flags a same-named entry within the name radius, which is what the rule is for", async () => {
+    const { service } = createService();
+    await service.createEntry(parseCreateDirectoryEntry(validCreate()), CUSTOMER);
+
+    // ~4 km away (beyond the 60 m address rule, well inside the name radius).
+    const nearby = await service.createEntry(
+      parseCreateDirectoryEntry(
+        validCreate({
+          phone: "0551 99 88 77",
+          location: { lat: ALGER.lat + 0.04, lng: ALGER.lng },
+        }),
+      ),
+      CUSTOMER,
+    );
+
+    expect(nearby.entry.status).toBe("DUPLICATE");
+  });
+
+  it("has a 60 m address radius and a 25 km name radius, the documented duplicate rules", () => {
     expect(DUPLICATE_RADIUS_METERS).toBe(60);
+    expect(DUPLICATE_NAME_RADIUS_METERS).toBe(25_000);
   });
 
   it("rejects a number that is not a valid Algerian phone number", async () => {

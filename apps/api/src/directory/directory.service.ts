@@ -158,6 +158,7 @@ export class DirectoryService {
         name: input.name,
         location: input.location,
         radiusMeters: DUPLICATE_RADIUS_METERS,
+        nameRadiusMeters: DUPLICATE_NAME_RADIUS_METERS,
       });
       const status: DirectoryEntryStatus = duplicates.length > 0 ? "DUPLICATE" : "PENDING";
       const entry = await this.store.insertEntry(trx, {
@@ -521,5 +522,16 @@ export class DirectoryService {
   }
 }
 
-/** How close two entries of the same type must be to be the same place (docs/API-DESIGN.md §6). */
+/** How close two entries of the same type must be to be the same address (docs/API-DESIGN.md §6). */
 export const DUPLICATE_RADIUS_METERS = 60;
+
+/**
+ * How far a NAME match reaches.
+ *
+ * The name rule exists to catch the same shop submitted twice with different spellings, which is a
+ * same-town event. Bounding it at 25 km — the launch region's own margin (docs/ASSUMPTIONS.md A26) —
+ * keeps "Garage Al Baraka, Sétif" and "Garage Al Baraka, Tamanrasset" from being flagged as one
+ * place, which would send a moderator a comparison that cannot be acted on. A distance-based
+ * duplicate is still caught by {@link DUPLICATE_RADIUS_METERS} regardless of the name.
+ */
+export const DUPLICATE_NAME_RADIUS_METERS = 25_000;

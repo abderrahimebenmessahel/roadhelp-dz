@@ -2,10 +2,10 @@
  * An in-memory `DirectoryStore` for unit tests.
  *
  * The interesting part of the fake is `findDuplicates`: it implements the SAME rule as the Postgres
- * implementation (normalised name, or same type and within `radiusMeters`), so a unit test of the
- * service's decision logic is meaningful. It is a *model* of the rule, not a second implementation of
- * it — the integration tests prove the real SQL against a real PostGIS container, and the fake is
- * what lets those rules be tested without one.
+ * implementation (the same normalised name within the name radius, or the same type within 60 m), so
+ * a unit test of the service's decision logic is meaningful. It is a *model* of the rule, not a second
+ * implementation of it — the integration tests prove the real SQL against a real PostGIS container,
+ * and the fake is what lets those rules be tested without one.
  */
 
 import { randomUUID } from "node:crypto";
@@ -72,8 +72,13 @@ export class FakeDirectoryStore implements DirectoryStore {
         if (entry.type !== criteria.type) return false;
         // A REJECTED row was already judged; it is not a duplicate candidate.
         if (entry.status === "REJECTED") return false;
-        if (normaliseName(entry.name) === normalised) return true;
-        return haversineMeters(entry.location, criteria.location) <= criteria.radiusMeters;
+        const distance = haversineMeters(entry.location, criteria.location);
+        // The same rule the Postgres store implements: the name match is geographically scoped, and
+        // the 60 m distance rule is independent of the name.
+        if (distance <= criteria.nameRadiusMeters && normaliseName(entry.name) === normalised) {
+          return true;
+        }
+        return distance <= criteria.radiusMeters;
       }),
     );
   }

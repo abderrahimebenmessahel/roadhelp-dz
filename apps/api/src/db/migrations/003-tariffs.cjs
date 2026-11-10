@@ -9,7 +9,7 @@
  * Money is integer minor units plus an explicit currency, never a float.
  */
 
-exports.up = (pgm) => {
+exports.up = (/** @type {MigrationBuilder} */ pgm) => {
   pgm.createType("currency_code", ["DZD"]);
 
   pgm.createTable("tariffs", {
@@ -101,7 +101,7 @@ exports.up = (pgm) => {
   });
 };
 
-exports.down = (pgm) => {
+exports.down = (/** @type {MigrationBuilder} */ pgm) => {
   pgm.dropTable("tariff_vehicle_classes");
   pgm.dropTable("tariffs");
   pgm.dropType("currency_code");

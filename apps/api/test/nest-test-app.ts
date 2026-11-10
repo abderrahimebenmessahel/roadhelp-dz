@@ -92,6 +92,10 @@ export async function createApiTestApp(options: TestAppOptions): Promise<TestApp
       const role = request.headers["x-test-role"];
       if (typeof userId === "string" && userId.length > 0 && typeof role === "string") {
         request.user = { userId, role };
+        // A user agent is defaulted so EVERY request in EVERY suite carries one: `@CurrentCaller()`
+        // reads it from the transport, and an audit row without one is the exact gap the integration
+        // suite exists to catch (a reviewer found NULL ip/user-agent across the board).
+        request.headers["user-agent"] ??= "roadhelp-integration-test";
       }
       next();
     },

@@ -11,7 +11,7 @@
  * hashes rather than values.
  */
 
-exports.up = (pgm) => {
+exports.up = (/** @type {MigrationBuilder} */ pgm) => {
   // Enum: one list, referenced by CI so the TypeScript union and the database can never diverge.
   pgm.createType("user_role", ["CUSTOMER", "PROVIDER", "ADMIN", "PARTNER", "SUPER_ADMIN"]);
   pgm.createType("user_status", ["ACTIVE", "SUSPENDED", "DELETED"]);
@@ -72,7 +72,7 @@ exports.up = (pgm) => {
   pgm.createIndex("refresh_tokens", ["family_id"], { where: "revoked_at IS NULL" });
 };
 
-exports.down = (pgm) => {
+exports.down = (/** @type {MigrationBuilder} */ pgm) => {
   pgm.dropTable("refresh_tokens");
   pgm.dropTable("auth_otps");
   pgm.dropTable("users");

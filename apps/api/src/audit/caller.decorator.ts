@@ -47,16 +47,51 @@ export function readCaller(user: unknown): Caller | null {
 }
 
 /**
+ * Everything about the request that identifies the caller.
+ *
+ * The transport's own view, never the client's word for it: the IP is Express's resolved remote
+ * address and the user agent is the request header. Both are impossible to reconstruct after the fact,
+ * so they are taken here or not at all (docs/SECURITY.md §3, R — Repudiation).
+ */
+export interface CallerRequest {
+  readonly user?: unknown;
+  readonly ip?: string | undefined;
+  readonly headers?: Record<string, unknown> | undefined;
+}
+
+/**
+ * Read a caller out of a request: the identity the guard attached, plus the transport's own record of
+ * where the request came from.
+ *
+ * Those two extra fields are the difference between an audit row that says "this administrator
+ * decided this" and one that says "this administrator decided this, from this address, with this
+ * client". A reviewer found the columns NULL for every row; the extraction lives here so that is
+ * fixed in one place for both modules.
+ */
+export function callerFromRequest(request: CallerRequest): Caller | null {
+  const caller = readCaller(request.user);
+  if (caller === null) return null;
+  const userAgent = request.headers?.["user-agent"];
+  return {
+    userId: caller.userId,
+    role: caller.role,
+    ip: typeof request.ip === "string" && request.ip.length > 0 ? request.ip : null,
+    userAgent: typeof userAgent === "string" && userAgent.length > 0 ? userAgent : null,
+  };
+}
+
+/**
  * `@CurrentCaller()` — the authenticated caller, or null when the request carries none.
  *
  * Named `CurrentCaller` rather than `Caller` because `Caller` is already the type of the value it
  * produces (an interface imported from the audit service); one name for both would be a clever
- * collision that breaks every import site.
+ * collision that breaks every import site. The extraction itself is {@link callerFromRequest}, so it
+ * can be tested without building a Nest request cycle.
  */
 export const CurrentCaller = createParamDecorator(
   (_data: unknown, context: ExecutionContext): Caller | null => {
-    const request = context.switchToHttp().getRequest<{ user?: unknown }>();
-    return readCaller(request.user);
+    const request = context.switchToHttp().getRequest<CallerRequest>();
+    return callerFromRequest(request);
   },
 );
 

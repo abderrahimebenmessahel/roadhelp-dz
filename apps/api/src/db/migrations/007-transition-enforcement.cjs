@@ -49,7 +49,7 @@ const TRANSITIONS = [
   ["DISPUTED", "RESOLVED"],
 ];
 
-exports.up = (pgm) => {
+exports.up = (/** @type {MigrationBuilder} */ pgm) => {
   pgm.createTable(
     "request_transitions",
     {
@@ -118,7 +118,7 @@ exports.up = (pgm) => {
   `);
 };
 
-exports.down = (pgm) => {
+exports.down = (/** @type {MigrationBuilder} */ pgm) => {
   pgm.sql("DROP TRIGGER IF EXISTS request_transition_is_legal ON service_requests;");
   pgm.sql("DROP FUNCTION IF EXISTS enforce_legal_request_transition();");
   pgm.dropTable("request_transitions");

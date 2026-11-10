@@ -63,14 +63,23 @@ export interface NewDirectoryEntry {
 }
 
 /**
- * What "the same place" means for duplicate detection (docs/API-DESIGN.md §6): either the normalised
- * name matches, or the two points are within `radiusMeters` of each other AND the types match.
+ * What "the same place" means for duplicate detection (docs/API-DESIGN.md §6).
+ *
+ * BOTH rules are geographically scoped, because a crowd-sourced directory covers a whole country and
+ * two businesses called "Garage Al Baraka" in different wilayas are two businesses:
+ *
+ *  - the same NORMALISED name within `nameRadiusMeters` of the submitted point (the same town or
+ *    corridor), and
+ *  - the same TYPE within `radiusMeters` (60 m — the same address).
+ *
+ * A same-name entry beyond `nameRadiusMeters` is NOT a duplicate candidate.
  */
 export interface DuplicateCriteria {
   readonly type: DirectoryEntryType;
   readonly name: string;
   readonly location: GeoPoint;
   readonly radiusMeters: number;
+  readonly nameRadiusMeters: number;
 }
 
 export interface ApprovedSearchCriteria {
