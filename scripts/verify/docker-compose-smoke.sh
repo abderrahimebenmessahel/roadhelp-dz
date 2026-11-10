@@ -100,7 +100,7 @@ esac
 
 # The documented base fare: 1200 DZD base + 4.50 DZD/km x 10 km = 1245 DZD.
 quote="$(curl -fsS --max-time 10 \
-  "$API_URL/v1/tariffs/quote?distanceMeters=10000&vehicleClass=CITADINE&localHour=12" 2>/dev/null || echo MISSING)"
+  "$API_URL/v1/tariffs/quote?distanceMeters=10000&vehicleClass=CITADINE" 2>/dev/null || echo MISSING)"
 case "$quote" in
   *'"amountMinor":124500'*)
     ok "tariff quote returns the documented 1245 DZD for a 10 km CITADINE trip" ;;
@@ -109,7 +109,7 @@ esac
 
 # The cap is a product promise, not an optimisation: 1 000 km must never exceed it.
 cap="$(curl -fsS --max-time 10 \
-  "$API_URL/v1/tariffs/quote?distanceMeters=1000000&vehicleClass=POIDS_LOURD&localHour=23" 2>/dev/null || echo MISSING)"
+  "$API_URL/v1/tariffs/quote?distanceMeters=1000000&vehicleClass=POIDS_LOURD" 2>/dev/null || echo MISSING)"
 case "$cap" in
   *'"amountMinor":800000'*|*'"capApplied":true'*)
     ok "the hard cap holds on a 1 000 km heavy night trip" ;;
@@ -117,12 +117,21 @@ case "$cap" in
 esac
 
 # A price supplied by the client is a protocol error, not a request (ADR-0010).
+# A localHour is too: the surcharge's hour must not be under the caller's control.
 tampered="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 \
   "$API_URL/v1/tariffs/quote?distanceMeters=10000&vehicleClass=CITADINE&price=900000" 2>/dev/null)"
 if [ "$tampered" = "400" ]; then
   ok "a client-supplied price is rejected with 400"
 else
   no "a client-supplied price was not rejected (HTTP $tampered)"
+fi
+
+# The same for a localHour, which used to be accepted and ignored.
+tampered_hour="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10   "$API_URL/v1/tariffs/quote?distanceMeters=10000&vehicleClass=CITADINE&localHour=2" 2>/dev/null)"
+if [ "$tampered_hour" = "400" ]; then
+  ok "a client-supplied localHour is rejected with 400"
+else
+  no "a client-supplied localHour was not rejected (HTTP $tampered_hour)"
 fi
 
 # The diagnostic must not send a flat tyre to a tow truck (docs/PRD.md §6.7).

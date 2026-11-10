@@ -251,13 +251,19 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      NODE_ENV: production
+      # This compose file is the LOCAL development stack, not production: the env schema refuses
+      # DOCUMENT_STORAGE=memory when NODE_ENV=production, and MinIO is unreachable from this network
+      # (docs/KNOWN-LIMITS.md KL-21), so a production setting here made the whole stack unstartable.
+      # This compose file is the LOCAL development stack, not production: the env schema refuses
+      # DOCUMENT_STORAGE=memory when NODE_ENV=production, and MinIO is unreachable from this network
+      # (docs/KNOWN-LIMITS.md KL-21), so a production setting made the whole stack unstartable.
+      NODE_ENV: development
       PORT: "4000"
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: "5432"
-      REDIS_HOST: redis
-      REDIS_PORT: "6379"
-      S3_ENDPOINT: http://minio:9000
+      # Service names, not the host names the .env file uses on the host: inside the compose network
+      # `localhost` is the container itself, so `REDIS_URL=redis://localhost:6379` would point the
+      # API at nothing and every queue write would fail with ECONNREFUSED.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-roadhelp}:${POSTGRES_PASSWORD:-change-me-local-only}@postgres:5432/${POSTGRES_DB:-roadhelp}?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
       # Map services are behind the "maps" profile (KL-22). These are configured, not guessed: the
       # routing and geocoding ports read them and fail loudly when unreachable (docs/ADR/0008).
       OSRM_BASE_URL: http://osrm:5000
@@ -294,7 +300,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      NODE_ENV: production
+      NODE_ENV: development
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       REDIS_HOST: redis
