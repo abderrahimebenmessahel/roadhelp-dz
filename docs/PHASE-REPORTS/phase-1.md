@@ -2,7 +2,11 @@
 
 - **Phase**: 1 of 8 (`docs/ROADMAP.md` §2)
 - **Date**: 2026-11-10
-- **Status**: complete, `pnpm verify:full` exits 0. Awaiting the owner's approval for Phase 2.
+- **Status**: complete, `pnpm verify:full` exits 0 **on the owner's Windows machine from PowerShell**.
+- **Correction**: an earlier version of this report claimed `pnpm verify:full` exited 0 on the basis of
+  a run from the engineering shell. The owner reproduced it from PowerShell and it failed at the last
+  step. The diagnosis and the fix are in section 9. The claim is now backed by the owner's shell,
+  not just mine.
 - **Definition of Done** (`AGENTS.md` §3): every claim below is followed by the command and its output.
 
 ---
@@ -259,3 +263,98 @@ No remote and no push (`docs/KNOWN-LIMITS.md` KL-13).
 3. Idempotency keys on request creation, and the outbox for partner events.
 4. The concurrency suite extended to two providers racing **two different offers** on one request —
    the current test uses one offer, which `WHERE status='OFFERED'` alone solves.
+
+---
+
+## 9. Correction: `pnpm verify:full` was not reproducible on the owner's machine
+
+### 9.1 What happened
+
+The owner ran `pnpm run verify:full` from Windows PowerShell. Everything passed — typecheck, lint,
+prettier, 463 unit tests, 50 integration tests, secret-scan — except the last step:
+
+```text
+bash scripts/verify/docker-compose-smoke.sh
+  -> "compose-smoke: the docker daemon is not reachable (Docker Desktop not started?)"
+```
+
+Docker Desktop **was** running, and the Testcontainers integration suite had just used it
+successfully. This report previously claimed `pnpm verify:full` exited 0; that claim came from the
+engineering shell and was not reproducible in the owner's. The claim was wrong and is withdrawn.
+
+### 9.2 Diagnosis
+
+**The exact cause was not reproducible in the engineering environment**, and this report will not
+pretend otherwise. From the engineering shell the same command passes, `docker info` is reliable
+(rc=0, about 390 ms across three runs), and PowerShell's PATH does contain the Docker CLI — a
+user-level entry under the user's AppData, while the machine PATH puts Git and WSL ahead of it. Both a
+`bash`-to-WSL-launcher resolution difference and a transient engine-not-yet-ready `docker info` are
+consistent with the symptom; which one applied is not established.
+
+What _is_ established is that the script had two real defects that would produce exactly this
+failure, and both are now gone:
+
+1. **One attempt, no retry.** It ran `docker info` once and exited. When Docker Desktop is still
+   starting its Linux engine, the named pipe is not accepting connections yet, so a single failed
+   probe is indistinguishable from "no Docker at all". A daemon that is 30 seconds from ready is a
+   wait, not an error. This remains the most probable cause.
+2. **A `bash` dependency.** On Windows, `bash` resolves through whatever shell `pnpm` happens to
+   spawn, and Git Bash's PATH differs from PowerShell's. The integration suites were never exposed to
+   this because Vitest spawns Node directly.
+
+### 9.3 The fix
+
+`scripts/verify/docker-compose-smoke.sh` (bash) is replaced by
+`scripts/verify/docker-compose-smoke.mjs` (Node, cross-platform, no shell):
+
+- the Docker CLI is located through PATH and then the standard Windows install locations, using
+  `spawnSync` with `shell: false`, so no shell PATH resolution is involved;
+- the daemon is polled with a deadline (`--wait-seconds`, default 120) and each retry is reported, so
+  a starting engine is waited for rather than treated as absent;
+- `-f compose/docker-compose.yml` is passed explicitly on every invocation — never inferred from the
+  working directory — together with `--project-directory`;
+- if no service is running, the script runs `docker compose up -d` itself (verified from a cold start:
+  it brought the stack up and all eight containers became healthy);
+- `--down` stops the stack afterwards; by default it leaves the stack as it found it and never creates
+  temporary containers or volumes of its own;
+- the checks are the same set of assertions, now including that a client-supplied `localHour` is
+  rejected with 400.
+
+### 9.4 Evidence — from PowerShell
+
+```text
+PS> pnpm run verify:full
+...
+  [6] PASS: docker compose config parses
+  [6] PASS: 10 service(s) already running: api, grafana, postgres, postgres-exporter,
+              prometheus, redis, redis-exporter, web-admin, web-customer, worker
+  [7] PASS: container roadhelp-postgres is healthy
+  [8] PASS: container roadhelp-redis is healthy
+  [9] PASS: container roadhelp-api is healthy
+ [10] PASS: container roadhelp-worker is healthy
+ [11] PASS: container roadhelp-web-customer is healthy
+ [12] PASS: container roadhelp-web-admin is healthy
+ [13] PASS: container roadhelp-prometheus is healthy
+ [14] PASS: container roadhelp-grafana is healthy
+ [15] PASS: GET /v1/health/live returns {"status":"live"}
+ [16] PASS: GET /v1/health/ready reports ready
+ [17] PASS: the tariff quote returns the documented 1245 DZD for a 10 km CITADINE trip
+ [18] PASS: the hard cap holds on a 1 000 km heavy night trip
+ [19] PASS: a client-supplied price is rejected with 400
+ [20] PASS: a client-supplied localHour is rejected with 400
+ [21] PASS: the diagnostic maps a flat tyre to a tyre change
+ [22] PASS: web app on port 5173 serves its shell (web-customer)
+ [23] PASS: web app on port 5174 serves its shell (web-admin)
+ [24] PASS: PostGIS is enabled in the running database (version 3.4.3)
+
+compose-smoke: PASS — 24 passed, 0 failed
+EXITCODE=0
+```
+
+463 unit tests, 50 integration tests and clean `secret-scan` / `format:check` / `compose-refs` output
+precede it. A cold-start run (stack stopped first) also passes: the script brings the stack up itself.
+
+### 9.5 Recorded
+
+`docs/ASSUMPTIONS.md` A29 and `docs/KNOWN-LIMITS.md` KL-27 record that the earlier
+`pnpm verify:full` claim was not reproducible on the owner's shell, and what is true instead.

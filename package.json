@@ -19,7 +19,7 @@
     "format:check": "prettier --check .",
     "test:unit": "pnpm -r --if-present run test:unit",
     "test:integration": "pnpm -r --if-present run test:integration",
-    "test:smoke": "bash scripts/verify/docker-compose-smoke.sh",
+    "test:smoke": "node scripts/verify/docker-compose-smoke.mjs",
     "test:e2e": "pnpm --filter web-customer run test:e2e",
     "load:test": "bash scripts/load/run-k6.sh",
     "security:audit": "pnpm audit --audit-level high && node scripts/verify/secret-scan.mjs",
