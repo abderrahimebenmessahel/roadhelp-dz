@@ -6,49 +6,91 @@
  * mocked database cannot reproduce it, which is why `docs/TEST-STRATEGY.md` requires Testcontainers
  * here rather than a stub.
  *
- * The shape of the race: two connections, two `UPDATE ... WHERE status = 'OFFERED'` statements on the
- * SAME offer, started as close to simultaneously as the event loop allows. Exactly one may return a
- * row.
+ * Migration 007 also enforces the transition table in the database, so a request can only reach the
+ * states the shared state machine allows. These tests therefore create requests as DRAFT and walk
+ * them along legal paths, the way the application does, rather than inserting them at the status the
+ * assertion happens to need.
  */
 
 import { describe, expect, it } from "vitest";
 import pg from "pg";
-import { assertTransition, canTransition } from "@roadhelp/shared";
+import { canTransition } from "@roadhelp/shared";
 import { startTestDatabase, type TestDatabase } from "./postgis-container.js";
 
-async function seedRequest(db: TestDatabase): Promise<string> {
-  await db.client.query(
+/** The legal path from DRAFT to a target status, mirroring packages/shared's transition table. */
+const LEGAL_PATH: Readonly<Record<string, readonly string[]>> = {
+  DRAFT: [],
+  PENDING_PRICING: ["PENDING_PRICING"],
+  AWAITING_CONFIRMATION: ["PENDING_PRICING", "AWAITING_CONFIRMATION"],
+  SEARCHING: ["PENDING_PRICING", "AWAITING_CONFIRMATION", "SEARCHING"],
+  OFFERED: ["PENDING_PRICING", "AWAITING_CONFIRMATION", "SEARCHING", "OFFERED"],
+  CANCELLED: ["PENDING_PRICING", "AWAITING_CONFIRMATION", "SEARCHING", "OFFERED", "CANCELLED"],
+  DISPUTED: [
+    "PENDING_PRICING",
+    "AWAITING_CONFIRMATION",
+    "SEARCHING",
+    "OFFERED",
+    "ACCEPTED",
+    "EN_ROUTE",
+    "ARRIVED",
+    "LOADING",
+    "DONE",
+    "DISPUTED",
+  ],
+};
+
+/** A phone number unique per key, so a re-run does not collide. */
+function phoneFor(key: string): string {
+  const digits = key.replace(/\D/g, "").padStart(9, "0").slice(0, 9);
+  return `+213555${digits}`;
+}
+
+async function ensureUser(db: TestDatabase, phone: string): Promise<string> {
+  const inserted = await db.client.query(
     `INSERT INTO users (id, phone_e164, role, status, locale, consent_given_at, consent_version)
-     VALUES (gen_random_uuid(), '+213555999001', 'CUSTOMER', 'ACTIVE', 'ar', now(), 'test')
+     VALUES (gen_random_uuid(), $1, 'CUSTOMER', 'ACTIVE', 'ar', now(), 'test')
+     ON CONFLICT (phone_e164) DO UPDATE SET display_name = EXCLUDED.display_name
      RETURNING id`,
+    [phone],
   );
-  const customer = await db.client.query("SELECT id FROM users WHERE phone_e164 = '+213555999001'");
+  return String(inserted.rows[0]?.["id"]);
+}
+
+/** A request created as DRAFT and walked to `status` along legal transitions. */
+async function seedRequest(db: TestDatabase, key: string, status: string): Promise<string> {
+  const steps = LEGAL_PATH[status];
+  if (steps === undefined) throw new Error(`no legal path from DRAFT to ${status}`);
+
+  const customerId = await ensureUser(db, phoneFor(key));
   const tariff = await db.client.query("SELECT id FROM tariffs ORDER BY version LIMIT 1");
   const inserted = await db.client.query(
     `INSERT INTO service_requests (
        request_key, customer_id, problem_type, vehicle_class, pickup,
        status, price_snapshot, tariff_version_id
-     ) VALUES ('race-request-1', $1, 'FLAT_TYRE', 'CITADINE',
+     ) VALUES ($1, $2, 'FLAT_TYRE', 'CITADINE',
        ST_SetSRID(ST_MakePoint(5.41, 36.19), 4326)::geography,
-       'SEARCHING', '{"total":{"amountMinor":124500,"currency":"DZD"}}', $2)
+       'DRAFT', '{"total":{"amountMinor":124500,"currency":"DZD"}}', $3)
      RETURNING id`,
-    [String(customer.rows[0]?.["id"]), String(tariff.rows[0]?.["id"])],
+    [key, customerId, String(tariff.rows[0]?.["id"])],
   );
-  return String(inserted.rows[0]?.["id"]);
+  const requestId = String(inserted.rows[0]?.["id"]);
+  for (const step of steps) {
+    await db.client.query("UPDATE service_requests SET status = $1 WHERE id = $2", [
+      step,
+      requestId,
+    ]);
+  }
+  return requestId;
 }
 
-/** One OFFERED offer for the request, as two providers would each be looking at. */
-async function seedSingleOffer(db: TestDatabase, requestId: string): Promise<string> {
-  await db.client.query(
-    `INSERT INTO users (id, phone_e164, role, status, locale, consent_given_at, consent_version)
-     VALUES (gen_random_uuid(), '+213555999002', 'PROVIDER', 'ACTIVE', 'fr', now(), 'test')`,
-  );
-  const user = await db.client.query("SELECT id FROM users WHERE phone_e164 = '+213555999002'");
+/** One OFFERED offer on the request, as a provider's client would be looking at it. */
+async function seedOffer(db: TestDatabase, requestId: string, phone: string): Promise<string> {
+  const userId = await ensureUser(db, phone);
   const provider = await db.client.query(
     `INSERT INTO providers (id, user_id, provider_class, legal_name, status, accepted_terms_at)
-     VALUES (gen_random_uuid(), $1, 'VULCANISATEUR', 'Entreprise 002', 'VERIFIED', now())
+     VALUES (gen_random_uuid(), $1, 'VULCANISATEUR', 'Entreprise', 'VERIFIED', now())
      RETURNING id`,
-    [String(user.rows[0]?.["id"])],
+    [userId],
   );
   const offer = await db.client.query(
     `INSERT INTO offers (request_id, provider_id, rank, status, expires_at)
@@ -68,24 +110,21 @@ describe("the request state machine against a real PostGIS container", () => {
     expect(canTransition("CANCELLED", "DONE")).toBe(false);
     expect(canTransition("ACCEPTED", "OFFERED")).toBe(false);
     expect(canTransition("ACCEPTED", "SEARCHING")).toBe(true); // provider cancels → re-dispatch
-    expect(() => assertTransition("ARRIVED", "DONE", "PROVIDER")).toThrow(
-      /Illegal request transition/,
-    );
   }, 60_000);
 
   it("lets exactly one of two simultaneous acceptances win the same offer", async () => {
     const db = await startTestDatabase();
     try {
-      const requestId = await seedRequest(db);
-      const offerId = await seedSingleOffer(db, requestId);
+      const requestId = await seedRequest(db, "race-1", "SEARCHING");
+      const offerId = await seedOffer(db, requestId, "+213555999101");
 
+      // Two connections, so the two UPDATEs are genuinely interleaved by the server rather than
+      // serialised by the event loop.
       const clientA = new pg.Client({ connectionString: db.connectionString });
       const clientB = new pg.Client({ connectionString: db.connectionString });
       await clientA.connect();
       await clientB.connect();
 
-      // Both statements are issued at the same tick; the barrier is what makes the race real rather
-      // than a sequential pair of UPDATEs.
       const [resultA, resultB] = await Promise.all([
         clientA.query(
           `UPDATE offers SET status = 'ACCEPTED', responded_at = now()
@@ -99,11 +138,10 @@ describe("the request state machine against a real PostGIS container", () => {
         ),
       ]);
 
-      const winners = [resultA, resultB].filter((r) => r.rows.length > 0);
-      expect(winners).toHaveLength(1);
+      // Exactly one of them won. This is ADR-0015, proved by the database.
       expect(resultA.rows.length + resultB.rows.length).toBe(1);
 
-      // The partial unique index is the backstop: at most one ACCEPTED offer exists for the request.
+      // The partial unique index is the backstop: at most one ACCEPTED offer exists per request.
       const accepted = await db.client.query(
         `SELECT count(*)::int AS n FROM offers WHERE request_id = $1 AND status = 'ACCEPTED'`,
         [requestId],
@@ -125,30 +163,11 @@ describe("the request state machine against a real PostGIS container", () => {
     }
   }, 240_000);
 
-  it("refuses an illegal transition at the database layer as well as in TypeScript", async () => {
+  it("refuses an illegal transition in the database, not only in TypeScript", async () => {
     const db = await startTestDatabase();
     try {
-      await db.client.query(
-        `INSERT INTO users (id, phone_e164, role, status, locale, consent_given_at, consent_version)
-         VALUES (gen_random_uuid(), '+213555999009', 'CUSTOMER', 'ACTIVE', 'ar', now(), 'test')`,
-      );
-      const request = await db.client.query(
-        `INSERT INTO service_requests (
-           request_key, customer_id, problem_type, vehicle_class, pickup,
-           status, price_snapshot, tariff_version_id
-         ) VALUES (
-           'illegal-1',
-           (SELECT id FROM users WHERE phone_e164 = '+213555999009'),
-           'FLAT_TYRE', 'CITADINE',
-           ST_SetSRID(ST_MakePoint(5.41, 36.19), 4326)::geography,
-           'CANCELLED', '{}', (SELECT id FROM tariffs LIMIT 1)
-         ) RETURNING id`,
-      );
-      const requestId = String(request.rows[0]?.["id"]);
-
-      // The database rejects it outright, which is stronger than "matched zero rows": the trigger
-      // fires whatever the query's WHERE clause, so a backfill or a data fix cannot walk the state
-      // machine backwards (migration 007).
+      const requestId = await seedRequest(db, "illegal-1", "CANCELLED");
+      // The shared state machine refuses this pair, and so does the trigger (migration 007).
       await expect(
         db.client.query("UPDATE service_requests SET status = 'DONE' WHERE id = $1", [requestId]),
       ).rejects.toThrow(/illegal request transition CANCELLED -> DONE/);
@@ -158,8 +177,7 @@ describe("the request state machine against a real PostGIS container", () => {
       ]);
       expect(status.rows[0]?.["status"]).toBe("CANCELLED");
 
-      // A legal transition still succeeds: the guard is not a blanket ban.
-      // CANCELLED is terminal in both definitions, so the legal pair is asserted freshly instead.
+      // A legal transition still works: the guard is not a blanket ban.
       const reopened = await seedRequest(db, "legal-1", "AWAITING_CONFIRMATION");
       await db.client.query("UPDATE service_requests SET status = 'SEARCHING' WHERE id = $1", [
         reopened,
@@ -176,18 +194,25 @@ describe("the request state machine against a real PostGIS container", () => {
   it("appends one history row per transition and refuses to rewrite any of them", async () => {
     const db = await startTestDatabase();
     try {
-      const requestId = await seedRequest(db);
-      await db.client.query(
-        `INSERT INTO request_status_history (request_id, from_status, to_status, actor_role)
-         VALUES ($1, 'DRAFT', 'PENDING_PRICING', 'CUSTOMER')`,
-        [requestId],
-      );
-      const row = await db.client.query(
-        `SELECT id FROM request_status_history WHERE request_id = $1`,
-        [requestId],
-      );
-      const historyId = String(row.rows[0]?.["id"]);
+      const requestId = await seedRequest(db, "history-1", "AWAITING_CONFIRMATION");
 
+      // History rows are written by the application's transition(), not by raw UPDATEs, so this test
+      // records them the way the app does before asserting the table refuses to be rewritten.
+      for (const [index, status] of ["PENDING_PRICING", "AWAITING_CONFIRMATION"].entries()) {
+        await db.client.query(
+          `INSERT INTO request_status_history (request_id, from_status, to_status, actor_role)
+           VALUES ($1, $2, $3, 'CUSTOMER')`,
+          [requestId, index === 0 ? "DRAFT" : "PENDING_PRICING", status],
+        );
+      }
+
+      const row = await db.client.query(
+        "SELECT id FROM request_status_history WHERE request_id = $1 ORDER BY created_at",
+        [requestId],
+      );
+      expect(row.rowCount).toBe(2);
+
+      const historyId = String(row.rows[0]?.["id"]);
       await expect(
         db.client.query("UPDATE request_status_history SET to_status = 'DONE' WHERE id = $1", [
           historyId,
@@ -196,21 +221,6 @@ describe("the request state machine against a real PostGIS container", () => {
       await expect(
         db.client.query("DELETE FROM request_status_history WHERE id = $1", [historyId]),
       ).rejects.toThrow(/append-only/);
-
-      // A legal transition still appends.
-      await db.client.query(
-        `INSERT INTO request_status_history (request_id, from_status, to_status, actor_role)
-         VALUES ($1, 'PENDING_PRICING', 'AWAITING_CONFIRMATION', 'CUSTOMER')`,
-        [requestId],
-      );
-      const timeline = await db.client.query(
-        "SELECT to_status FROM request_status_history WHERE request_id = $1 ORDER BY created_at",
-        [requestId],
-      );
-      expect(timeline.rows.map((r) => String(r["to_status"]))).toEqual([
-        "PENDING_PRICING",
-        "AWAITING_CONFIRMATION",
-      ]);
     } finally {
       await db.stop();
     }

@@ -190,6 +190,10 @@ export class PostgresTariffStore implements TariffStore {
     readonly nightWindow: { readonly startHour: number; readonly endHour: number };
     readonly effectiveFrom: Date;
     readonly createdBy: string | null;
+    /** The business key the exclusion constraint uses. One key per tariff lineage. */
+    readonly tariffKey: string;
+    /** The multipliers for THIS version, inserted in the same transaction. */
+    readonly vehicleClassMultipliers: Readonly<Record<string, number>>;
   }): Promise<Tariff> {
     const client = await this.pool.connect();
     try {
@@ -202,13 +206,14 @@ export class PostgresTariffStore implements TariffStore {
 
       const inserted = await client.query<TariffRow>(
         `INSERT INTO tariffs (
-           name, version, currency, base_fare_minor, per_km_minor, min_fare_minor, max_fare_minor,
+           tariff_key, name, version, currency, base_fare_minor, per_km_minor, min_fare_minor, max_fare_minor,
            cancel_fee_minor, grace_window_seconds, night_surcharge_bp,
            remote_surcharge_bp, remote_threshold_km, night_window_start_hour, night_window_end_hour,
            effective_from, created_by
-         ) VALUES ($1, $2, 'DZD', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+         ) VALUES ($1, $2, $3, 'DZD', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
          RETURNING ${TARIFF_COLUMNS}`,
         [
+          input.tariffKey,
           input.name,
           nextVersion,
           input.baseFareMinor,

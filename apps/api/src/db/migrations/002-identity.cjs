@@ -33,7 +33,9 @@ exports.up = (pgm) => {
     created_at: { type: "timestamptz", notNull: true, default: pgm.func("now()") },
     updated_at: { type: "timestamptz", notNull: true, default: pgm.func("now()") },
   });
-  pgm.sql("COMMENT ON COLUMN users.phone_e164 IS 'E.164 normalised by @roadhelp/shared; the identity.'");
+  pgm.sql(
+    "COMMENT ON COLUMN users.phone_e164 IS 'E.164 normalised by @roadhelp/shared; the identity.'",
+  );
 
   pgm.createIndex("users", ["phone_e164"], { unique: true });
   // A deleted user is never a candidate for anything; this is the index every lookup uses.

@@ -80,8 +80,14 @@ exports.up = (pgm) => {
     DECLARE
       transition_legal boolean;
     BEGIN
-      -- INSERT is always allowed: a request starts where it starts. The guard is about moving.
+      -- INSERT is NOT a free pass. A row created directly as ACCEPTED or DONE would bypass the state
+      -- machine entirely, which is the exact hole this trigger exists to close (found by review):
+      -- "INSERT is always allowed" made the guarantee hold only for callers who politely used UPDATE.
+      -- A request now starts where the column default puts it.
       IF TG_OP = 'INSERT' THEN
+        IF NEW.status <> 'DRAFT' THEN
+          RAISE EXCEPTION 'a request must be created as DRAFT, received %', NEW.status;
+        END IF;
         RETURN NEW;
       END IF;
 

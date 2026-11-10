@@ -30,20 +30,42 @@ async function seedCustomer(db: TestDatabase): Promise<string> {
   return String(inserted.rows[0]?.["id"]);
 }
 
+/** The legal path from DRAFT to a target status, mirroring packages/shared's transition table. */
+const LEGAL_PATH: Readonly<Record<string, readonly string[]>> = {
+  DRAFT: [],
+  PENDING_PRICING: ["PENDING_PRICING"],
+  AWAITING_CONFIRMATION: ["PENDING_PRICING", "AWAITING_CONFIRMATION"],
+  SEARCHING: ["PENDING_PRICING", "AWAITING_CONFIRMATION", "SEARCHING"],
+  OFFERED: ["PENDING_PRICING", "AWAITING_CONFIRMATION", "SEARCHING", "OFFERED"],
+  CANCELLED: ["PENDING_PRICING", "AWAITING_CONFIRMATION", "SEARCHING", "OFFERED", "CANCELLED"],
+};
+
 async function seedRequest(db: TestDatabase, key: string, status: string): Promise<string> {
   const customerId = await seedCustomer(db);
+  const steps = LEGAL_PATH[status];
+  if (steps === undefined) throw new Error(`no legal path from DRAFT to ${status}`);
+
+  // A request is created as DRAFT and then walked along legal transitions, because migration 007
+  // requires it — and a test should exercise the state machine rather than bypass it.
   const inserted = await db.client.query(
     `INSERT INTO service_requests (
        request_key, customer_id, problem_type, vehicle_class, pickup,
        status, price_snapshot, tariff_version_id
      ) VALUES ($1, $2, 'FLAT_TYRE', 'CITADINE',
        ST_SetSRID(ST_MakePoint(5.41, 36.19), 4326)::geography,
-       $3, '{"total":{"amountMinor":124500,"currency":"DZD"}}',
+       'DRAFT', '{"total":{"amountMinor":124500,"currency":"DZD"}}',
        (SELECT id FROM tariffs ORDER BY version LIMIT 1))
      RETURNING id`,
-    [key, customerId, status],
+    [key, customerId],
   );
-  return String(inserted.rows[0]?.["id"]);
+  const requestId = String(inserted.rows[0]?.["id"]);
+  for (const step of steps) {
+    await db.client.query("UPDATE service_requests SET status = $1 WHERE id = $2", [
+      step,
+      requestId,
+    ]);
+  }
+  return requestId;
 }
 
 describe("migrations against a real PostGIS container", () => {
@@ -162,6 +184,80 @@ describe("migrations against a real PostGIS container", () => {
       const metres = Number(geometry.rows[0]?.["metres"]);
       expect(metres).toBeGreaterThan(50_000);
       expect(metres).toBeLessThan(150_000);
+    } finally {
+      await db.stop();
+    }
+  }, 240_000);
+
+  it("refuses a second tariff version that overlaps the one in force", async () => {
+    const db = await startTestDatabase();
+    try {
+      // The exclusion constraint is the guard against "which price applies" being ambiguous. It must
+      // actually fire: an EXCLUDE on a unique column excludes nothing, which is exactly the bug the
+      // review found in the first version of this constraint.
+      await expect(
+        db.client.query(
+          `INSERT INTO tariffs (tariff_key, name, version, base_fare_minor, per_km_minor,
+             min_fare_minor, max_fare_minor, cancel_fee_minor, grace_window_seconds,
+             night_surcharge_bp, remote_surcharge_bp, remote_threshold_km,
+             night_window_start_hour, night_window_end_hour)
+           VALUES ('base', 'overlapping', 2, 1, 1, 1, 2, 0, 60, 0, 0, 0, 22, 6)`,
+        ),
+      ).rejects.toThrow(/exclusion constraint|exclus/i);
+
+      // Two versions of DIFFERENT tariffs may coexist, because the key differs.
+      const inserted = await db.client.query(
+        `INSERT INTO tariffs (tariff_key, name, version, base_fare_minor, per_km_minor,
+           min_fare_minor, max_fare_minor, cancel_fee_minor, grace_window_seconds,
+           night_surcharge_bp, remote_surcharge_bp, remote_threshold_km,
+           night_window_start_hour, night_window_end_hour)
+         VALUES ('night-shift', 'tarif de nuit', 2, 1, 1, 1, 2, 0, 60, 0, 0, 0, 22, 6)
+         RETURNING id`,
+      );
+      expect(inserted.rowCount).toBe(1);
+
+      // A version number is unique across all tariffs, so a retry cannot mint two rows with it.
+      await expect(
+        db.client.query(
+          `INSERT INTO tariffs (tariff_key, name, version, base_fare_minor, per_km_minor,
+             min_fare_minor, max_fare_minor, cancel_fee_minor, grace_window_seconds,
+             night_surcharge_bp, remote_surcharge_bp, remote_threshold_km,
+             night_window_start_hour, night_window_end_hour)
+           VALUES ('other', 'version 2 again', 2, 1, 1, 1, 2, 0, 60, 0, 0, 0, 22, 6)`,
+        ),
+      ).rejects.toThrow(/unique|duplicate key/i);
+    } finally {
+      await db.stop();
+    }
+  }, 240_000);
+
+  it("allows a request to be created only as DRAFT, so nothing can skip the state machine", async () => {
+    const db = await startTestDatabase();
+    try {
+      await seedCustomer(db);
+      await expect(
+        db.client.query(
+          `INSERT INTO service_requests (
+             request_key, customer_id, problem_type, vehicle_class, pickup,
+             status, price_snapshot, tariff_version_id
+           ) VALUES ('insert-bypass',
+             (SELECT id FROM users LIMIT 1), 'FLAT_TYRE', 'CITADINE',
+             ST_SetSRID(ST_MakePoint(5.41, 36.19), 4326)::geography,
+             'ACCEPTED', '{}', (SELECT id FROM tariffs LIMIT 1))`,
+        ),
+      ).rejects.toThrow(/must be created as DRAFT/);
+    } finally {
+      await db.stop();
+    }
+  }, 240_000);
+
+  it("keeps append-only against TRUNCATE, which a row trigger does not catch", async () => {
+    const db = await startTestDatabase();
+    try {
+      await expect(db.client.query("TRUNCATE audit_log")).rejects.toThrow(/append-only/);
+      await expect(db.client.query("TRUNCATE request_status_history")).rejects.toThrow(
+        /append-only/,
+      );
     } finally {
       await db.stop();
     }

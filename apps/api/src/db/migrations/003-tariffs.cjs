@@ -14,8 +14,12 @@ exports.up = (pgm) => {
 
   pgm.createTable("tariffs", {
     id: { type: "uuid", primaryKey: true, default: pgm.func("gen_random_uuid()") },
+    // A stable business key. The exclusion constraint below cannot use `id`, because the PK already
+    // guarantees uniqueness on it and an EXCLUDE on a unique column can never match two rows — it
+    // would be vacuous (found by code review, fixed in Phase 1).
+    tariff_key: { type: "text", notNull: true },
     name: { type: "text", notNull: true },
-    version: { type: "integer", notNull: true },
+    version: { type: "integer", notNull: true, unique: true },
     currency: { type: "currency_code", notNull: true, default: "DZD" },
     base_fare_minor: { type: "bigint", notNull: true },
     per_km_minor: { type: "bigint", notNull: true },
@@ -38,7 +42,8 @@ exports.up = (pgm) => {
 
   // Fares are non-negative, the cap is above the floor, and the window is an hour of the day.
   pgm.addConstraint("tariffs", "tariffs_amounts_non_negative", {
-    check: "base_fare_minor >= 0 AND per_km_minor >= 0 AND min_fare_minor >= 0 " +
+    check:
+      "base_fare_minor >= 0 AND per_km_minor >= 0 AND min_fare_minor >= 0 " +
       "AND max_fare_minor >= 0 AND cancel_fee_minor >= 0",
   });
   pgm.addConstraint("tariffs", "tariffs_cap_above_floor", {
@@ -49,6 +54,9 @@ exports.up = (pgm) => {
       "night_surcharge_bp >= 0 AND remote_surcharge_bp >= 0 AND night_surcharge_bp <= 20000 " +
       "AND remote_surcharge_bp <= 20000",
   });
+  // The shared engine's validateTariff allows graceWindowSeconds >= 0; the column demands > 0. The
+  // stricter of the two is the database, and the mismatch is deliberate: a zero-length grace window
+  // would charge a customer who cancelled while still reading the price confirmation.
   pgm.addConstraint("tariffs", "tariffs_grace_positive", { check: "grace_window_seconds > 0" });
   pgm.addConstraint("tariffs", "tariffs_night_window_is_hour_of_day", {
     check:
@@ -58,14 +66,24 @@ exports.up = (pgm) => {
   pgm.addConstraint("tariffs", "tariffs_remote_threshold_non_negative", {
     check: "remote_threshold_km >= 0",
   });
-  // Two active versions overlapping in time would make "which price applies" ambiguous, which is a
-  // dispute engine.
+  // Two active versions of the SAME tariff overlapping in time would make "which price applies"
+  // ambiguous, which is a dispute engine: a request's snapshot points at a version id, and two rows
+  // could share a version or both be in force.
+  //
+  // The exclusion is on `tariff_key`, not `id`. An EXCLUDE including a column is only meaningful when
+  // two rows can share that column's value, and `id` is unique — so excluding on it excluded nothing.
   pgm.addConstraint("tariffs", "tariffs_no_overlapping_versions", {
     exclude:
-      "USING gist (id WITH =, tstzrange(effective_from, COALESCE(effective_to, 'infinity'::timestamptz)) WITH &&)",
+      "USING gist (tariff_key WITH =, tstzrange(effective_from, COALESCE(effective_to, 'infinity'::timestamptz)) WITH &&)",
   });
+  // Without this, a retried `createVersion` (whose SELECT MAX(version)+1 has no guard) can mint two
+  // rows with the same version, and byVersion() then returns an arbitrary one.
+  pgm.addConstraint("tariffs", "tariffs_version_unique", { unique: ["version"] });
 
+  // The active-tariff lookup reads (effective_from, effective_to); the GiST exclusion already serves
+  // the overlap query, this one serves the "which is in force now" scan.
   pgm.createIndex("tariffs", ["effective_from", "effective_to"]);
+  pgm.createIndex("tariffs", ["tariff_key"]);
 
   pgm.createTable("tariff_vehicle_classes", {
     id: { type: "uuid", primaryKey: true, default: pgm.func("gen_random_uuid()") },

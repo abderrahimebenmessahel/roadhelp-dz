@@ -46,14 +46,23 @@ exports.up = (pgm) => {
     END;
     $$ LANGUAGE plpgsql;
   `);
+  // FOR EACH ROW, because the message names the offending statement. TRUNCATE does not fire a row
+  // trigger, so the statement-level guard closes that path too: an append-only table that a
+  // `TRUNCATE ... CASCADE` can silently empty is not append-only.
   pgm.sql(`
     CREATE TRIGGER audit_log_append_only
       BEFORE UPDATE OR DELETE ON audit_log
       FOR EACH ROW EXECUTE FUNCTION reject_audit_mutation();
   `);
+  pgm.sql(`
+    CREATE TRIGGER audit_log_no_truncate
+      BEFORE TRUNCATE ON audit_log
+      FOR EACH STATEMENT EXECUTE FUNCTION reject_audit_mutation();
+  `);
 };
 
 exports.down = (pgm) => {
+  pgm.sql(`DROP TRIGGER IF EXISTS audit_log_no_truncate ON audit_log;`);
   pgm.sql(`DROP TRIGGER IF EXISTS audit_log_append_only ON audit_log;`);
   pgm.sql(`DROP FUNCTION IF EXISTS reject_audit_mutation();`);
   pgm.dropTable("audit_log");

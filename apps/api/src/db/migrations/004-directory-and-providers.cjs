@@ -153,7 +153,13 @@ exports.up = (pgm) => {
   // --- Providers (docs/DATA-MODEL.md §4).
   pgm.createTable("providers", {
     id: { type: "uuid", primaryKey: true, default: pgm.func("gen_random_uuid()") },
-    user_id: { type: "uuid", notNull: true, unique: true, references: "users", onDelete: "CASCADE" },
+    user_id: {
+      type: "uuid",
+      notNull: true,
+      unique: true,
+      references: "users",
+      onDelete: "CASCADE",
+    },
     provider_class: { type: "provider_class", notNull: true },
     legal_name: { type: "text", notNull: true },
     status: { type: "provider_status", notNull: true, default: "PENDING" },

@@ -98,7 +98,9 @@ exports.up = (pgm) => {
     updated_at: { type: "timestamptz", notNull: true, default: pgm.func("now()") },
   });
 
-  pgm.createIndex("service_requests", ["pickup"]);
+  // GiST, not btree: `pickup` is a geography column and Phase 2's candidate query is ST_DWithin/KNN,
+  // which a btree index cannot serve at all. A btree here would look indexed while being useless.
+  pgm.sql(`CREATE INDEX service_requests_pickup_gist ON service_requests USING GIST (pickup);`);
   pgm.createIndex("service_requests", ["status", "created_at"]);
   pgm.createIndex("service_requests", ["customer_id", "created_at"], {
     where: "status NOT IN ('DONE','CANCELLED','RESOLVED')",
@@ -106,7 +108,12 @@ exports.up = (pgm) => {
 
   pgm.createTable("request_status_history", {
     id: { type: "uuid", primaryKey: true, default: pgm.func("gen_random_uuid()") },
-    request_id: { type: "uuid", notNull: true, references: "service_requests", onDelete: "CASCADE" },
+    request_id: {
+      type: "uuid",
+      notNull: true,
+      references: "service_requests",
+      onDelete: "CASCADE",
+    },
     from_status: { type: "request_status" },
     to_status: { type: "request_status", notNull: true },
     actor_id: { type: "uuid", references: "users", onDelete: "SET NULL" },
@@ -130,10 +137,22 @@ exports.up = (pgm) => {
       BEFORE UPDATE OR DELETE ON request_status_history
       FOR EACH ROW EXECUTE FUNCTION reject_history_mutation();
   `);
+  // A row trigger does not fire for TRUNCATE, and `TRUNCATE service_requests CASCADE` would empty
+  // the timeline of every request at once.
+  pgm.sql(`
+    CREATE TRIGGER request_status_history_no_truncate
+      BEFORE TRUNCATE ON request_status_history
+      FOR EACH STATEMENT EXECUTE FUNCTION reject_history_mutation();
+  `);
 
   pgm.createTable("offers", {
     id: { type: "uuid", primaryKey: true, default: pgm.func("gen_random_uuid()") },
-    request_id: { type: "uuid", notNull: true, references: "service_requests", onDelete: "CASCADE" },
+    request_id: {
+      type: "uuid",
+      notNull: true,
+      references: "service_requests",
+      onDelete: "CASCADE",
+    },
     provider_id: { type: "uuid", notNull: true, references: "providers", onDelete: "CASCADE" },
     rank: { type: "integer", notNull: true },
     status: {
@@ -166,11 +185,11 @@ exports.up = (pgm) => {
   // can be replayed from the snapshot's tariff_version_id.
   pgm.sql(`
     INSERT INTO tariffs (
-      id, name, version, currency, base_fare_minor, per_km_minor, min_fare_minor, max_fare_minor,
+      id, tariff_key, name, version, currency, base_fare_minor, per_km_minor, min_fare_minor, max_fare_minor,
       cancel_fee_minor, grace_window_seconds, night_surcharge_bp, remote_surcharge_bp,
       remote_threshold_km, night_window_start_hour, night_window_end_hour
     ) VALUES (
-      '00000000-0000-4000-8000-000000000001'::uuid,
+      '00000000-0000-4000-8000-000000000001'::uuid, 'base',
       'Tarif de base 2026', 1, 'DZD',
       120000, 450, 80000, 800000,
       30000, 120, 2000, 1500,
