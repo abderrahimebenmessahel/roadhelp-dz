@@ -196,8 +196,14 @@ because the history is the point. Nothing here is a fact; legal questions live i
 These belong to the owner. The register records the absence of an answer on purpose.
 
 - **Pricing levels.** The tariff _formula_ is designed (base + per-km + vehicle class + surcharges + a cap); no fare value is asserted.
-- **Launch region.** No wilaya, city or pilot territory is chosen. Coverage, provider recruitment and the first extract download all depend on it.
+- ~~**Launch region.** No wilaya, city or pilot territory is chosen.~~ **RESOLVED 2026-11-10 by the owner**: Sétif and Bordj Bou Arreridj wilayas plus the A1 segment between them, with a safety margin. It is _configuration_ (`packages/shared/src/region.ts`), not hard-coded: schema, APIs and architecture stay country-wide; only the seed data, the simulator, the map bounding box and the demo data are bounded.
 - **Whether to contact Yassir.** No partner has been contacted and none appears in product copy; that conversation is the owner's call.
 - **Branding and identity.** No palette, logo, domain or tagline is chosen; the design system is token-driven.
-- **Legal form and the licence question.** The entity form and the towing-licence answer are counsel's, not engineering's.
+- **Legal form and the licence question.** The entity form and the towing-licence answer are counsel's, not engineering's. **The owner's Phase 1 decision**: assume the platform is an information/matching intermediary only — not a transport operator, no payment handling, no commission. No code draws a legal conclusion; provider documents are _configurable data_ so a lawyer's answer changes configuration, not code.
 - **Public launch timing.** No launch date, region count or marketing commitment is assumed anywhere in this repository.
+
+## Phase 1 additions
+
+- **A26 — Launch region as configuration.** Sétif (19) and Bordj Bou Arreridj (34) + the A1 corridor, 25 km margin. Owner-decided 2026-11-10. If wrong, `DEFAULT_LAUNCH_REGION` in `packages/shared/src/region.ts` is the single edit; the seed, simulator and tests derive from it.
+- **A27 — The platform is an information/matching intermediary.** Owner-decided 2026-11-10. If wrong, the consequences are legal (licensing, liability, insurance fields) and land in `docs/LEGAL-CHECKLIST.md`, not in code paths.
+- **A28 — Document types are data, not enums.** `document_requirements.document_type` is a text column with a format CHECK so an admin can add one without a migration. Falsified if counsel requires a fixed statutory list.

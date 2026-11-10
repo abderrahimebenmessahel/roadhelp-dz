@@ -183,18 +183,29 @@ performance or capacity claim appears anywhere in this repository.
 ## 5. Test inventory (all run here, not reported second-hand)
 
 ```text
-packages/shared     | 151 tests   (100% coverage: statements, branches, functions, lines)
+packages/shared     | 162 tests   (100% coverage: statements, branches, functions, lines)
 packages/ui        |  11 tests
-packages/api-client|  22 tests   (includes the OpenAPI parity check)
-apps/api           |  42 tests
-apps/worker        |  29 tests
+packages/api-client|  32 tests   (includes the OpenAPI parity check)
+apps/api           | 218 tests
+apps/worker        |  30 tests
 apps/web-customer  |   6 tests
 apps/web-admin     |   4 tests
                       ─────────
-                      265 tests, 0 failures   (pnpm verify:quick, exit 0)
+                      463 unit tests, 0 failures   (pnpm verify:quick, exit 0)
 
-plus the compose smoke test: 19 passed, 0 failed
+plus the compose smoke test:            20 passed, 0 failed
+plus 51 integration tests against real PostgreSQL+PostGIS 16-3.4 and Redis 7
+plus pnpm db:verify:                    7 migrations apply, roll back, re-apply
 ```
+
+**`pnpm verify:full` exits 0.**
+
+> **Correction to this report.** It originally recorded 19 smoke checks. When the tariff boundary
+> was tightened in Phase 1 (the night surcharge's hour moved server-side, and `localHour` is now
+> rejected with 400), the smoke test still sent `localHour` as a query parameter — so two of its own
+> assertions were asserting a behaviour that had deliberately been removed. The smoke test now sends
+> no `localHour` and instead asserts that sending one is rejected, which is the check that matters.
+> A test that passes because the product changed around it is a worse outcome than a red test.
 
 ---
 
