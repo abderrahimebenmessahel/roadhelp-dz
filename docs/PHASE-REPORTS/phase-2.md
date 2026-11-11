@@ -154,11 +154,21 @@ worker              Up 15 hours (healthy)
 
 ```
 PS> pnpm verify:full
-… verify:quick (green) …
-… test:integration per workspace (56 + 1 tests) …
-… test:smoke (24 checks) …
-EXIT=0
+... typecheck 9 workspaces, eslint, prettier --check .
+apps/api test:unit:  Test Files  18 passed (18)
+apps/api test:unit:       Tests  267 passed (267)
+compose-refs: checked 15 services in compose/docker-compose.yml
+compose-refs: no structural problems found
+secret-scan: clean (298 tracked files checked)
+... apps/api test:integration:      Test Files  10 passed (10)   Tests  66 passed (66)
+... apps/worker test:integration:   Test Files   1 passed (1)    Tests   1 passed (1)
+... node scripts/verify/docker-compose-smoke.mjs
+compose-smoke: PASS - 24 passed, 0 failed
+EXITCODE=0
 ```
+
+The full output is saved as `verify-full-powershell.log` in the working tree for this
+phase's review; it is a run artifact and is not committed.
 
 ---
 

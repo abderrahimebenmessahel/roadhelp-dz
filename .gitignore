@@ -56,3 +56,4 @@ service-account*.json
 apps/mobile-provider/.expo/
 apps/mobile-provider/android/
 apps/mobile-provider/ios/
+verify-full-powershell.log
