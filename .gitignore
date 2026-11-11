@@ -57,3 +57,6 @@ apps/mobile-provider/.expo/
 apps/mobile-provider/android/
 apps/mobile-provider/ios/
 verify-full-powershell.log
+
+# Local debugging scratch: never part of the repository.
+.scratch/

@@ -2,7 +2,7 @@
   "name": "roadhelp-dz",
   "version": "0.1.0",
   "private": true,
-  "description": "RoadHelp DZ (نجدة الطريق) — free, non-profit roadside assistance and towing platform for Algeria. Transparent fixed pricing, nearest-provider dispatch, live tracking, community mechanic directory.",
+  "description": "RoadHelp DZ (\u0646\u062c\u062f\u0629 \u0627\u0644\u0637\u0631\u064a\u0642) \u2014 free, non-profit roadside assistance and towing platform for Algeria. Transparent fixed pricing, nearest-provider dispatch, live tracking, community mechanic directory.",
   "license": "UNLICENSED",
   "licenseNote": "No licence is granted until the owner decides the terms. See docs/ADR/0014-deferred-licence-and-legal-form.md. Do not distribute this repository.",
   "engines": {
@@ -36,7 +36,7 @@
     "simulate": "pnpm --filter @roadhelp/worker run simulate",
     "maps:download": "bash scripts/maps/download-region.sh",
     "maps:osrm": "bash scripts/maps/build-osrm-graph.sh",
-    "maps:tiles": "node scripts/maps/build-pmtiles.mjs",
+    "maps:tiles": "bash scripts/maps/export-tile-layers.sh && node scripts/maps/build-pmtiles.mjs",
     "maps:tiles:verify": "node scripts/maps/verify-pmtiles.mjs data/maps/tiles/region.pmtiles --url http://127.0.0.1:8081/tiles/region.pmtiles",
     "openapi:generate": "pnpm --filter @roadhelp/api run openapi:generate",
     "openapi:check": "pnpm openapi:generate && git diff --exit-code openapi.yaml",
