@@ -90,6 +90,8 @@ roadhelp-dz/
 │   └── mobile-provider/          # Expo React Native
 ├── packages/
 │   ├── shared/                   # domain types, tariff rules, request state machine, i18n keys
+│   ├── dispatch/                 # the dispatch engine: PostGIS search, guarded acceptance,
+│   │                            #   idempotency, queue contracts, OSRM adapter (API + worker share it)
 │   ├── api-client/               # generated from the OpenAPI spec
 │   ├── ui/                       # design-system components (RTL aware)
 │   └── config/                   # tsconfig, eslint, prettier presets
@@ -103,26 +105,29 @@ roadhelp-dz/
 
 ## 3. Module map (inside `apps/api`)
 
-| Module          | Responsibility                                                                        |
-| --------------- | ------------------------------------------------------------------------------------- |
-| `auth`          | OTP login (`+213`), access tokens (short-lived), rotating refresh tokens, RBAC guards |
-| `users`         | Customer and provider profiles, consent, export/delete                                |
-| `providers`     | Onboarding, document upload, status lifecycle, online/offline, capability profile     |
-| `requests`      | Request creation, pricing snapshot, state machine, cancellation rules                 |
-| `tariff`        | Tariff versioning, surcharges, hard cap, price computation (server-side only)         |
-| `dispatch`      | Candidate search, offer sequencing, timeouts, re-dispatch, fairness, concurrency      |
-| `tracking`      | Provider location ingest, ETA, live events over Socket.IO                             |
-| `directory`     | Community mechanics/stations, moderation, duplicate detection                         |
-| `notifications` | SMS/OTP, push (FCM, Web Push), email fallback — behind ports                          |
-| `messaging`     | `tel:` / `sms:` link builders, SOS escalation, share-trip tokens                      |
-| `admin`         | Verification queue, disputes, reports, bans, audit log, metrics                       |
-| `partner`       | `/v1` API keys with scopes, rate limits, HMAC webhooks, sandbox mode                  |
-| `diagnostic`    | Rule-based question tree, pluggable (disabled) diagnosis interface                    |
-| `observability` | Structured logs, OpenTelemetry traces, Prometheus metrics, health/readiness           |
+| Module          | Responsibility                                                                                                                                                                                  |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth`          | OTP login (`+213`), access tokens (short-lived), rotating refresh tokens, RBAC guards                                                                                                           |
+| `users`         | Customer and provider profiles, consent, export/delete                                                                                                                                          |
+| `providers`     | Onboarding, document upload, status lifecycle, online/offline, capability profile                                                                                                               |
+| `requests`      | Request creation, pricing snapshot, state machine, cancellation rules                                                                                                                           |
+| `tariff`        | Tariff versioning, surcharges, hard cap, price computation (server-side only)                                                                                                                   |
+| `dispatch`      | Candidate search, offer sequencing, timeouts, re-dispatch, fairness, concurrency (the engine itself is `packages/dispatch`, shared with the worker; this module is its HTTP surface and wiring) |
+| `tracking`      | Provider location ingest (precision-bounded, throttled), ETA, live events over Socket.IO — every connection authenticated at the handshake, every room authorized from the database             |
+| `directory`     | Community mechanics/stations, moderation, duplicate detection                                                                                                                                   |
+| `notifications` | SMS/OTP, push (FCM, Web Push), email fallback — behind ports                                                                                                                                    |
+| `messaging`     | `tel:` / `sms:` link builders, SOS escalation, share-trip tokens                                                                                                                                |
+| `admin`         | Verification queue, disputes, reports, bans, audit log, metrics                                                                                                                                 |
+| `partner`       | `/v1` API keys with scopes, rate limits, HMAC webhooks, sandbox mode                                                                                                                            |
+| `diagnostic`    | Rule-based question tree, pluggable (disabled) diagnosis interface                                                                                                                              |
+| `observability` | Structured logs, OpenTelemetry traces, Prometheus metrics, health/readiness                                                                                                                     |
 
 The rule: **money and state transitions live in exactly one module each**, and they call
 `packages/shared` for the pure rules (tariff formula, state machine) so those rules are unit-tested
-without a database.
+without a database. Phase 2 added one more: **the dispatch engine lives in exactly one package**
+(`packages/dispatch`), which the API and the worker both construct, because the worker's dispatch
+round and the API's accept route must be the same code — a second copy is a second place for the
+ranking, the offers and the guarded acceptance to be wrong.
 
 ---
 

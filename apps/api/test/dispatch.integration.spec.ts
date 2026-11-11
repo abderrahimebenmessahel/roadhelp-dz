@@ -346,9 +346,12 @@ describe("dispatch against a real PostGIS container", () => {
       const { requestId, offerId, providerId } = await seedFixture(db, "race-g");
       const service = acceptanceService(db.connectionString);
 
-      await db.client.query("UPDATE providers SET status = 'SUSPENDED' WHERE id = $1", [
-        providerId,
-      ]);
+      // A suspension takes the provider offline too: migration 004's CHECK constraint says an online
+      // provider must be VERIFIED, so "suspended but online" is not a state the schema allows.
+      await db.client.query(
+        "UPDATE providers SET status = 'SUSPENDED', is_online = false WHERE id = $1",
+        [providerId],
+      );
 
       const outcome = await service.attempt(offerId, providerId, "PROVIDER");
 
