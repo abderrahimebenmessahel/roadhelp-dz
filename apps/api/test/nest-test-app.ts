@@ -19,7 +19,7 @@ import { ProblemDetailsFilter } from "../src/common/problem-details.filter.js";
 import { createDatabase, DATABASE } from "../src/db/database.js";
 import { buildConfig } from "../src/config/env.schema.js";
 import type { Env } from "../src/config/env.schema.js";
-import { ENV_TOKEN } from "../src/app.module.js";
+import { ENV_TOKEN } from "../src/app.tokens.js";
 import { DOCUMENT_STORAGE } from "../src/providers/document-storage.js";
 import type { DocumentStorage } from "../src/providers/document-storage.js";
 

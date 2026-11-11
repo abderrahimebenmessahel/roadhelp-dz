@@ -3,7 +3,8 @@ import { NestFactory } from "@nestjs/core";
 import { Logger, ValidationPipe } from "@nestjs/common";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 
-import { AppModule, ENV_TOKEN } from "./app.module.js";
+import { AppModule } from "./app.module.js";
+import { ENV_TOKEN } from "./app.tokens.js";
 import type { Env } from "./config/env.schema.js";
 import { ProblemDetailsFilter } from "./common/problem-details.filter.js";
 import { allowedSocketOrigins } from "./config/cors.js";
@@ -64,14 +65,23 @@ async function bootstrap(): Promise<void> {
 
 /**
  * `--check` for the container healthcheck: start the module graph, confirm the configuration parses,
- * then exit. It does not open a port, so a misconfigured cannot hang a healthcheck.
+ * then exit. It does not open a port, so a misconfigured deployment cannot hang a healthcheck.
  */
 async function check(): Promise<void> {
   const app = await NestFactory.createApplicationContext(AppModule, { bufferLogs: true });
   const env = readConfig(app);
   const environment = env.NODE_ENV;
-  Logger.log(`configuration parsed (NODE_ENV=${String(environment)})`, "Check");
+  // Written directly rather than through Logger, which buffers until the app is ready and drops the
+  // buffer when the process exits first (the same trap the worker's banner documents). A healthcheck
+  // whose success output is invisible is a healthcheck nobody can trust.
+  process.stdout.write(`api check: configuration parsed (NODE_ENV=${String(environment)})
+`);
   await app.close();
+  // The module graph opens connections that keep the event loop alive by design — the dispatch queue
+  // producer holds a Redis connection, exactly as the worker does — so a healthcheck exits explicitly
+  // rather than waiting for them to time out. It exits only AFTER the configuration was validated
+  // and the context closed, so a failure still reports itself first.
+  process.exit(0);
 }
 
 /**

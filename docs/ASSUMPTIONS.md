@@ -208,3 +208,26 @@ These belong to the owner. The register records the absence of an answer on purp
 - **A27 — The platform is an information/matching intermediary.** Owner-decided 2026-11-10. If wrong, the consequences are legal (licensing, liability, insurance fields) and land in `docs/LEGAL-CHECKLIST.md`, not in code paths.
 - **A28 — Document types are data, not enums.** `document_requirements.document_type` is a text column with a format CHECK so an admin can add one without a migration. Falsified if counsel requires a fixed statutory list.
 - **A29 — Verification runs on the owner's shell, not the engineering shell.** A gate that exits 0 in one shell and not the other is a defect in the gate, not a difference of opinion. The Phase 1 report's `verify:full` claim is now scoped to "from PowerShell on the owner's machine", and the smoke step no longer depends on `bash` or on a single docker probe. If this assumption is wrong — i.e. a shell-specific gate failure is acceptable — the Phase 1 report's section 9 should be rewritten to record that instead.
+
+## Phase 2 additions
+
+- **A30 — The launch region's bounding box is derived from wilaya centres, not from boundaries.**
+  `regionBoundingBox` expands each wilaya's _approximate centre_ by `marginKm`. Algeria's wilaya
+  boundaries are not present as geometry in this repository (an extract of them is possible but was
+  not landed this phase), so the box covers the two wilaya centres plus 25 km — which is narrower than
+  either wilaya and narrower than the A1 corridor between them. Owner-decided 2026-11-10, and the
+  review of Phase 2 flagged it.
+  _If wrong_: the pilot's map extract, the OSRM graph and the simulator all stop short of a fault
+  reported on a wilaya edge. _Closes when_: real wilaya boundary geometry is derived (the Geofabrik
+  extract already contains the relations) and `regionBoundingBox` reads it, or the owner names a
+  wider explicit box. Everything downstream reads the one function, so this is a single edit.
+- **A31 — The `provider_not_verified` error code is engineering's, not the API design's.**
+  `docs/API-DESIGN.md` §2 names a `provider_not_verified` gate but no error code existed for it, so one
+  was added to `packages/shared`'s `ERROR_CODES` and mapped to 403 in the problem-details filter.
+  _If wrong_: the code is removed and the route answers `forbidden`, which loses the client's ability to
+  tell "not signed in" from "not verified".
+- **A32 — The dispatch profile's providers are re-seeded per run, not persisted.**
+  The 200 providers and 500 requests of the acceptance profile are inserted into a Testcontainers
+  database by the test itself and dropped with the container. A run against the _seeded_ development
+  database is not what this phase proves. _If wrong_: the profile is re-pointed at `pnpm db:seed` data
+  and its numbers change.

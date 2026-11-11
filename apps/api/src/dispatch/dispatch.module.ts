@@ -20,9 +20,12 @@ import {
   type DispatchQueuePort,
   type RoutingPort,
 } from "@roadhelp/dispatch";
-import { ENV_TOKEN, PG_POOL } from "../app.module.js";
+import { ENV_TOKEN, PG_POOL } from "../app.tokens.js";
 import { ROUTING_PORT } from "../routing/tokens.js";
+import { AuthModule } from "../auth/auth.module.js";
 import { RoutingModule } from "../routing/routing.module.js";
+import { TariffModule } from "../tariff/tariff.module.js";
+import { RealtimeModule } from "../realtime/realtime.module.js";
 import {
   ACCEPTANCE_SERVICE,
   DISPATCH_QUEUE,
@@ -30,15 +33,22 @@ import {
   IDEMPOTENCY_SERVICE,
   REQUEST_STATE_MACHINE,
 } from "./tokens.js";
+import { RateLimitGuard } from "./rate-limit.guard.js";
 import { OffersController } from "./offers.controller.js";
 import { ProviderJobsController } from "./provider-jobs.controller.js";
 import { RequestsController } from "./requests.controller.js";
 import { BullMqDispatchQueue } from "./queue.adapter.js";
 
 @Module({
-  imports: [RoutingModule],
+  // AuthModule supplies the rate-limit store the dispatch routes are limited through; RoutingModule
+  // the OSRM adapter the dispatch engine ranks with; and TariffModule the engine that computes the
+  // fixed price a request is created at (ADR-0010: a price is never client-supplied).
+  imports: [RoutingModule, AuthModule, TariffModule, RealtimeModule],
+  // The rate-limit store is exported by AuthModule, which app.module imports: the dispatch module does
+  // not re-declare it, because two stores would be two budgets.
   controllers: [RequestsController, OffersController, ProviderJobsController],
   providers: [
+    RateLimitGuard,
     {
       provide: REQUEST_STATE_MACHINE,
       inject: [PG_POOL],
@@ -72,6 +82,7 @@ import { BullMqDispatchQueue } from "./queue.adapter.js";
     },
   ],
   exports: [
+    RateLimitGuard,
     DISPATCH_SERVICE,
     ACCEPTANCE_SERVICE,
     IDEMPOTENCY_SERVICE,

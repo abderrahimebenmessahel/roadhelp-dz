@@ -337,6 +337,34 @@ describe("dispatch against a real PostGIS container", () => {
     }
   }, 240_000);
 
+  it("refuses an acceptance by a provider who is no longer VERIFIED", async () => {
+    // Candidacy is VERIFIED-only when the offer is created, but an offer lives for its timeout: without
+    // the provider's row inside the transaction, a provider suspended inside that window could win the
+    // job anyway (docs/SECURITY.md §3-E — found by the Phase 2 security audit).
+    const db = await startTestDatabase();
+    try {
+      const { requestId, offerId, providerId } = await seedFixture(db, "race-g");
+      const service = acceptanceService(db.connectionString);
+
+      await db.client.query("UPDATE providers SET status = 'SUSPENDED' WHERE id = $1", [
+        providerId,
+      ]);
+
+      const outcome = await service.attempt(offerId, providerId, "PROVIDER");
+
+      expect(outcome.won).toBe(false);
+      expect(outcome.reason).toBe("offer_not_open");
+      // And the request is untouched: the job was not lost to a provider who may not take it.
+      const status = await db.client.query("SELECT status FROM service_requests WHERE id = $1", [
+        requestId,
+      ]);
+      expect(String(status.rows[0]?.["status"])).toBe("OFFERED");
+      await closeServices();
+    } finally {
+      await db.stop();
+    }
+  }, 240_000);
+
   it("refuses an acceptance asked for by an actor who is not a provider", async () => {
     const db = await startTestDatabase();
     try {

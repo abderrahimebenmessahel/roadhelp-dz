@@ -14,6 +14,29 @@ import { Injectable } from "@nestjs/common";
 /** Position updates are throttled, so a slow connection cannot flood the room. */
 export const POSITION_INTERVAL_MS = 5_000;
 
+/** Decimals kept for a provider who is not carrying anyone: ~110 m. */
+export const IDLE_PRECISION = 3;
+/** Decimals kept while a provider holds a job: ~1 m, because the customer is watching them arrive. */
+export const ACTIVE_PRECISION = 5;
+
+/**
+ * The precision a position may be stored and broadcast at.
+ *
+ * One implementation, because the two paths must not disagree: the HTTP route writes it and the
+ * socket event broadcasts it, and a socket path that skipped the reduction could paint a more exact
+ * position on the customer's map than the platform stores (found by the Phase 2 security audit).
+ */
+export function reducePrecision(
+  position: { readonly lat: number; readonly lng: number },
+  holding: boolean,
+): { readonly lat: number; readonly lng: number } {
+  const decimals = holding ? ACTIVE_PRECISION : IDLE_PRECISION;
+  return {
+    lat: Number(position.lat.toFixed(decimals)),
+    lng: Number(position.lng.toFixed(decimals)),
+  };
+}
+
 @Injectable()
 export class PositionIngest {
   private readonly lastAccepted = new Map<string, number>();

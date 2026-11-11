@@ -12,27 +12,44 @@
  * be tracking someone for no reason.
  */
 
-import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Patch, Post } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Inject,
+  Patch,
+  Post,
+  UseGuards,
+} from "@nestjs/common";
 import pg from "pg";
 import { DomainError, PROVIDER_HELD_STATUSES } from "@roadhelp/shared";
 import { CurrentCaller, requireCaller } from "../audit/caller.decorator.js";
 import type { Caller } from "../audit/audit-log.service.js";
-import { PG_POOL } from "../app.module.js";
+import { PG_POOL } from "../app.tokens.js";
 import { RealtimeGateway } from "../realtime/realtime.gateway.js";
+import { PositionIngest, reducePrecision } from "../realtime/position.ingest.js";
 import { parseAvailability, parseLocation } from "./request.schemas.js";
+import { RateLimit, RateLimitGuard } from "./rate-limit.guard.js";
 
 const OK = HttpStatus.OK;
 
-/** Decimals kept for a provider who is not carrying anyone: ~110 m. */
-const IDLE_PRECISION = 3;
-/** Decimals kept while a provider holds a job: ~1 m, because the customer is watching them arrive. */
-const ACTIVE_PRECISION = 5;
+/**
+ * The location route is the one a provider app polls: its budget is per MINUTE (120 = two a second),
+ * and the route's own five-second throttle is the tighter of the two. Both are needed — the guard
+ * bounds a client that ignores the throttle, and the throttle bounds the write rate inside the
+ * budget (found by the Phase 2 security audit: neither existed on this route).
+ */
+const LOCATION_PER_MINUTE = 120;
 
 @Controller("providers")
+@UseGuards(RateLimitGuard)
 export class ProviderJobsController {
   constructor(
     @Inject(PG_POOL) private readonly pool: pg.Pool,
     @Inject(RealtimeGateway) private readonly realtime: RealtimeGateway,
+    @Inject(PositionIngest) private readonly positions: PositionIngest,
   ) {}
 
   /** The open offers this provider must answer, nearest first. */
@@ -92,6 +109,7 @@ export class ProviderJobsController {
    */
   @Post("me/location")
   @HttpCode(OK)
+  @RateLimit(LOCATION_PER_MINUTE, 60)
   async location(@Body() body: unknown, @CurrentCaller() caller: Caller | null): Promise<unknown> {
     const user = requireCaller(caller);
     const input = parseLocation(body);
@@ -104,9 +122,20 @@ export class ProviderJobsController {
     );
     const activeRequest = held.rows[0]?.request_id ?? null;
 
-    const precision = activeRequest === null ? IDLE_PRECISION : ACTIVE_PRECISION;
-    const lat = Number(input.lat.toFixed(precision));
-    const lng = Number(input.lng.toFixed(precision));
+    // The throttle the route's own documentation promised: the same per-provider window the socket
+    // path uses, so the fallback cannot be the unthrottled path (found by the Phase 2 security audit,
+    // which read this handler and found no throttle at all).
+    const now = Date.now();
+    if (!this.positions.shouldAccept(providerId, now)) {
+      throw new DomainError(
+        "rate_limited",
+        "Position updates are limited to one every five seconds.",
+      );
+    }
+
+    const reduced = reducePrecision(input, activeRequest !== null);
+    const { lat, lng } = reduced;
+    this.positions.record(providerId, now);
 
     await this.pool.query(
       `UPDATE providers SET last_position = ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography,
@@ -129,7 +158,7 @@ export class ProviderJobsController {
       stored: { lat, lng },
       // The precision actually applied is returned, so a client cannot believe it is more precise
       // than the platform stores.
-      precisionDecimals: precision,
+      precisionDecimals: activeRequest === null ? 3 : 5,
       broadcastingTo: activeRequest,
     };
   }

@@ -4,6 +4,7 @@ import { ValidationPipe } from "@nestjs/common";
 import pg from "pg";
 import { systemClock } from "@roadhelp/shared";
 import { buildConfig, type Env } from "./config/env.schema.js";
+import { ENV_TOKEN, PG_POOL } from "./app.tokens.js";
 import { createPool } from "./db/repository.js";
 import { ProblemDetailsFilter } from "./common/problem-details.filter.js";
 import { TariffModule } from "./tariff/tariff.module.js";
@@ -21,12 +22,6 @@ import { DispatchModule } from "./dispatch/dispatch.module.js";
 import { RealtimeModule } from "./realtime/realtime.module.js";
 import { AuthGuard } from "./auth/auth.guard.js";
 import { ConsoleOtpDelivery, NoDeliveryAdapter, OTP_DELIVERY } from "./auth/delivery.adapter.js";
-
-/** The token the tariff factory injects. Exported so tests can supply a config. */
-export const ENV_TOKEN = "ENV";
-
-/** The pool token, so a test can inject a pool pointed at its own container. */
-export const PG_POOL = "PG_POOL";
 
 /** The clock token: time is injected, never read from a global inside a domain rule. */
 export const CLOCK = "CLOCK";

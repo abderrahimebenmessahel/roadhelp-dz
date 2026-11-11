@@ -201,7 +201,7 @@ sequenceDiagram
 **Concurrency safety**: acceptance is a single conditional `UPDATE offers SET status='ACCEPTED'
 WHERE id=$1 AND status='OFFERED'` inside a transaction that then re-checks the request status.
 A database constraint (one accepted offer per request) is the final backstop. See `docs/SECURITY.md`
-and the integration tests in `apps/api/test/dispatch.concurrency.spec.ts` (Phase 2).
+and the integration tests in `apps/api/test/dispatch.integration.spec.ts` (Phase 2).
 
 ---
 

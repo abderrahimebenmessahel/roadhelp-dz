@@ -28,7 +28,7 @@ truck is the worst failure this product can have.
 ## Consequences
 
 - The interesting tests are integration tests against a real Postgres, not unit tests with a mock —
-  a mock cannot reproduce the race. `apps/api/test/dispatch.concurrency.spec.ts` spawns concurrent
+  a mock cannot reproduce the race. `apps/api/test/dispatch.integration.spec.ts` spawns concurrent
   acceptances and asserts exactly one winner.
 - Every job-state transition is a single SQL statement with a guarded `WHERE`, so the state machine
   cannot be violated by concurrent actors.

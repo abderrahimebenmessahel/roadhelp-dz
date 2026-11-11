@@ -45,9 +45,22 @@ const OFFER_REQUEST_SQL = `
 
 const LOCK_REQUEST_SQL = `SELECT status FROM service_requests WHERE id = $1 FOR UPDATE`;
 
+/**
+ * The guarded acceptance.
+ *
+ * The third condition is the one a review almost missed: candidacy is filtered to VERIFIED providers
+ * when the offer is CREATED, but an offer lives for its timeout (45 s by default), and a provider
+ * suspended inside that window could otherwise win the job anyway. Checking the provider's row here,
+ * inside the transaction, is what makes "the job route re-checks provider status on every transition"
+ * (`docs/SECURITY.md` §3-E) a database fact rather than a comment.
+ */
 const ACCEPT_OFFER_SQL = `
   UPDATE offers SET status = 'ACCEPTED', responded_at = now()
   WHERE id = $1 AND provider_id = $2 AND status = 'OFFERED'
+    AND EXISTS (
+      SELECT 1 FROM providers p
+      WHERE p.id = $2 AND p.status = 'VERIFIED' AND p.is_online = true
+    )
   RETURNING request_id
 `;
 

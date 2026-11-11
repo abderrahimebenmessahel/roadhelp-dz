@@ -1,4 +1,5 @@
 import { Controller, Get, Logger } from "@nestjs/common";
+import { Public } from "../auth/auth.guard.js";
 
 /** One dependency probe. Phase 0 has none beyond the process itself. */
 export interface ReadinessCheck {
@@ -10,9 +11,12 @@ export interface ReadinessCheck {
 /**
  * Health endpoints.
  *
+ * `@Public()` because the RBAC guard is registered globally (app.module.ts): without the decorator the
+ * guard denies these routes, the container healthcheck fails, and a running stack reports itself dead.
+ * That is exactly what the Phase 2 security audit caught — the guard worked perfectly and shut the
+ * front door.
+ *
  * They are the only routes a caller can reach without an access token, because neither exposes data.
- * `@nestjs/swagger` decorators are added in Phase 1, when the OpenAPI spec is generated from the code
- * (docs/KNOWN-LIMITS.md KL-15).
  */
 @Controller("health")
 export class HealthController {
@@ -24,6 +28,7 @@ export class HealthController {
    * Deliberately carries no version, commit, or uptime information: a health endpoint that
    * fingerprints the deployment is free reconnaissance (docs/SECURITY.md §3 and §5).
    */
+  @Public()
   @Get("live")
   live(): { status: string } {
     return { status: "live" };
@@ -37,6 +42,7 @@ export class HealthController {
    * reporting them. Returning "ready" without those probes is recorded as KL-03 in
    * docs/KNOWN-LIMITS.md — an honest answer, not a green light for production.
    */
+  @Public()
   @Get("ready")
   ready(): { status: string; checks: readonly ReadinessCheck[] } {
     const checks: readonly ReadinessCheck[] = [

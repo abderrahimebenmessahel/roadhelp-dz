@@ -130,19 +130,36 @@ export function principalOf(socket: Socket): SocketPrincipal | null {
   return { userId: candidate.userId, role: candidate.role };
 }
 
+/**
+ * Who may watch a request's room.
+ *
+ * A provider qualifies only through the offer THEY WON: `status = 'ACCEPTED'`. Without that filter a
+ * provider who declined, or whose offer expired, keeps read access to the winning provider's live
+ * position and to the customer's timeline — which is precisely the "another provider sees a
+ * competitor's position" threat `docs/SECURITY.md` §3-I names (found by the Phase 2 security audit).
+ */
 const REQUEST_ACCESS_SQL = `
   SELECT count(*)::int AS n FROM service_requests r
   WHERE r.id = $1
     AND (
       r.customer_id = $2
       OR EXISTS (SELECT 1 FROM offers o JOIN providers p ON p.id = o.provider_id
-                  WHERE o.request_id = r.id AND p.user_id = $2)
+                  WHERE o.request_id = r.id
+                    AND p.user_id = $2
+                    AND o.status = 'ACCEPTED')
     )
 `;
 
 const PROVIDER_ACCESS_SQL = `SELECT count(*)::int AS n FROM providers WHERE id = $1 AND user_id = $2`;
 
-const ADMIN_ROLES: ReadonlySet<string> = new Set(["ADMIN", "SUPER_ADMIN"]);
+/**
+ * The roles that are administrators, in one place.
+ *
+ * Exported because the HTTP surface needs the same answer: a `SUPER_ADMIN` principal used to fall
+ * through the request route's `role === "ADMIN"` comparison and get a 403 on its own route, while the
+ * socket surface let it in (found by the Phase 2 security audit).
+ */
+export const ADMIN_ROLES: ReadonlySet<string> = new Set(["ADMIN", "SUPER_ADMIN"]);
 
 /**
  * The production authorization context, backed by PostgreSQL.

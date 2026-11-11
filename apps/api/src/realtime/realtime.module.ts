@@ -10,7 +10,8 @@
 
 import { Module } from "@nestjs/common";
 import pg from "pg";
-import { PG_POOL } from "../app.module.js";
+import { PG_POOL } from "../app.tokens.js";
+import { AuthModule } from "../auth/auth.module.js";
 import { AUTH_STORE } from "../auth/auth.tokens.js";
 import type { AuthStore } from "../auth/auth.store.js";
 import { TokenService } from "../auth/token.service.js";
@@ -19,6 +20,12 @@ import { PositionIngest } from "./position.ingest.js";
 import { JwtSocketAuthenticator, SocketAuthorizationContext } from "./socket-auth.js";
 
 @Module({
+  // AuthModule is imported for the two services the handshake verifier needs — TokenService (the
+  // same JWT verification the REST guard performs) and AUTH_STORE (the account lookup that decides
+  // whether a token's subject may still act). Without the import Nest cannot resolve them, and the
+  // gateway boots with no verifier: an unauthenticated socket would then be indistinguishable from a
+  // verified one, which is the exact failure this module exists to prevent.
+  imports: [AuthModule],
   providers: [
     PositionIngest,
     {

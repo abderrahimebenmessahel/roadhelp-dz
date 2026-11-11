@@ -26,9 +26,12 @@ import {
   Inject,
   Param,
   Post,
+  UseGuards,
 } from "@nestjs/common";
 import pg from "pg";
 import { DomainError, type RequestStatus } from "@roadhelp/shared";
+import { ADMIN_ROLES } from "../realtime/socket-auth.js";
+import { RateLimit, RateLimitGuard } from "./rate-limit.guard.js";
 import {
   IdempotencyService,
   RequestStateMachine,
@@ -38,7 +41,7 @@ import {
 } from "@roadhelp/dispatch";
 import { CurrentCaller, requireCaller } from "../audit/caller.decorator.js";
 import type { Caller } from "../audit/audit-log.service.js";
-import { PG_POOL } from "../app.module.js";
+import { PG_POOL } from "../app.tokens.js";
 import { ROUTING_PORT } from "../routing/tokens.js";
 import { TARIFF_SERVICE } from "../tariff/tokens.js";
 import type { TariffService } from "../tariff/tariff.service.js";
@@ -52,7 +55,18 @@ import {
 
 const CREATED = HttpStatus.CREATED;
 
+/**
+ * The request surface's budgets, chosen per route because the routes cost different amounts:
+ * creating a request performs an OSRM call, confirming one enqueues a job, reading one is cheap.
+ * The numbers are the deployment's `RATE_LIMIT_GLOBAL_RPM` order of magnitude, per CALLER rather than
+ * per IP — Algeria's CGNAT means an IP budget would throttle strangers and never the abusive client.
+ */
+const CREATE_PER_MINUTE = 10;
+const CONFIRM_PER_MINUTE = 20;
+const READ_PER_MINUTE = 120;
+
 @Controller("requests")
+@UseGuards(RateLimitGuard)
 export class RequestsController {
   constructor(
     @Inject(IDEMPOTENCY_SERVICE) private readonly idempotency: IdempotencyService,
@@ -73,6 +87,7 @@ export class RequestsController {
    */
   @Post()
   @HttpCode(CREATED)
+  @RateLimit(CREATE_PER_MINUTE, 60)
   async create(
     @Body() body: unknown,
     @Headers() headers: Record<string, unknown>,
@@ -94,9 +109,23 @@ export class RequestsController {
       user.userId,
     );
 
+    // A replay answers from the ROW, not from what the first call did: the customer may have
+    // confirmed it (or cancelled it) between the two attempts, and telling them "awaiting
+    // confirmation" for a request that is already searching is a lie they would act on.
+    const requestId = outcome.value;
+    if (requestId === null) {
+      // The body reported no row, which is a bug rather than a race: refusing is the honest answer.
+      throw new DomainError("not_found", "no such request");
+    }
+    const status: RequestStatus | null = await this.state.statusOf(requestId);
+    if (status === null) {
+      // The row the key points at is gone: a replay that names nothing is a bug, not a race.
+      throw new DomainError("not_found", "no such request");
+    }
+
     return {
-      id: outcome.value,
-      status: "AWAITING_CONFIRMATION",
+      id: requestId,
+      status,
       // `replayed` lets the client show "this request already exists" instead of pretending a new
       // one was made — the honest answer to a retry whose first attempt actually landed.
       replayed: !outcome.created,
@@ -106,6 +135,7 @@ export class RequestsController {
 
   /** Confirm the quote: the request starts searching, and one dispatch round is enqueued. */
   @Post(":id/confirm")
+  @RateLimit(CONFIRM_PER_MINUTE, 60)
   async confirm(
     @Param("id") requestId: string,
     @CurrentCaller() caller: Caller | null,
@@ -136,6 +166,7 @@ export class RequestsController {
    * once" (docs/ARCHITECTURE.md §Realtime): the stream can miss an event, and the database cannot.
    */
   @Get(":id")
+  @RateLimit(READ_PER_MINUTE, 60)
   async read(
     @Param("id") requestId: string,
     @CurrentCaller() caller: Caller | null,
@@ -160,17 +191,24 @@ export class RequestsController {
       throw new DomainError("not_found", "no such request");
     }
 
+    // Who the caller is decides what the offer list may contain. A provider chasing this job is not
+    // told the identities, ranks and ETAs of the providers competing with them: dispatch's own
+    // ranking is not public information, and a competitor's name in the same response is a leak the
+    // audit caught (F6).
+    const maySeeNames = user.role === "CUSTOMER" || ADMIN_ROLES.has(user.role);
     const offers = await this.pool.query<{
       id: string;
       status: string;
       rank: number;
       eta_s: number | null;
+      is_mine: boolean;
       legal_name: string;
     }>(
-      `SELECT o.id, o.status, o.rank, o.eta_s, p.legal_name
+      `SELECT o.id, o.status, o.rank, o.eta_s, p.legal_name,
+              (p.user_id = $2) AS is_mine
          FROM offers o JOIN providers p ON p.id = o.provider_id
         WHERE o.request_id = $1 ORDER BY o.rank`,
-      [requestId],
+      [requestId, user.userId],
     );
 
     return {
@@ -182,10 +220,12 @@ export class RequestsController {
       createdAt: row.created_at,
       offers: offers.rows.map((offer) => ({
         id: offer.id,
-        rank: offer.rank,
+        // A provider's own offer is theirs; the others are anonymous, and only the customer and an
+        // administrator learn whose they were.
+        rank: offer.is_mine ? offer.rank : null,
         status: offer.status,
         etaSeconds: offer.eta_s,
-        providerName: offer.legal_name,
+        providerName: maySeeNames ? offer.legal_name : null,
       })),
       timeline: await this.state.timeline(requestId),
     };
@@ -293,7 +333,9 @@ export class RequestsController {
 
   /** The customer, a provider holding an offer on it, and an administrator may read a request. */
   private async assertCanRead(requestId: string, userId: string, role: string): Promise<void> {
-    if (role === "ADMIN") return;
+    // The shared admin set, not a string comparison: `role === "ADMIN"` denied a SUPER_ADMIN on its
+    // own route while the socket surface let it in (found by the Phase 2 security audit).
+    if (ADMIN_ROLES.has(role)) return;
     const result = await this.pool.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM service_requests r
         WHERE r.id = $1

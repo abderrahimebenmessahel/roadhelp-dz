@@ -149,8 +149,18 @@ export class OfferExpiryProcessor {
 
     const outcomes: RoundOutcome[] = [];
     for (const requestId of await this.strandedRequests()) {
-      // The engine refuses a round that starts from anything but SEARCHING, so a duplicate expiry job
-      // cannot double-offer a job: the second one finds offers already open and stops.
+      // The engine refuses a round that starts from anything but SEARCHING, so a request left in
+      // OFFERED is returned to SEARCHING first (OFFERED -> SEARCHING is legal): the sweep cannot
+      // double-offer a job, because a second sweep finds offers already open and leaves it alone.
+      const returned = await this.engine.state.transition(
+        requestId,
+        "SEARCHING",
+        { id: null, role: "SYSTEM" },
+        { reason: "the offers expired or were taken; the request is looking again" },
+      );
+      if (!returned.changed && (await this.engine.state.statusOf(requestId)) !== "SEARCHING") {
+        continue;
+      }
       const round = await this.engine.dispatch.runRound({ requestId, actor: "SYSTEM" });
       outcomes.push({
         queue: this.queue,
@@ -161,22 +171,43 @@ export class OfferExpiryProcessor {
       });
     }
 
+    // A request whose rounds are spent without a single offer is escalated by being named: nothing
+    // about it is actionable automatically, and silence is the failure mode this phase is closing.
+    const exhausted = await this.engine.pool.query<{ id: string }>(
+      `SELECT r.id FROM service_requests r
+        WHERE r.status IN ('OFFERED', 'SEARCHING')
+          AND r.dispatch_attempts >= $1
+          AND NOT EXISTS (SELECT 1 FROM offers o WHERE o.request_id = r.id AND o.status = 'OFFERED')`,
+      [this.engine.policy.maxRounds],
+    );
+    for (const row of exhausted.rows) {
+      this.logger.warn(
+        `request ${row.id} has no offer after ${String(this.engine.policy.maxRounds)} rounds: an ` +
+          `administrator must take it`,
+      );
+    }
+
     this.logger.log(
-      `expired ${String(expired)} offer(s); ${String(outcomes.length)} request(s) re-dispatched`,
+      `expired ${String(expired)} offer(s); ${String(outcomes.length)} request(s) re-dispatched; ` +
+        `${String(exhausted.rows.length)} escalated`,
     );
     return outcomes;
   }
 
   /**
-   * Requests that are OFFERED with nothing left to answer, and still have rounds to spend.
+   * Requests with nothing left to answer, and rounds still to spend.
    *
-   * `dispatch_attempts` is incremented by the engine on every round that creates offers, so this is
-   * the policy's own counter rather than a second one this file keeps.
+   * Both OFFERED and SEARCHING are stranded here, and that is the fix for a defect the Phase 2
+   * security audit caught: a round whose every candidate insert hit a unique violation leaves the
+   * request in SEARCHING with no offers and NO transition to OFFERED, so a sweeper watching only
+   * OFFERED never saw it again — a silent no-dispatch, which AGENTS.md §2.2 bans. `dispatch_attempts`
+   * is incremented on every round (whether or not it offered anyone), so the sweep touches a request
+   * at most `maxRounds` times and then leaves it for an administrator rather than looping forever.
    */
   private async strandedRequests(): Promise<readonly string[]> {
     const result = await this.engine.pool.query<{ id: string }>(
       `SELECT r.id FROM service_requests r
-        WHERE r.status = 'OFFERED'
+        WHERE r.status IN ('OFFERED', 'SEARCHING')
           AND r.dispatch_attempts < $1
           AND NOT EXISTS (SELECT 1 FROM offers o WHERE o.request_id = r.id AND o.status = 'OFFERED')`,
       [this.engine.policy.maxRounds],

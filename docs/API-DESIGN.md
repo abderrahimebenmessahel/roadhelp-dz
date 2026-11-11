@@ -133,7 +133,9 @@ GET   /v1/providers/me/staging-suggestions
 ```
 
 - `POST /v1/offers/{id}/accept` returns **`200` to exactly one caller** and **`409 offer_already_taken`**
-  to every other caller, in the same millisecond. Integration test: `dispatch.concurrency.spec.ts`.
+  to every other caller, in the same millisecond. Integration tests: `apps/api/test/dispatch.integration.spec.ts`
+  (two providers racing on two offers of one request) and `apps/api/test/simulator.integration.spec.ts`
+  (500 requests, zero double acceptance).
 - `POST /v1/jobs/{id}/transition` validates the transition against the shared state machine and returns
   `409 invalid_state_transition` with the legal next states listed.
 - Provider push location is throttled to at most 1 update / 5 s, and `FINE` precision is only kept

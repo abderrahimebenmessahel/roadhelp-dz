@@ -31,7 +31,7 @@ import type { Server, Socket } from "socket.io";
 import { z } from "zod";
 import { allowedSocketOrigins } from "../config/cors.js";
 import type { AuthorizationContext, SocketAuthenticator } from "./socket-auth.js";
-import { POSITION_INTERVAL_MS, PositionIngest } from "./position.ingest.js";
+import { POSITION_INTERVAL_MS, PositionIngest, reducePrecision } from "./position.ingest.js";
 
 export interface RealtimeEvents {
   "status.changed": { requestId: string; to: string; at: string };
@@ -97,6 +97,15 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleDestroy {
 
   private readonly logger = new Logger(RealtimeGateway.name);
 
+  /**
+   * Rooms this socket was already authorised for, so a join storm costs one query per pair.
+   *
+   * The cache is per socket and cleared when the socket leaves (a client that leaves and rejoins
+   * re-proves), which bounds the work a single connection can cause without weakening the check on a
+   * fresh socket (found by the Phase 2 security audit: every `rooms.join` ran two `count(*)`).
+   */
+  private readonly authorised = new WeakMap<Socket, ReadonlySet<string>>();
+
   constructor(
     private readonly authz: AuthorizationContext,
     private readonly authenticator: SocketAuthenticator,
@@ -146,15 +155,32 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleDestroy {
     const rooms: string[] = [];
 
     // Every check is awaited, because each one may read the database: whether a caller may watch a
-    // request is a question about that request, not about the socket's own claim.
-    if (requestId !== undefined && (await this.authz.canWatchRequest(requestId, socket))) {
+    // request is a question about that request, not about the socket's own claim. The result is cached
+    // per (socket, room), so a client asking twice pays for one query.
+    if (
+      requestId !== undefined &&
+      (await this.mayWatch(`request:${requestId}`, socket, () =>
+        this.authz.canWatchRequest(requestId, socket),
+      ))
+    ) {
       rooms.push(`request:${requestId}`);
     }
-    if (providerId !== undefined && (await this.authz.canWatchProvider(providerId, socket))) {
+    if (
+      providerId !== undefined &&
+      (await this.mayWatch(`provider:${providerId}`, socket, () =>
+        this.authz.canWatchProvider(providerId, socket),
+      ))
+    ) {
       rooms.push(`provider:${providerId}`);
     }
     if (this.authz.canWatchAdmin(socket)) {
       rooms.push("admin:live");
+    }
+
+    if (rooms.length > 0) {
+      const granted = this.authorised.get(socket) ?? new Set<string>();
+      for (const room of rooms) (granted as Set<string>).add(room);
+      this.authorised.set(socket, granted);
     }
 
     for (const room of rooms) {
@@ -163,12 +189,35 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleDestroy {
     }
   }
 
+  /** An authorisation answer, memoised per socket and room until that room is left. */
+  private async mayWatch(
+    room: string,
+    socket: Socket,
+    ask: () => Promise<boolean>,
+  ): Promise<boolean> {
+    if ((this.authorised.get(socket) ?? new Set<string>()).has(room)) return true;
+    const allowed = await ask();
+    if (!allowed) return false;
+    const granted = new Set(this.authorised.get(socket) ?? []);
+    granted.add(room);
+    this.authorised.set(socket, granted);
+    return true;
+  }
+
   /** Leave a room, so a stale subscription does not outlive the job. */
   @SubscribeMessage("rooms.leave")
   async onLeave(socket: Socket, payload: unknown): Promise<void> {
     const parsed = LeaveSchema.safeParse(payload);
     // A client may only leave a room it is already in, which socket.io enforces.
     if (parsed.success && parsed.data.room !== undefined) {
+      // Dropping the memoised answer too: a room that is left and rejoined must be re-proved, because
+      // the caller's relationship to it may have changed while they were out.
+      const granted = this.authorised.get(socket);
+      if (granted !== undefined) {
+        const remaining = new Set(granted);
+        remaining.delete(parsed.data.room);
+        this.authorised.set(socket, remaining);
+      }
       await socket.leave(parsed.data.room);
     }
   }
@@ -189,14 +238,21 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleDestroy {
     const { requestId, providerId, lat, lng } = parsed.data;
     if (!(await this.authz.canWatchProvider(providerId, socket))) return;
     if (!(await this.authz.canWatchRequest(requestId, socket))) return;
-    if (!this.positions.shouldAccept(providerId, Date.now())) return;
+    // A request room is only reachable by the request's customer and the provider who WON it
+    // (socket-auth.ts), so reaching this handler already means the caller holds the job: the
+    // broadcast may carry the full active precision.
+    const now = Date.now();
+    if (!this.positions.shouldAccept(providerId, now)) return;
 
-    this.positions.record(providerId, Date.now());
+    // The same reduction the HTTP route applies: a client that could publish 5 decimals while the
+    // provider is idle would paint a more exact position than the platform stores.
+    const reduced = reducePrecision({ lat, lng }, true);
+    this.positions.record(providerId, now);
     this.emitToRequest(requestId, "provider.position", {
       requestId,
       providerId,
-      lat,
-      lng,
+      lat: reduced.lat,
+      lng: reduced.lng,
       at: new Date().toISOString(),
     });
   }

@@ -21,10 +21,16 @@ function fakeSocket(id = "s1") {
 
 /** A connected socket double: it records whether it was dropped. */
 function fakeConnectedSocket(id: string, disconnected: boolean[]): Socket {
+  const joined: string[] = [];
+  const left: string[] = [];
   return {
     id,
     data: {},
+    joined,
+    left,
     disconnect: () => void disconnected.push(true),
+    join: (room: string) => void joined.push(room),
+    leave: (room: string) => void left.push(room),
     handshake: { auth: {}, headers: {} },
   } as unknown as Socket;
 }
@@ -34,15 +40,20 @@ function socketWith(): unknown {
   return { id: "s1", data: { user: { userId: "u-1", role: "CUSTOMER" } } };
 }
 
-/** A server double that records emits per room. */
+/** A server double that records every emit, including its payload. */
 function fakeServer() {
   const emitted: { room: string; event: string }[] = [];
+  const payloads: unknown[] = [];
   const to = (room: string) => ({
-    emit: (event: string) => void emitted.push({ room, event }),
+    emit: (event: string, payload?: unknown) => {
+      emitted.push({ room, event });
+      payloads.push(payload);
+    },
   });
-  return { emitted, to, server: { to, close: vi.fn() } as unknown as Server };
+  return { emitted, payloads, to, server: { to, close: vi.fn() } as unknown as Server };
 }
 
+/** A server double that records emits per room. */
 /**
  * An authorization double.
  *
@@ -234,6 +245,70 @@ describe("provider.position", () => {
     expect(emitted).toEqual([
       { room: "request:11111111-1111-1111-1111-111111111111", event: "provider.position" },
     ]);
+  });
+
+  it("reduces the broadcast position to the precision the platform stores", async () => {
+    // A client that could publish 5 decimals while idle would paint a more exact position on the
+    // customer's map than the platform stores (found by the Phase 2 security audit). The assertion is
+    // on the payload the room received, through a server double that records it.
+    const { server, payloads } = fakeServer();
+    const gw = gateway(server, authzAllowing());
+
+    await gw.onPosition(socketWith() as never, {
+      ...payload,
+      lat: 36.191234567,
+      lng: 5.4123456789,
+    });
+
+    const broadcast = payloads[0] as { lat: number; lng: number } | undefined;
+    expect(broadcast?.lat).toBeCloseTo(36.19123, 5);
+    expect(broadcast?.lng).toBeCloseTo(5.41235, 5);
+    // Fewer decimals than the client sent: the reduction is real, not a pass-through.
+    expect(String(broadcast?.lat).length).toBeLessThan("36.191234567".length);
+  });
+
+  it("answers a repeated join from its cache, so a join storm costs one query per pair", async () => {
+    const { server } = fakeServer();
+    let queries = 0;
+    const countingAuthz: AuthorizationContext = {
+      canWatchRequest: () => {
+        queries += 1;
+        return Promise.resolve(true);
+      },
+      canWatchProvider: () => Promise.resolve(true),
+      canWatchAdmin: () => true,
+    };
+    const gw = gateway(server, countingAuthz, authenticator());
+    const socket = fakeConnectedSocket("s-join", []);
+
+    await gw.onJoin(socket, { requestId: REQUEST });
+    await gw.onJoin(socket, { requestId: REQUEST });
+    await gw.onJoin(socket, { requestId: REQUEST });
+
+    expect(queries).toBe(1);
+  });
+
+  it("re-proves a room after the client leaves it", async () => {
+    const { server } = fakeServer();
+    let queries = 0;
+    const countingAuthz: AuthorizationContext = {
+      canWatchRequest: () => {
+        queries += 1;
+        return Promise.resolve(true);
+      },
+      canWatchProvider: () => Promise.resolve(true),
+      canWatchAdmin: () => true,
+    };
+    const gw = gateway(server, countingAuthz, authenticator());
+    const socket = fakeConnectedSocket("s-leave", []);
+
+    await gw.onJoin(socket, { requestId: REQUEST });
+    await gw.onLeave(socket, { room: `request:${REQUEST}` });
+    await gw.onJoin(socket, { requestId: REQUEST });
+
+    // Leaving a room drops the memoised answer: the caller's relationship to it may have changed
+    // while they were out, so re-joining re-proves.
+    expect(queries).toBe(2);
   });
 
   it("ignores a position for a room the caller may not watch", async () => {

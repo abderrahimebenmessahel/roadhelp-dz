@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Logger, Post } from "@nestjs/common";
+import { Public } from "../auth/auth.guard.js";
 import {
   DIAGNOSTIC_QUESTIONS,
   DomainError,
@@ -33,11 +34,13 @@ export interface DiagnosisResponse extends DiagnosisResult {
 export class DiagnosticController {
   private readonly logger = new Logger(DiagnosticController.name);
 
+  @Public()
   @Get("questions")
   questions(): { items: readonly unknown[] } {
     return { items: DIAGNOSTIC_QUESTIONS };
   }
 
+  @Public()
   @Post()
   diagnose(@Body() body: DiagnoseBody): DiagnosisResponse {
     const symptoms = Array.isArray(body.symptoms) ? body.symptoms : [];

@@ -10,19 +10,33 @@
  * promises, never into a 500 that means nothing to a provider on a 3G connection.
  */
 
-import { Body, Controller, HttpCode, HttpStatus, Inject, Param, Post } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Inject,
+  Param,
+  Post,
+  UseGuards,
+} from "@nestjs/common";
 import pg from "pg";
 import { DomainError } from "@roadhelp/shared";
 import type { AcceptanceService } from "@roadhelp/dispatch";
 import { CurrentCaller, requireCaller } from "../audit/caller.decorator.js";
 import type { Caller } from "../audit/audit-log.service.js";
-import { PG_POOL } from "../app.module.js";
+import { PG_POOL } from "../app.tokens.js";
 import { ACCEPTANCE_SERVICE } from "./tokens.js";
 import { parseDeclineOffer } from "./request.schemas.js";
+import { RateLimit, RateLimitGuard } from "./rate-limit.guard.js";
 
 const OK = HttpStatus.OK;
 
+/** Accepting is the route a provider double-taps, so it has a real but generous budget. */
+const DECIDE_PER_MINUTE = 20;
+
 @Controller("offers")
+@UseGuards(RateLimitGuard)
 export class OffersController {
   constructor(
     @Inject(ACCEPTANCE_SERVICE) private readonly acceptance: AcceptanceService,
@@ -38,6 +52,7 @@ export class OffersController {
    */
   @Post(":id/accept")
   @HttpCode(OK)
+  @RateLimit(DECIDE_PER_MINUTE, 60)
   async accept(
     @Param("id") offerId: string,
     @CurrentCaller() caller: Caller | null,
@@ -68,6 +83,7 @@ export class OffersController {
   /** Decline an offer. The provider is free for the next request immediately. */
   @Post(":id/decline")
   @HttpCode(OK)
+  @RateLimit(DECIDE_PER_MINUTE, 60)
   async decline(
     @Param("id") offerId: string,
     @Body() body: unknown,

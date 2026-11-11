@@ -191,9 +191,24 @@ services:
       - "127.0.0.1:5000:5000"
     healthcheck:
       # A real route through the launch region, not a ping: Sétif to Bordj Bou Arreridj.
+      #
+      # PERL, not curl: the osrm/osrm-backend image carries neither curl nor wget nor nc, so a
+      # healthcheck naming any of them reports "unhealthy" forever while the service answers
+      # perfectly — found by running `docker compose ps` and seeing osrm unhealthy next to a routing
+      # call that succeeded. The image does carry perl, so the check opens the socket itself and
+      # asserts on the response body. `$$` is the compose escape for a literal `$`, without which
+      # Compose interpolates the perl variables away (it warns "the \"s\" variable is not set").
+      # Verified in the running container before this was committed: exit 0, container healthy.
       test:
         - CMD-SHELL
-        - curl -fsS "http://127.0.0.1:5000/route/v1/driving/5.41,36.19;4.76,36.07?overview=false" | grep -q '"code":"Ok"'
+        - |
+          perl -MIO::Socket::INET -e '
+            my $$crlf = chr(13) . chr(10);
+            my $$s = IO::Socket::INET->new(PeerAddr => "127.0.0.1:5000", Proto => "tcp", Timeout => 5) or exit 1;
+            print $$s "GET /route/v1/driving/5.41,36.19;4.76,36.07?overview=false HTTP/1.0$$crlf$$crlf";
+            my $$r = do { local $$/; <$$s> };
+            exit($$r =~ m{"code":"Ok"} ? 0 : 1);
+          '
       interval: 30s
       timeout: 10s
       retries: 6

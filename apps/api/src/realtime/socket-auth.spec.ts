@@ -9,7 +9,12 @@
 import { describe, expect, it } from "vitest";
 import type pg from "pg";
 import type { Socket } from "socket.io";
-import { JwtSocketAuthenticator, SocketAuthorizationContext, principalOf } from "./socket-auth.js";
+import {
+  ADMIN_ROLES,
+  JwtSocketAuthenticator,
+  SocketAuthorizationContext,
+  principalOf,
+} from "./socket-auth.js";
 import type { AuthStore, UserRow } from "../auth/auth.store.js";
 import type { TokenService } from "../auth/token.service.js";
 
@@ -142,18 +147,27 @@ describe("SocketAuthorizationContext", () => {
   const PROVIDER = "22222222-2222-2222-2222-222222222222";
 
   /** A pool double answering the two access queries this context makes. */
-  function poolWith(rows: { request?: number; provider?: number }): pg.Pool {
-    return {
-      query: (text: string) => {
-        if (/FROM service_requests/.test(text)) {
-          return Promise.resolve({ rows: [{ n: rows.request ?? 0 }] });
-        }
-        if (/FROM providers/.test(text)) {
-          return Promise.resolve({ rows: [{ n: rows.provider ?? 0 }] });
-        }
-        return Promise.reject(new Error(`no handler for ${text.slice(0, 60)}`));
-      },
-    } as unknown as pg.Pool;
+  /** A pool double answering the two access queries, and recording the SQL it was asked. */
+  function poolWith(rows: {
+    request?: number;
+    provider?: number;
+  }): pg.Pool & { readonly sql: () => readonly string[] } {
+    const sql: string[] = [];
+    return Object.assign(
+      {
+        query: (text: string) => {
+          sql.push(text);
+          if (/FROM service_requests/.test(text)) {
+            return Promise.resolve({ rows: [{ n: rows.request ?? 0 }] });
+          }
+          if (/FROM providers/.test(text)) {
+            return Promise.resolve({ rows: [{ n: rows.provider ?? 0 }] });
+          }
+          return Promise.reject(new Error(`no handler for ${text.slice(0, 60)}`));
+        },
+      } as unknown as pg.Pool,
+      { sql: (): readonly string[] => sql },
+    );
   }
 
   const customer = fakeSocket({ user: { userId: "customer-1", role: "CUSTOMER" } });
@@ -165,6 +179,17 @@ describe("SocketAuthorizationContext", () => {
     const context = new SocketAuthorizationContext(poolWith({ request: 1 }));
 
     expect(await context.canWatchRequest(REQUEST, customer)).toBe(true);
+  });
+
+  it("asks the database about the WON offer, not about any offer", async () => {
+    // The regression: the query used to admit any offer-holder, so a provider who declined, or whose
+    // offer expired, kept watching the winning provider's live position (docs/SECURITY.md §3-I).
+    const pool = poolWith({ request: 0 });
+    const context = new SocketAuthorizationContext(pool);
+
+    await context.canWatchRequest(REQUEST, customer);
+
+    expect(capturedSql(pool)).toMatch(/o\.status = 'ACCEPTED'/);
   });
 
   it("refuses a stranger, even with a perfectly valid token", async () => {
@@ -179,6 +204,17 @@ describe("SocketAuthorizationContext", () => {
     const context = new SocketAuthorizationContext(poolWith({ request: 0 }));
 
     expect(await context.canWatchRequest(REQUEST, admin)).toBe(true);
+  });
+
+  it("lets a SUPER_ADMIN watch any request too, on both surfaces", async () => {
+    // The regression: `role === "ADMIN"` in the HTTP route denied a SUPER_ADMIN on its own route while
+    // the socket surface let it in. Both now read the same exported set.
+    const superAdmin = fakeSocket({ user: { userId: "admin-2", role: "SUPER_ADMIN" } });
+    const context = new SocketAuthorizationContext(poolWith({ request: 0 }));
+
+    expect(await context.canWatchRequest(REQUEST, superAdmin)).toBe(true);
+    expect(context.canWatchAdmin(superAdmin)).toBe(true);
+    expect(ADMIN_ROLES.has("SUPER_ADMIN")).toBe(true);
   });
 
   it("refuses an anonymous socket", async () => {
@@ -232,3 +268,8 @@ describe("SocketAuthorizationContext", () => {
     expect(principalOf(fakeSocket({}))).toBeNull();
   });
 });
+
+/** The SQL the context asked, for the assertions about what the authorizer queries. */
+function capturedSql(pool: pg.Pool & { readonly sql: () => readonly string[] }): string {
+  return pool.sql().join(" ");
+}
