@@ -1,5 +1,5 @@
 import { Global, Module } from "@nestjs/common";
-import { APP_FILTER, APP_PIPE } from "@nestjs/core";
+import { APP_FILTER, APP_GUARD, APP_PIPE } from "@nestjs/core";
 import { ValidationPipe } from "@nestjs/common";
 import pg from "pg";
 import { systemClock } from "@roadhelp/shared";
@@ -17,6 +17,9 @@ import { DiagnosticModule } from "./diagnostic/diagnostic.module.js";
 import { AuthModule } from "./auth/auth.module.js";
 import { DirectoryModule } from "./directory/directory.module.js";
 import { ProvidersModule } from "./providers/providers.module.js";
+import { DispatchModule } from "./dispatch/dispatch.module.js";
+import { RealtimeModule } from "./realtime/realtime.module.js";
+import { AuthGuard } from "./auth/auth.guard.js";
 import { ConsoleOtpDelivery, NoDeliveryAdapter, OTP_DELIVERY } from "./auth/delivery.adapter.js";
 
 /** The token the tariff factory injects. Exported so tests can supply a config. */
@@ -53,6 +56,8 @@ export const TARIFF_STORE = "TARIFF_STORE";
     AuthModule,
     DirectoryModule,
     ProvidersModule,
+    DispatchModule,
+    RealtimeModule,
   ],
   providers: [
     // Built once here and injected everywhere. A malformed environment fails the boot here, loudly.
@@ -88,6 +93,10 @@ export const TARIFF_STORE = "TARIFF_STORE";
       },
     },
     { provide: APP_FILTER, useClass: ProblemDetailsFilter },
+    // The RBAC guard is GLOBAL, because a route that forgets `@UseGuards` is a route with no
+    // authorization: the default must be "deny", not "whichever controller remembered". A route opts
+    // out explicitly with `@Public()` (health, the OTP entry points themselves).
+    { provide: APP_GUARD, useClass: AuthGuard },
     // `forbidNonWhitelisted` is the security property: a client cannot smuggle an extra field
     // (a price, a role, another user's id) into a request and have it silently ignored.
     {

@@ -10,7 +10,7 @@
     "pnpm": ">=9.0.0"
   },
   "scripts": {
-    "verify:quick": "pnpm --filter @roadhelp/shared run build && pnpm -r --if-present run typecheck && pnpm -r --if-present run lint && pnpm run format:check && pnpm -r --if-present run test:unit && node scripts/verify/check-compose-refs.mjs && node scripts/verify/secret-scan.mjs",
+    "verify:quick": "pnpm --filter @roadhelp/shared run build && pnpm --filter @roadhelp/dispatch run build && pnpm -r --if-present run typecheck && pnpm -r --if-present run lint && pnpm run format:check && pnpm -r --if-present run test:unit && node scripts/verify/check-compose-refs.mjs && node scripts/verify/secret-scan.mjs",
     "verify:full": "pnpm run verify:quick && pnpm -r --if-present run test:integration && pnpm run test:smoke",
     "verify:release": "pnpm run verify:full && pnpm run security:audit",
     "typecheck": "pnpm -r --if-present run typecheck",
@@ -34,8 +34,7 @@
     "db:reset": "pnpm --filter @roadhelp/api run db:reset",
     "seed": "pnpm --filter @roadhelp/api run db:seed",
     "simulate": "pnpm --filter @roadhelp/worker run simulate",
-    "maps:download": "bash scripts/maps/download-algeria.sh",
-    "maps:tiles": "bash scripts/maps/build-pmtiles.sh",
+    "maps:download": "bash scripts/maps/download-region.sh",
     "maps:osrm": "bash scripts/maps/build-osrm-graph.sh",
     "openapi:generate": "pnpm --filter @roadhelp/api run openapi:generate",
     "openapi:check": "pnpm openapi:generate && git diff --exit-code openapi.yaml",

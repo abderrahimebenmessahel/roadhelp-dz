@@ -28,6 +28,9 @@ const DOMAIN_TO_HTTP: Readonly<Record<DomainError["code"], number>> = {
   invalid_state_transition: 409,
   price_cap_applied: 200,
   offer_expired: 410,
+  // A provider who has not been verified may not come online: 403, because the platform knows who is
+  // calling and the answer is no (docs/API-DESIGN.md §2).
+  provider_not_verified: 403,
   offer_already_taken: 409,
   integration_unavailable: 503,
   feature_disabled: 501,

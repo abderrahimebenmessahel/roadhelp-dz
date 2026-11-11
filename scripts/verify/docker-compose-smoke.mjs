@@ -115,11 +115,20 @@ function dockerCandidates() {
   return candidates;
 }
 
-/** Compose v2 is a Docker CLI subcommand (`docker compose`); v1 was a separate binary. */
+/**
+ * How to invoke Compose.
+ *
+ * Compose v2 is a Docker CLI subcommand (`docker compose`); v1 was a standalone binary. Both are
+ * probed here rather than assumed: a machine with only v1 gets `docker-compose`, and a machine with
+ * neither fails loudly instead of running `docker compose` into a "unknown command" that reads like a
+ * daemon problem (found by review: the probe was computed and then discarded).
+ */
 function composeCommand(dockerBin) {
-  const probe = run(dockerBin, ["compose", "version"]);
-  if (probe.status === 0) return [dockerBin, "compose"];
-  return [dockerBin, "compose"];
+  const v2 = run(dockerBin, ["compose", "version"]);
+  if (v2.status === 0) return [dockerBin, "compose"];
+  const v1 = run("docker-compose", ["version"]);
+  if (v1.status === 0) return ["docker-compose"];
+  return null;
 }
 
 function composeArgs(extra = []) {
@@ -246,7 +255,16 @@ function main() {
   ok(`the Docker CLI is at ${candidates[0]}`);
 
   const dockerBin = candidates[0];
-  const [composeBin, composeSub] = composeCommand(dockerBin);
+  let startedByUs = false;
+  const compose = composeCommand(dockerBin);
+  if (compose === null) {
+    no(
+      "no Docker Compose found",
+      "neither `docker compose` (v2) nor `docker-compose` (v1) answered `version`",
+    );
+    return finish();
+  }
+  const [composeBin, composeSub] = compose;
 
   section("Daemon");
   const daemon = waitForDaemon(dockerBin);
@@ -311,11 +329,27 @@ function main() {
   else no("GET /v1/health/ready", JSON.stringify(ready));
 
   // The documented base fare, computed by the engine from the database tariff.
+  //
+  // The assertion is on the SUBTOTAL, not the total, because the total carries the night surcharge
+  // when the smoke test runs between 22:00 and 06:00 — and asserting a time-dependent number is how a
+  // green suite becomes a red one at 03:00 for no reason at all (found by running this at 05:33).
+  // The invariant that matters is that the fare is base + distance + vehicle multiplier, and that a
+  // surcharge only ever ADDS to it.
   const quote = httpJson(
     "http://127.0.0.1:4000/v1/tariffs/quote?distanceMeters=10000&vehicleClass=CITADINE",
   );
-  if (quote?.total?.amountMinor === 124500) {
-    ok("the tariff quote returns the documented 1245 DZD for a 10 km CITADINE trip");
+  const subtotal = quote?.subtotalMinor;
+  const total = quote?.total?.amountMinor;
+  if (
+    typeof subtotal === "number" &&
+    subtotal === 124500 &&
+    typeof total === "number" &&
+    total >= subtotal
+  ) {
+    ok(
+      `the tariff quote returns the documented 1245 DZD subtotal for a 10 km CITADINE trip ` +
+        `(total ${String(total)} minor, surcharges included)`,
+    );
   } else {
     no("the tariff quote", JSON.stringify(quote));
   }

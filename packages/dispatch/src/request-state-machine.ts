@@ -11,8 +11,7 @@
  * read-then-write has a window between them; a `UPDATE ... WHERE status = $from` does not.
  */
 
-import { Injectable, Logger } from "@nestjs/common";
-import pg from "pg";
+import type pg from "pg";
 import { assertTransition, type Actor, type RequestStatus } from "@roadhelp/shared";
 
 export interface TransitionResult {
@@ -38,10 +37,22 @@ const TRANSITION_SQL = `
    WHERE EXISTS (SELECT 1 FROM updated)
 `;
 
-@Injectable()
-export class RequestStateMachineRepo {
-  private readonly logger = new Logger(RequestStateMachineRepo.name);
+/**
+ * The query surface both a pool and a dedicated client satisfy.
+ *
+ * Declared here instead of importing `pg`'s own union because the only thing this module needs is
+ * `query`: a `Pool` checks out a connection per call, while a `PoolClient` runs inside a transaction
+ * a caller already opened. Acceptance (ADR-0015) needs the second, and it must not have to reach
+ * around the repo to get it.
+ */
+export type QueryRunner = {
+  query<R extends pg.QueryResultRow = pg.QueryResultRow>(
+    queryText: string,
+    values?: readonly unknown[],
+  ): Promise<pg.QueryResult<R>>;
+};
 
+export class RequestStateMachine {
   constructor(private readonly pool: pg.Pool) {}
 
   /**
@@ -53,12 +64,16 @@ export class RequestStateMachineRepo {
    *
    * The legality check runs BEFORE the SQL, so an illegal transition throws a domain error instead
    * of being rejected by the database with a less useful message.
+   *
+   * `executor` lets the caller run the transition inside a transaction it already opened (the
+   * acceptance path locks the request row, and the transition must happen under that same lock).
    */
   async transition(
     requestId: string,
     to: RequestStatus,
     actor: { readonly id: string | null; readonly role: Actor },
     options: { readonly from?: RequestStatus; readonly reason?: string } = {},
+    executor: QueryRunner = this.pool,
   ): Promise<TransitionResult> {
     const current = options.from ?? (await this.statusOf(requestId));
     if (current === null) {
@@ -69,7 +84,7 @@ export class RequestStateMachineRepo {
     // Throws a domain error naming the legal targets if the pair is not in the shared table.
     assertTransition(current, to, actor.role);
 
-    const result = await this.pool.query(TRANSITION_SQL, [
+    const result = await executor.query(TRANSITION_SQL, [
       requestId,
       to,
       current,
@@ -79,11 +94,6 @@ export class RequestStateMachineRepo {
     ]);
 
     const changed = (result.rowCount ?? 0) > 0;
-    if (!changed) {
-      this.logger.debug(
-        `request ${requestId}: ${current} -> ${to} was superseded by another actor before this UPDATE landed`,
-      );
-    }
     return { changed, from: changed ? current : null, to, rowsAffected: result.rowCount ?? 0 };
   }
 
@@ -130,28 +140,5 @@ export class RequestStateMachineRepo {
       at: new Date(String(row["created_at"])),
       reason: (row["reason"] as string | null) ?? null,
     }));
-  }
-
-  /**
-   * The guarded acceptance that makes ADR-0015 a database fact rather than an application hope.
-   *
-   * A caller who gets `changed: false` lost the race; whoever got `true` holds the job. The partial
-   * unique index `offers_one_accepted_per_request` is the backstop if this `WHERE` is ever weakened.
-   */
-  async acceptOffer(
-    offerId: string,
-    providerId: string,
-  ): Promise<{ won: boolean; requestId: string | null }> {
-    const updated = await this.pool.query(
-      `UPDATE offers SET status = 'ACCEPTED', responded_at = now()
-       WHERE id = $1 AND provider_id = $2 AND status = 'OFFERED'
-       RETURNING request_id`,
-      [offerId, providerId],
-    );
-    const requestId = (updated.rows[0] as Record<string, unknown> | undefined)?.["request_id"];
-    if (requestId === undefined) {
-      return { won: false, requestId: null };
-    }
-    return { won: true, requestId: String(requestId) };
   }
 }

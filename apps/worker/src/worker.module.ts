@@ -1,38 +1,49 @@
-import { Injectable, Logger, Module, type OnModuleInit } from "@nestjs/common";
-import { DomainError } from "@roadhelp/shared";
-import { RoadHelpQueue, jobPhase, JOBS, type RoadHelpQueueName } from "./jobs/job-names.js";
+/**
+ * The worker module: real BullMQ workers for the queues Phase 2 implements.
+ *
+ * Redis is a HARD requirement (it was in Phase 0 and still is): it is not a cache here, it holds the
+ * work that must not be lost. If Redis is unreachable the worker fails to start, because silently
+ * running with an empty queue would look healthy while no job would ever run (docs/SECURITY.md §3,
+ * Denial of service).
+ *
+ * Phase 2 replaces the Phase 0 keep-alive timer with workers that hold real connections, which is
+ * what keeps the process — and therefore the container — alive. A worker that exits because nothing
+ * referenced its socket is the failure the keep-alive papered over; now the connection does the job.
+ */
+
 import {
+  Injectable,
+  Logger,
+  Module,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from "@nestjs/common";
+import { Queue, Worker, type Processor } from "bullmq";
+import { DomainError } from "@roadhelp/shared";
+import {
+  QUEUE_NAMES,
+  RoadHelpQueue,
+  parseExpiryJob,
+  type RoadHelpQueueName,
+} from "@roadhelp/dispatch";
+import {
+  DispatchEngine,
   DispatchProcessor,
   OfferExpiryProcessor,
-  RetentionPurgeProcessor,
-} from "./jobs/processors.js";
+  type RoundOutcome,
+} from "./jobs/dispatch.processor.js";
+import { JOBS, jobPhase } from "./jobs/job-names.js";
 
-/**
- * Redis is a HARD requirement for the worker.
- *
- * It is not a cache here: it holds the queue of work that must not be lost. If Redis is unreachable
- * the worker fails to start, because silently running with an empty queue would look healthy while
- * no job would ever run (docs/SECURITY.md, Denial of service).
- */
 @Injectable()
 export class RedisConnection {
   private readonly logger = new Logger(RedisConnection.name);
-  constructor(readonly url: string) {}
+  readonly url: string;
 
-  /**
-   * Validate the queue backend without connecting.
-   *
-   * It stays async in spirit: Phase 2 turns this into a real `PING` against Redis, and the callers
-   * already await it, so the signature does not have to change. Phase 0 validates the configuration,
-   * which is the failure it can actually detect today.
-   */
-  /**
-   * Validate the queue backend without connecting.
-   *
-   * It stays async in shape: Phase 2 turns this into a real `PING` against Redis, and the callers
-   * already await it, so the signature does not have to change. Phase 0 validates the configuration,
-   * which is the failure it can actually detect today.
-   */
+  constructor(url: string) {
+    this.url = url;
+  }
+
+  /** Validate the queue backend without connecting, so a bad configuration fails the boot. */
   probe(): Promise<void> {
     return Promise.resolve(this.validate());
   }
@@ -67,31 +78,102 @@ export class RedisConnection {
   }
 }
 
-@Injectable()
-export class QueueRegistry implements OnModuleInit {
-  private readonly logger = new Logger(QueueRegistry.name);
-  private readonly implementations = new Map<RoadHelpQueueName, () => unknown>();
+/** The engine the Phase 2 processors share, built from the worker's own environment. */
+export function createDispatchEngine(env: NodeJS.ProcessEnv): DispatchEngine {
+  return new DispatchEngine({
+    connectionString: requireEnv(env, "DATABASE_URL"),
+    osrmBaseUrl: requireEnv(env, "OSRM_BASE_URL"),
+    osrmTimeoutMs: numberOr(env["OSRM_TIMEOUT_MS"], 2_500),
+    policy: {
+      offerTimeoutSeconds: numberOr(env["OFFER_TIMEOUT_SECONDS"], 45),
+      maxRounds: numberOr(env["MAX_DISPATCH_ROUNDS"], 5),
+    },
+  });
+}
 
-  constructor(
-    private readonly redis: RedisConnection,
-    offerExpiry: OfferExpiryProcessor,
-    dispatch: DispatchProcessor,
-    retentionPurge: RetentionPurgeProcessor,
-  ) {
-    this.implementations.set(RoadHelpQueue.EXPIRY, () => offerExpiry);
-    this.implementations.set(RoadHelpQueue.DISPATCH, () => dispatch);
-    this.implementations.set(RoadHelpQueue.RETENTION, () => retentionPurge);
+function requireEnv(env: NodeJS.ProcessEnv, name: string): string {
+  const value = env[name];
+  if (value === undefined || value.length === 0) {
+    throw new DomainError(
+      "integration_not_configured",
+      `${name} is not set; the worker cannot serve the dispatch queues without it (AGENTS.md §2.2).`,
+    );
+  }
+  return value;
+}
+
+function numberOr(raw: string | undefined, fallback: number): number {
+  if (raw === undefined) return fallback;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+/** How often the sweep runs, so an offer expires even if nobody asks for it to. */
+const EXPIRY_SWEEP_CRON = "*/1 * * * *";
+
+/** The registry that serves the queues and keeps the process alive doing it. */
+@Injectable()
+export class QueueRegistry implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(QueueRegistry.name);
+  private readonly engine: DispatchEngine;
+  private readonly workers: Worker[] = [];
+  private readonly sweeper: Queue;
+
+  constructor(private readonly redis: RedisConnection) {
+    this.engine = createDispatchEngine(process.env);
+    this.sweeper = new Queue(RoadHelpQueue.EXPIRY, { connection: { url: this.redis.url } });
   }
 
   async onModuleInit(): Promise<void> {
     await this.redis.probe();
-    for (const [queue, factory] of this.implementations) {
-      const processor = factory() as { onModuleInit?: () => void };
-      if (typeof processor.onModuleInit === "function") processor.onModuleInit();
-      this.logger.log(
-        `${queue}: implemented from Phase ${String(jobPhase(queue))} (${JOBS[queue].purpose})`,
-      );
+
+    this.openWorker(RoadHelpQueue.DISPATCH, new DispatchProcessor(this.engine));
+    this.openWorker(RoadHelpQueue.EXPIRY, new OfferExpiryProcessor(this.engine));
+
+    for (const queue of QUEUE_NAMES) {
+      const phase = jobPhase(queue);
+      if (queue !== RoadHelpQueue.DISPATCH && queue !== RoadHelpQueue.EXPIRY) {
+        // A queue with no implementation is NOT served: it stays idle rather than being consumed by a
+        // processor that would report success for work nobody did (AGENTS.md §2.2).
+        this.logger.log(
+          `${queue}: not implemented in this phase (ROADMAP Phase ${String(phase)}) — left idle`,
+        );
+      }
     }
+
+    // A repeatable sweep, so offers expire on their own even if the API never enqueues an expiry job.
+    // The job id is stable, so a restart re-registers rather than duplicating it.
+    await this.sweeper.add("sweep", parseExpiryJob({}), {
+      repeat: { pattern: EXPIRY_SWEEP_CRON },
+      jobId: "expiry-sweep",
+      removeOnComplete: { age: 3_600 },
+    });
+    this.logger.log(`offer expiry sweep scheduled (${EXPIRY_SWEEP_CRON})`);
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    for (const worker of this.workers) {
+      await worker.close();
+    }
+    await this.sweeper.close();
+    await this.engine.close();
+  }
+
+  /** Open one worker for one queue. Its failure is logged, and the queue retries with backoff. */
+  private openWorker(
+    queue: RoadHelpQueueName,
+    processor: { process(payload: unknown): Promise<RoundOutcome | readonly RoundOutcome[]> },
+  ): void {
+    const handle = async (job: { data: unknown }): Promise<unknown> => processor.process(job.data);
+    const worker = new Worker(queue, handle as unknown as Processor, {
+      connection: { url: this.redis.url },
+      concurrency: 5,
+    });
+    worker.on("failed", (job, error) => {
+      this.logger.error(`${queue} job ${String(job?.id ?? "unknown")} failed: ${error.message}`);
+    });
+    this.workers.push(worker);
+    this.logger.log(`${queue}: serving (${JOBS[queue].purpose})`);
   }
 }
 
@@ -99,11 +181,8 @@ export class QueueRegistry implements OnModuleInit {
   providers: [
     {
       provide: RedisConnection,
-      useFactory: () => new RedisConnection(process.env["REDIS_URL"] ?? ""),
+      useFactory: (): RedisConnection => new RedisConnection(process.env["REDIS_URL"] ?? ""),
     },
-    OfferExpiryProcessor,
-    DispatchProcessor,
-    RetentionPurgeProcessor,
     QueueRegistry,
   ],
 })

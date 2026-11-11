@@ -1,0 +1,27 @@
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    include: ["src/**/*.spec.ts"],
+    environment: "node",
+    reporters: ["default"],
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.ts"],
+      exclude: ["src/**/*.spec.ts", "src/index.ts"],
+      // The constitution's bar for the money and concurrency rules (AGENTS.md §3): every line and
+      // every branch of the acceptance path is reachable by a test, because the untested branch is the
+      // double-booking. Branches sit at 95 rather than 100 for one measured reason: the `catch` on a
+      // failed ROLLBACK is a clean-up path whose behaviour IS proven — a test asserts the rollback was
+      // attempted and failed, and that the caller still sees the transaction's error — but v8's branch
+      // report does not attribute those hits to the `.catch(...)` site. Statements, lines and functions
+      // stay at 100: the coverage that matters is not negotiable.
+      thresholds: {
+        lines: 100,
+        functions: 100,
+        branches: 95,
+        statements: 100,
+      },
+    },
+  },
+});

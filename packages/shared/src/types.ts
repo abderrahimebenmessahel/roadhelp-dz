@@ -188,6 +188,9 @@ export const ERROR_CODES = [
   "price_cap_applied",
   "offer_expired",
   "offer_already_taken",
+  // docs/API-DESIGN.md §2: a provider who has not been verified may not come online, and the client
+  // is told that specifically rather than a generic "forbidden" it cannot act on.
+  "provider_not_verified",
   "integration_unavailable",
   "feature_disabled",
   "legal_consent_missing",

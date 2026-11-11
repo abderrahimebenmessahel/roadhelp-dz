@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_DISPATCH_POLICY,
   eligibleCandidates,
+  fairnessForLoad,
   offerTimeouts,
   rankCandidates,
   shouldEscalate,
@@ -17,6 +18,36 @@ const candidate = (overrides: Partial<DispatchCandidate> = {}): DispatchCandidat
   fairnessScore: 0.5,
   online: true,
   ...overrides,
+});
+
+describe("fairnessForLoad", () => {
+  it("scores an idle provider highest", () => {
+    expect(fairnessForLoad(0)).toBe(1);
+  });
+
+  it("halves the score after one recent job, so a busy provider is not offered everything", () => {
+    expect(fairnessForLoad(1)).toBeCloseTo(0.5, 10);
+    expect(fairnessForLoad(2)).toBeCloseTo(1 / 3, 10);
+    expect(fairnessForLoad(3)).toBeCloseTo(0.25, 10);
+  });
+
+  it("is monotone: more recent work never increases the score", () => {
+    const scores = [0, 1, 2, 5, 10].map(fairnessForLoad);
+    for (const [index, score] of scores.entries()) {
+      const next = scores[index + 1];
+      if (next !== undefined) expect(next).toBeLessThan(score);
+    }
+  });
+
+  it("never leaves 0..1, however much work there has been", () => {
+    expect(fairnessForLoad(10_000)).toBeGreaterThan(0);
+    expect(fairnessForLoad(10_000)).toBeLessThanOrEqual(1);
+  });
+
+  it("refuses a negative or fractional job count rather than guessing", () => {
+    expect(() => fairnessForLoad(-1)).toThrow(OutOfRangeError);
+    expect(() => fairnessForLoad(1.5)).toThrow(OutOfRangeError);
+  });
 });
 
 describe("eligibleCandidates", () => {

@@ -1,0 +1,218 @@
+/**
+ * The Phase 2 processors: a dispatch round, and the offer-expiry sweep that follows it.
+ *
+ * Both belong to the worker because they are timers: a customer's request must not wait for a
+ * provider who is not going to answer, and a request whose offers have all expired must get another
+ * round without anybody asking. The dispatch ENGINE is `@roadhelp/dispatch` — the same code the API's
+ * accept route runs — so there is one implementation of the ranking, the offers and the guarded
+ * acceptance, not one per process.
+ *
+ * The rule from Phase 0 still holds for the queues this file does NOT implement: a processor that has
+ * not been written refuses to run rather than reporting success (AGENTS.md §2.2).
+ */
+
+import { Logger } from "@nestjs/common";
+import pg from "pg";
+import { DEFAULT_DISPATCH_POLICY, DomainError, type DispatchPolicy } from "@roadhelp/shared";
+import {
+  DispatchService,
+  OsrmRouting,
+  RequestStateMachine,
+  dispatchJobFor,
+  parseDispatchJob,
+  parseExpiryJob,
+  shouldEscalate,
+  type ExpiryJob,
+} from "@roadhelp/dispatch";
+import { RoadHelpQueue } from "./job-names.js";
+
+export interface DispatchEngineOptions {
+  readonly connectionString: string;
+  readonly osrmBaseUrl: string;
+  /** Overrides on top of the shared defaults, so a deployment tunes a round without a rebuild. */
+  readonly policy?: Partial<DispatchPolicy>;
+  readonly osrmTimeoutMs?: number;
+}
+
+/**
+ * What the processors need from the engine.
+ *
+ * Declared as an interface so a unit test can hand them fakes: the concrete `DispatchEngine` opens a
+ * real pool in its constructor, and a processor tested through it is an integration test wearing a
+ * unit test's clothes.
+ */
+export interface DispatchEngineLike {
+  readonly dispatch: DispatchService;
+  readonly state: RequestStateMachine;
+  readonly pool: pg.Pool;
+  readonly policy: DispatchPolicy;
+}
+
+/** What one processor run reports, so the caller can tell what actually happened. */
+export interface RoundOutcome {
+  readonly queue: string;
+  readonly requestId: string;
+  /** 0 when no offer could be made — a truthful "nobody was available", never a silent zero. */
+  readonly round: number;
+  readonly offersCreated: number;
+  readonly exhausted: boolean;
+}
+
+/** The engine, assembled once and shared by both processors. */
+export class DispatchEngine implements DispatchEngineLike {
+  readonly pool: pg.Pool;
+  readonly dispatch: DispatchService;
+  readonly state: RequestStateMachine;
+  readonly policy: DispatchPolicy;
+
+  constructor(options: DispatchEngineOptions) {
+    this.policy = { ...DEFAULT_DISPATCH_POLICY, ...(options.policy ?? {}) };
+    this.pool = new pg.Pool({ connectionString: options.connectionString });
+    this.state = new RequestStateMachine(this.pool);
+    this.dispatch = new DispatchService(
+      this.pool,
+      new OsrmRouting({
+        baseUrl: options.osrmBaseUrl,
+        timeoutMs: options.osrmTimeoutMs ?? 2_500,
+      }),
+      this.state,
+      this.policy,
+    );
+  }
+
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
+}
+
+export class DispatchProcessor {
+  private readonly logger = new Logger(DispatchProcessor.name);
+  readonly queue = RoadHelpQueue.DISPATCH;
+
+  constructor(private readonly engine: DispatchEngineLike) {}
+
+  /**
+   * Run one dispatch round for one request.
+   *
+   * A malformed payload is refused rather than guessed at: a job whose request id is not a uuid is a
+   * producer bug, and running "something" for it would look like progress.
+   */
+  async process(payload: unknown): Promise<RoundOutcome> {
+    const job = parseDispatchJob(payload);
+    const status = await this.engine.state.statusOf(job.requestId);
+    if (status === null) {
+      // A job for a request that does not exist is DONE, not failed: retrying it would fill the log
+      // with the same failure forever, and nothing about the job is actionable.
+      this.logger.warn(`dispatch job for ${job.requestId}: no such request`);
+      return {
+        queue: this.queue,
+        requestId: job.requestId,
+        round: 0,
+        offersCreated: 0,
+        exhausted: false,
+      };
+    }
+
+    // The engine reads the request's own pickup, problem type and vehicle class, so a job payload can
+    // never tell dispatch where to send a provider.
+    const round = await this.engine.dispatch.runRound({
+      requestId: job.requestId,
+      actor: "SYSTEM",
+    });
+    return {
+      queue: this.queue,
+      requestId: job.requestId,
+      round: round.round,
+      offersCreated: round.offers.length,
+      exhausted: round.exhausted,
+    };
+  }
+}
+
+export class OfferExpiryProcessor {
+  private readonly logger = new Logger(OfferExpiryProcessor.name);
+  readonly queue = RoadHelpQueue.EXPIRY;
+
+  constructor(private readonly engine: DispatchEngineLike) {}
+
+  /**
+   * Expire overdue offers, then re-dispatch every request that is left without one.
+   *
+   * The order matters: expire FIRST, so a provider who answered a second before the timer landed is
+   * not swept up, and only then look for requests that need another round. A request whose offers are
+   * all gone but whose rounds are not gets the next one; a request with no rounds left is left alone
+   * for an administrator, because offering it again would be offering in circles.
+   */
+  async process(payload: unknown): Promise<readonly RoundOutcome[]> {
+    const job: ExpiryJob = parseExpiryJob(payload);
+    const expired = await this.engine.dispatch.expireOverdueOffers(job.requestId);
+
+    const outcomes: RoundOutcome[] = [];
+    for (const requestId of await this.strandedRequests()) {
+      // The engine refuses a round that starts from anything but SEARCHING, so a duplicate expiry job
+      // cannot double-offer a job: the second one finds offers already open and stops.
+      const round = await this.engine.dispatch.runRound({ requestId, actor: "SYSTEM" });
+      outcomes.push({
+        queue: this.queue,
+        requestId,
+        round: round.round,
+        offersCreated: round.offers.length,
+        exhausted: round.exhausted,
+      });
+    }
+
+    this.logger.log(
+      `expired ${String(expired)} offer(s); ${String(outcomes.length)} request(s) re-dispatched`,
+    );
+    return outcomes;
+  }
+
+  /**
+   * Requests that are OFFERED with nothing left to answer, and still have rounds to spend.
+   *
+   * `dispatch_attempts` is incremented by the engine on every round that creates offers, so this is
+   * the policy's own counter rather than a second one this file keeps.
+   */
+  private async strandedRequests(): Promise<readonly string[]> {
+    const result = await this.engine.pool.query<{ id: string }>(
+      `SELECT r.id FROM service_requests r
+        WHERE r.status = 'OFFERED'
+          AND r.dispatch_attempts < $1
+          AND NOT EXISTS (SELECT 1 FROM offers o WHERE o.request_id = r.id AND o.status = 'OFFERED')`,
+      [this.engine.policy.maxRounds],
+    );
+    return result.rows.map((row) => row.id);
+  }
+}
+
+/**
+ * The retention purge, still not implemented, and still refusing to report success.
+ *
+ * Phase 6 owns it. Until then a job that arrives here fails loudly rather than being logged as done
+ * (AGENTS.md §2.2): a purge that "succeeded" while deleting nothing is the quiet wrongness this rule
+ * exists to prevent.
+ */
+export class RetentionPurgeProcessor {
+  private readonly logger = new Logger(RetentionPurgeProcessor.name);
+  readonly queue = RoadHelpQueue.RETENTION;
+
+  process(): never {
+    this.logger.debug("retention job received");
+    throw new DomainError(
+      "feature_disabled",
+      `Retention purge is routed to the "${this.queue}" queue but is not implemented until Phase 6 ` +
+        `(ROADMAP §2, backlog B-20). Refusing to return success for work that has not been done ` +
+        `(AGENTS.md §2.2).`,
+    );
+  }
+}
+
+/** True when a round has spent the deployment's rounds and an administrator must take it. */
+export function needsEscalation(round: number, policy: DispatchPolicy): boolean {
+  return shouldEscalate(round, policy);
+}
+
+/** The job a round's caller enqueues, validated here rather than trusted. */
+export function jobFor(requestId: string, round = 1): ReturnType<typeof dispatchJobFor> {
+  return dispatchJobFor(requestId, round);
+}

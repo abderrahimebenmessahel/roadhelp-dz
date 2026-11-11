@@ -1,11 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Socket } from "socket.io";
-import type { Server } from "socket.io";
-import {
-  POSITION_INTERVAL_MS,
-  RealtimeGateway,
-  type AuthorizationContext,
-} from "./realtime.gateway.js";
+import type { Server, Socket } from "socket.io";
+import { RealtimeGateway } from "./realtime.gateway.js";
+import type { AuthorizationContext, SocketAuthenticator } from "./socket-auth.js";
+import { PositionIngest } from "./position.ingest.js";
 
 /** A socket double that records the rooms it was told to join or leave. */
 function fakeSocket(id = "s1") {
@@ -22,6 +19,21 @@ function fakeSocket(id = "s1") {
   };
 }
 
+/** A connected socket double: it records whether it was dropped. */
+function fakeConnectedSocket(id: string, disconnected: boolean[]): Socket {
+  return {
+    id,
+    data: {},
+    disconnect: () => void disconnected.push(true),
+    handshake: { auth: {}, headers: {} },
+  } as unknown as Socket;
+}
+
+/** A socket double with a data bag, so the authorizer can read a principal off it. */
+function socketWith(): unknown {
+  return { id: "s1", data: { user: { userId: "u-1", role: "CUSTOMER" } } };
+}
+
 /** A server double that records emits per room. */
 function fakeServer() {
   const emitted: { room: string; event: string }[] = [];
@@ -31,39 +43,67 @@ function fakeServer() {
   return { emitted, to, server: { to, close: vi.fn() } as unknown as Server };
 }
 
+/**
+ * An authorization double.
+ *
+ * Every method returns a promise, because the real context queries PostgreSQL: whether a caller may
+ * watch a request is a question about that request, and it cannot be answered synchronously.
+ */
 function authzAllowing(): AuthorizationContext {
   return {
-    canWatchRequest: () => true,
-    canWatchProvider: () => true,
+    canWatchRequest: () => Promise.resolve(true),
+    canWatchProvider: () => Promise.resolve(true),
     canWatchAdmin: () => true,
   };
 }
 
-function gateway(server: Server, authz: AuthorizationContext): RealtimeGateway {
-  const gateway = new RealtimeGateway(authz);
+function authzDenying(): AuthorizationContext {
+  return {
+    canWatchRequest: () => Promise.resolve(false),
+    canWatchProvider: () => Promise.resolve(false),
+    canWatchAdmin: () => false,
+  };
+}
+
+/** An authenticator double: every connection is identified, or refused. */
+function authenticator(ok = true): SocketAuthenticator {
+  return {
+    authenticate: () =>
+      ok
+        ? Promise.resolve({ userId: "u-1", role: "CUSTOMER" })
+        : Promise.reject(new Error("refused")),
+  };
+}
+
+function gateway(
+  server: Server,
+  authz: AuthorizationContext,
+  auth: SocketAuthenticator = authenticator(),
+): RealtimeGateway {
+  const gateway = new RealtimeGateway(authz, auth);
   (gateway as unknown as { server: Server }).server = server;
   return gateway;
 }
+
+/** The uuid-shaped ids the join schema accepts. */
+const REQUEST = "11111111-1111-1111-1111-111111111111";
+const PROVIDER = "22222222-2222-2222-2222-222222222222";
 
 describe("rooms.join authorization", () => {
   it("joins only the rooms the authorization context allows", async () => {
     const { socket, joined } = fakeSocket();
     const gw = gateway(fakeServer().server, authzAllowing());
 
-    await gw.onJoin(socket as never, { requestId: "r-1", providerId: "p-1" });
+    await gw.onJoin(socket as never, { requestId: REQUEST, providerId: PROVIDER });
 
-    expect(joined).toEqual(["request:r-1", "provider:p-1", "admin:live"]);
+    expect(joined).toEqual([`request:${REQUEST}`, `provider:${PROVIDER}`, "admin:live"]);
   });
 
   it("refuses a request room the caller may not watch", async () => {
     const { socket, joined } = fakeSocket();
-    const gw = gateway(fakeServer().server, {
-      canWatchRequest: () => false,
-      canWatchProvider: () => false,
-      canWatchAdmin: () => false,
-    });
+    const gw = gateway(fakeServer().server, authzDenying());
 
-    await gw.onJoin(socket as never, { requestId: "not-mine", providerId: "not-mine" });
+    await gw.onJoin(socket as never, { requestId: REQUEST, providerId: PROVIDER });
 
     // Nothing is joined. A guessed uuid must not let anyone watch a stranded driver.
     expect(joined).toEqual([]);
@@ -83,7 +123,7 @@ describe("rooms.join authorization", () => {
     const { socket, joined } = fakeSocket();
     const gw = gateway(fakeServer().server, authzAllowing());
 
-    await gw.onJoin(socket as never, { requestId: "r-1", providerId: "p-1" });
+    await gw.onJoin(socket as never, { requestId: REQUEST, providerId: PROVIDER });
 
     expect(
       joined.some((room) => room.includes("admin:live") && !room.startsWith("admin:live")),
@@ -96,9 +136,9 @@ describe("rooms.leave", () => {
     const { socket, left } = fakeSocket();
     const gw = gateway(fakeServer().server, authzAllowing());
 
-    await gw.onLeave(socket as never, { room: "request:r-1" });
+    await gw.onLeave(socket as never, { room: `request:${REQUEST}` });
 
-    expect(left).toEqual(["request:r-1"]);
+    expect(left).toEqual([`request:${REQUEST}`]);
   });
 
   it("ignores a payload without a room name", async () => {
@@ -116,59 +156,113 @@ describe("emitting", () => {
     const { server, emitted } = fakeServer();
     const gw = gateway(server, authzAllowing());
 
-    gw.emitToRequest("r-1", "status.changed", { requestId: "r-1", to: "ACCEPTED", at: "now" });
+    gw.emitToRequest(REQUEST, "status.changed", { requestId: REQUEST, to: "ACCEPTED", at: "now" });
 
-    expect(emitted).toEqual([{ room: "request:r-1", event: "status.changed" }]);
+    expect(emitted).toEqual([{ room: `request:${REQUEST}`, event: "status.changed" }]);
   });
 
   it("emits an offer to the provider's own room", () => {
     const { server, emitted } = fakeServer();
     const gw = gateway(server, authzAllowing());
 
-    gw.emitToProvider("p-1", "offer.received", {
-      providerId: "p-1",
+    gw.emitToProvider(PROVIDER, "offer.received", {
+      providerId: PROVIDER,
       offerId: "o-1",
       requestId: "r-1",
       expiresAt: "later",
     });
 
-    expect(emitted).toEqual([{ room: "provider:p-1", event: "offer.received" }]);
+    expect(emitted).toEqual([{ room: `provider:${PROVIDER}`, event: "offer.received" }]);
   });
 
   it("emits to the admin room", () => {
     const { server, emitted } = fakeServer();
     const gw = gateway(server, authzAllowing());
 
-    gw.emitToAdmin("job.cancelled", { requestId: "r-1", by: "PROVIDER" });
+    gw.emitToAdmin("job.cancelled", { requestId: REQUEST, by: "PROVIDER" });
 
     expect(emitted).toEqual([{ room: "admin:live", event: "job.cancelled" }]);
+  });
+
+  it("drops a connection whose token does not verify, before it can join anything", async () => {
+    const disconnected: boolean[] = [];
+    const socket = fakeConnectedSocket("s-evil", disconnected);
+    const gw = gateway(fakeServer().server, authzAllowing(), authenticator(false));
+
+    await gw.handleConnection(socket);
+
+    expect(disconnected).toEqual([true]);
+    expect((socket.data as { user?: unknown }).user).toBeUndefined();
+  });
+
+  it("attaches the principal when the handshake verifies", async () => {
+    const socket = fakeConnectedSocket("s-ok", []);
+    const gw = gateway(fakeServer().server, authzAllowing(), authenticator());
+
+    await gw.handleConnection(socket);
+
+    expect((socket.data as { user?: unknown }).user).toEqual({ userId: "u-1", role: "CUSTOMER" });
   });
 
   it("does not throw when no server is attached", () => {
     // A gateway constructed outside Nest has no server; emitting must degrade rather than crash the
     // process that is trying to tell a customer their provider is on the way.
-    const gw = new RealtimeGateway(authzAllowing());
-    expect(() => gw.emitToAdmin("job.cancelled", { requestId: "r", by: "SYSTEM" })).not.toThrow();
+    const gw = new RealtimeGateway(authzAllowing(), authenticator());
     expect(() =>
-      gw.emitToRequest("r", "status.changed", { requestId: "r", to: "ACCEPTED", at: "n" }),
+      gw.emitToAdmin("job.cancelled", { requestId: REQUEST, by: "SYSTEM" }),
+    ).not.toThrow();
+    expect(() =>
+      gw.emitToRequest(REQUEST, "status.changed", { requestId: REQUEST, to: "ACCEPTED", at: "n" }),
     ).not.toThrow();
   });
 });
 
-describe("position throttling", () => {
-  it("accepts the first position", () => {
-    const gw = gateway(fakeServer().server, authzAllowing());
-    expect(gw.shouldAcceptPosition(null, 0)).toBe(true);
+describe("provider.position", () => {
+  const payload = {
+    requestId: "11111111-1111-1111-1111-111111111111",
+    providerId: "22222222-2222-2222-2222-222222222222",
+    lat: 36.19,
+    lng: 5.41,
+  };
+
+  it("broadcasts a position to the request room when the caller may watch both", async () => {
+    const { server, emitted } = fakeServer();
+    const gw = gateway(server, authzAllowing());
+
+    await gw.onPosition(socketWith() as never, payload);
+
+    expect(emitted).toEqual([
+      { room: "request:11111111-1111-1111-1111-111111111111", event: "provider.position" },
+    ]);
   });
 
-  it("rejects a position inside the throttle window", () => {
-    const gw = gateway(fakeServer().server, authzAllowing());
-    expect(gw.shouldAcceptPosition(1000, 1000 + POSITION_INTERVAL_MS - 1)).toBe(false);
+  it("ignores a position for a room the caller may not watch", async () => {
+    const { server, emitted } = fakeServer();
+    const gw = gateway(server, authzDenying());
+
+    await gw.onPosition(socketWith() as never, payload);
+
+    expect(emitted).toEqual([]);
   });
 
-  it("accepts a position once the window has elapsed", () => {
-    const gw = gateway(fakeServer().server, authzAllowing());
-    expect(gw.shouldAcceptPosition(1000, 1000 + POSITION_INTERVAL_MS)).toBe(true);
-    expect(gw.shouldAcceptPosition(1000, 999_999)).toBe(true);
+  it("ignores a position outside Algeria's plausible box", async () => {
+    const { server, emitted } = fakeServer();
+    const gw = gateway(server, authzAllowing());
+
+    await gw.onPosition(socketWith() as never, { ...payload, lat: 91, lng: 181 });
+
+    expect(emitted).toEqual([]);
+  });
+
+  it("throttles a burst of positions for the same provider", async () => {
+    const { server, emitted } = fakeServer();
+    const positions = new PositionIngest();
+    const gw = new RealtimeGateway(authzAllowing(), authenticator(), positions);
+    (gw as unknown as { server: Server }).server = server;
+
+    await gw.onPosition(socketWith() as never, payload);
+    await gw.onPosition(socketWith() as never, payload);
+
+    expect(emitted).toHaveLength(1);
   });
 });

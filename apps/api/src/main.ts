@@ -6,6 +6,7 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import { AppModule, ENV_TOKEN } from "./app.module.js";
 import type { Env } from "./config/env.schema.js";
 import { ProblemDetailsFilter } from "./common/problem-details.filter.js";
+import { allowedSocketOrigins } from "./config/cors.js";
 
 async function bootstrap(): Promise<void> {
   const logger = new Logger("Bootstrap");
@@ -28,8 +29,31 @@ async function bootstrap(): Promise<void> {
   app.set("trust proxy", 1);
 
   const env = readConfig(app);
-  const port = env.PORT;
 
+  // The same allowlist for HTTP and for the socket gateway (docs/SECURITY.md §3, CORS): a second copy
+  // of this rule is how one surface ends up reflecting an origin the other refuses.
+  app.enableCors({
+    origin: (
+      origin: string | undefined,
+      callback: (error: Error | null, allow?: boolean) => void,
+    ) => {
+      // A request with no Origin header is not a browser: curl, the mobile provider app, and a
+      // server-to-server partner call all arrive without one, and the bearer token is what
+      // authenticates them.
+      if (origin === undefined || allowedSocketOrigins().includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
+    credentials: true,
+  });
+
+  // The socket gateway authenticates every connection itself, in `handleConnection`, with the same
+  // token and identity store the REST guard uses (ADR-0007): a connection without one is dropped
+  // before it can join any room at all.
+
+  const port = env.PORT;
   await app.listen(port);
 
   logger.log(`RoadHelp DZ API listening on ${env.API_PUBLIC_URL}`);

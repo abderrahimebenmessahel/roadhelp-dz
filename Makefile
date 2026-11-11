@@ -65,8 +65,8 @@ db-reset: ## Drop, recreate, migrate and seed
 simulate: ## Run the fake-provider simulator (Phase 2 target: 200 providers, 500 requests)
 	pnpm simulate
 
-maps: ## Download the Geofabrik Algeria extract, build PMTiles and the OSRM graph
-	pnpm maps:download && pnpm maps:tiles && pnpm maps:osrm
+maps: ## Download the Geofabrik extract clipped to the launch region, build the OSRM graph
+	pnpm maps:download && pnpm maps:osrm
 
 openapi: ## Regenerate the OpenAPI spec from the code and check for drift
 	pnpm run openapi:check

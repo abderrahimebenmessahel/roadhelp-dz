@@ -1,15 +1,27 @@
 /**
- * The Phase 2 acceptance profile: the simulator moves 200 providers and 500 requests without any
- * double acceptance.
+ * The Phase 2 acceptance profile: the simulator moves 200 providers and 500 requests through the
+ * REAL dispatch path, with no double acceptance and no lost offers.
  *
- * This drives the real `AcceptanceService` against a real PostgreSQL — the same code the API route
- * calls — with the plan the worker's simulator produces. A provider winning twice, or two providers
- * winning the same request, fails this test.
+ * "Real path" means the round is run by `DispatchService.runRound` — the PostGIS candidate query, the
+ * routing (through a fixed adapter, so the profile needs no network), the fairness ranking and the
+ * offer inserts — and the race is `AcceptanceService.attempt` on two DIFFERENT offers of the same
+ * request. An earlier version inserted the offers by hand and raced two attempts on the SAME offer,
+ * which meant the second provider could never win: the test passed by construction and proved nothing
+ * (found by review).
+ *
+ * The load: 200 providers with distinct positions inside the launch region, 500 requests, and a race
+ * per request. A provider winning twice, two providers winning one request, or a request left with
+ * no offer at all, fails this test.
  */
 
 import { describe, expect, it } from "vitest";
 import pg from "pg";
-import { AcceptanceService } from "../src/dispatch/acceptance.service.js";
+import {
+  AcceptanceService,
+  DispatchService,
+  FixedRouting,
+  RequestStateMachine,
+} from "@roadhelp/dispatch";
 /**
  * The worker's built output, through its declared exports — not its TypeScript source, which would
  * cross this package's rootDir and pull the worker's spec files into the api's program.
@@ -21,8 +33,15 @@ import { startTestDatabase } from "./postgis-container.js";
 const PROVIDERS = 200;
 const REQUESTS = 500;
 
+/** The routing adapter: a fixed 4 200 m / 420 s, so ranking is deterministic and needs no network. */
+const TEST_ROUTING = new FixedRouting({
+  distanceMeters: 4_200,
+  durationSeconds: 420,
+  source: "osrm",
+});
+
 describe("the Phase 2 acceptance profile", () => {
-  it("moves 200 providers and 500 requests with no double acceptance", async () => {
+  it("moves 200 providers and 500 requests with no double acceptance and no lost offer", async () => {
     const db = await startTestDatabase();
     try {
       // The whole simulation comes from one plan call, so the providers and requests agree.
@@ -49,6 +68,14 @@ describe("the Phase 2 acceptance profile", () => {
       const tariffId = String(
         (await db.client.query("SELECT id FROM tariffs ORDER BY version LIMIT 1")).rows[0]?.["id"],
       );
+
+      // The vehicle classes the requests will use. A provider's capability names a class as well as a
+      // service (migration 004), so a request only matches providers who declared BOTH: seeding every
+      // provider for every class would make the class filter meaningless, and seeding them for one
+      // would leave most requests with nobody to call.
+      const classesUsed: readonly string[] = [
+        ...new Set(plan.requests.map((simulated) => simulated.vehicleClass)),
+      ];
 
       // Load the simulator's providers, each with a distinct phone number.
       const providerIds: string[] = [];
@@ -82,35 +109,49 @@ describe("the Phase 2 acceptance profile", () => {
         ).rows[0]?.["id"] as string;
         providerIds.push(providerId);
 
+        // Each provider declares three of the classes in play, rotating by index, so every request
+        // class is served by roughly a third of the fleet and no provider serves all of them.
         for (const service of seeded.services) {
-          await db.client.query(
-            `INSERT INTO provider_capabilities (provider_id, service_type, vehicle_class)
-             VALUES ($1, $2, 'POIDS_LOURD')
-             ON CONFLICT (provider_id, service_type, vehicle_class) DO NOTHING`,
-            [providerId, service],
-          );
+          for (const offset of [0, 1, 2]) {
+            const vehicleClass = classesUsed[(index + offset) % classesUsed.length];
+            if (vehicleClass === undefined) continue;
+            await db.client.query(
+              `INSERT INTO provider_capabilities (provider_id, service_type, vehicle_class)
+               VALUES ($1, $2, $3)
+               ON CONFLICT (provider_id, service_type, vehicle_class) DO NOTHING`,
+              [providerId, service, vehicleClass],
+            );
+          }
         }
       }
 
-      // Only online providers can hold offers.
-      const online = plan.providers
-        .map((provider, index) => (provider.online ? providerIds[index] : null))
-        .filter((id): id is string => id !== null);
-      expect(online.length).toBeGreaterThan(0);
+      // The pool is this test's, so it is this test's to close: a pool left open past the container's
+      // stop is a socket that dies with the container, and node-postgres reports that as an unhandled
+      // `error` event — which vitest then counts against whichever suite happened to be running.
+      const pool = new pg.Pool({ connectionString: db.connectionString });
+      const state = new RequestStateMachine(pool);
+      const dispatch = new DispatchService(pool, TEST_ROUTING, state, {
+        maxRounds: 1,
+        batchSize: 3,
+        offerTimeoutSeconds: 300,
+        searchRadiusMeters: 50_000,
+        candidateLimit: 20,
+      });
+      const service = new AcceptanceService(pool, state);
 
-      const service = new AcceptanceService(new pg.Pool({ connectionString: db.connectionString }));
       let doubleAcceptance = 0;
       let fulfilled = 0;
+      let lostOffers = 0;
 
       for (const [index, simulated] of plan.requests.entries()) {
         const requestId = (
           await db.client.query(
             `INSERT INTO service_requests (
                request_key, customer_id, problem_type, vehicle_class, pickup,
-               status, price_snapshot, tariff_version_id, offered_providers
+               status, price_snapshot, tariff_version_id
              ) VALUES ($1, $2, $3, $4,
                ST_SetSRID(ST_MakePoint($5, $6), 4326)::geography,
-               'DRAFT', '{"totalMinor":124500}', $7, $8)
+               'DRAFT', '{"totalMinor":124500}', $7)
              RETURNING id`,
             [
               `sim-req-${String(index + 1).padStart(4, "0")}`,
@@ -120,49 +161,45 @@ describe("the Phase 2 acceptance profile", () => {
               simulated.pickup.lng,
               simulated.pickup.lat,
               tariffId,
-              online.slice(0, 3),
             ],
           )
         ).rows[0]?.["id"] as string;
 
-        for (const status of ["PENDING_PRICING", "AWAITING_CONFIRMATION", "SEARCHING", "OFFERED"]) {
+        for (const status of ["PENDING_PRICING", "AWAITING_CONFIRMATION", "SEARCHING"]) {
           await db.client.query("UPDATE service_requests SET status = $1 WHERE id = $2", [
             status,
             requestId,
           ]);
         }
 
-        const batch = online.slice(0, 3);
-        const [first, second] = batch;
-        if (first === undefined || second === undefined) {
-          throw new Error("the acceptance race needs two online providers");
-        }
-        const offerId = (
-          await db.client.query(
-            `INSERT INTO offers (request_id, provider_id, rank, status, expires_at)
-             VALUES ($1, $2, 1, 'OFFERED', now() + interval '5 minutes')
-             RETURNING id`,
-            [requestId, first],
-          )
-        ).rows[0]?.["id"] as string;
-        const siblingOfferId = (
-          await db.client.query(
-            `INSERT INTO offers (request_id, provider_id, rank, status, expires_at)
-             VALUES ($1, $2, 2, 'OFFERED', now() + interval '5 minutes')
-             RETURNING id`,
-            [requestId, second],
-          )
-        ).rows[0]?.["id"] as string;
+        // The REAL dispatch round: PostGIS candidates -> routing -> fairness -> offers.
+        const round = await dispatch.runRound({ requestId, actor: "SYSTEM" });
 
-        // Two providers race on the same offer: exactly one may win.
+        if (round.offers.length === 0) {
+          lostOffers += 1;
+          continue;
+        }
+
+        // Two providers race on two DIFFERENT offers of the same request: exactly one may win, and
+        // this is the race the transaction's lock ordering exists for.
+        const first = round.offers[0];
+        const second = round.offers[1];
+        if (first === undefined || second === undefined) {
+          throw new Error("the acceptance race needs two offers on the request");
+        }
+
         const [a, b] = await Promise.all([
-          service.attempt(offerId, first, "PROVIDER"),
-          service.attempt(offerId, second, "PROVIDER"),
+          service.attempt(first.offerId, first.providerId, "PROVIDER"),
+          service.attempt(second.offerId, second.providerId, "PROVIDER"),
         ]);
 
         const winners = [a, b].filter((outcome) => outcome.won);
         if (winners.length > 1) doubleAcceptance += 1;
         if (winners.length === 1) fulfilled += 1;
+        // The loser must be TOLD it lost, never shown a deadlock error.
+        for (const loser of [a, b].filter((outcome) => !outcome.won)) {
+          expect(loser.reason).toBeDefined();
+        }
 
         // And the database constraint agrees for every request.
         const accepted = await db.client.query(
@@ -170,16 +207,41 @@ describe("the Phase 2 acceptance profile", () => {
           [requestId],
         );
         expect(Number(accepted.rows[0]?.["n"])).toBeLessThanOrEqual(1);
-        void siblingOfferId;
+
+        // Release the providers so the next round is not blocked by a held one: a real provider
+        // finishes a job and goes back on the market, and the profile must not silently exhaust the
+        // 200 providers over 500 requests by leaving one ACCEPTED offer behind per request.
+        if (winners.length === 1) {
+          await db.client.query(
+            `UPDATE offers SET status = 'CANCELLED' WHERE request_id = $1 AND status = 'OFFERED'`,
+            [requestId],
+          );
+          await db.client.query(
+            `UPDATE offers SET status = 'CANCELLED' WHERE request_id = $1 AND status = 'ACCEPTED'`,
+            [requestId],
+          );
+        }
       }
 
+      // No double acceptance, no lost offer: every request got offers and exactly one winner.
       expect(doubleAcceptance).toBe(0);
       expect(fulfilled).toBe(REQUESTS);
+      expect(lostOffers).toBe(0);
 
       const total = await db.client.query("SELECT count(*)::int AS n FROM service_requests");
       expect(Number(total.rows[0]?.["n"])).toBe(REQUESTS);
+
+      // Every request ended with exactly one accepted offer: the invariant ADR-0015 makes a database
+      // fact, checked across the whole 500-request profile rather than one row.
+      const acceptedPerRequest = await db.client.query(
+        `SELECT count(*)::int AS n FROM (
+           SELECT request_id FROM offers WHERE status = 'ACCEPTED' GROUP BY request_id HAVING count(*) > 1
+         ) doubled`,
+      );
+      expect(Number(acceptedPerRequest.rows[0]?.["n"])).toBe(0);
+      await pool.end();
     } finally {
       await db.stop();
     }
-  }, 600_000);
+  }, 900_000);
 });

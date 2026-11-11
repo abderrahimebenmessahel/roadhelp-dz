@@ -1,3 +1,4 @@
+import { readCaller } from "../audit/caller.decorator.js";
 import { describe, expect, it } from "vitest";
 import { Controller, Get, type ExecutionContext } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
@@ -287,7 +288,11 @@ describe("AuthGuard", () => {
     const request = bearerRequest(token);
 
     await expect(guard.canActivate(contextFor("providerOnly", request))).resolves.toBe(true);
-    expect(request.user).toEqual({ id: provider.id, role: "PROVIDER", locale: "ar" });
+    expect(request.user).toEqual({ userId: provider.id, role: "PROVIDER", locale: "ar" });
+
+    // The regression this file exists for: `@CurrentCaller()` reads what `readCaller` can read. A
+    // principal shaped `{ id, role }` made every authenticated write return 401 unauthenticated.
+    expect(readCaller(request.user)).toEqual({ userId: provider.id, role: "PROVIDER" });
   });
 
   it("a route with no @Roles accepts any authenticated role", async () => {

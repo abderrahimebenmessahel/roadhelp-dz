@@ -37,9 +37,17 @@ export const ROLES_KEY = "roadhelp:roles";
 /** Metadata key for a route that needs no authentication (`@Public`). */
 export const PUBLIC_KEY = "roadhelp:public";
 
-/** The principal the guard attaches to `request.user`. */
+/**
+ * The principal the guard attaches to `request.user`.
+ *
+ * The field is `userId`, not `id`, and that is a bug fix rather than a preference: `readCaller`
+ * (`apps/api/src/audit/caller.decorator.ts`) reads `userId`, so a principal shaped `{ id, role }` was
+ * invisible to every `@CurrentCaller()` route — an authenticated request was answered
+ * `401 unauthenticated` while the guard had succeeded. The regression test in `auth.guard.spec.ts`
+ * asserts the two shapes agree.
+ */
 export interface AuthenticatedUser {
-  readonly id: string;
+  readonly userId: string;
   readonly role: UserRole;
   readonly locale: Locale;
 }
@@ -108,7 +116,7 @@ export class AuthGuard implements CanActivate {
     }
 
     const principal: AuthenticatedUser = {
-      id: user.id,
+      userId: user.id,
       role: parseUserRole(user.role),
       locale: parseLocale(user.locale),
     };

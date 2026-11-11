@@ -50,7 +50,6 @@ simulate:
 
 maps:
     pnpm maps:download
-    pnpm maps:tiles
     pnpm maps:osrm
 
 openapi:

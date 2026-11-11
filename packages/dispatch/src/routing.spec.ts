@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   FixedRouting,
   OsrmRouting,
@@ -6,7 +6,7 @@ import {
   StraightLineRouting,
   straightLine,
   type RouteResult,
-} from "./routing.service.js";
+} from "./routing.js";
 
 const SETIF = { lat: 36.19, lng: 5.41 };
 const BBA = { lat: 36.07, lng: 4.76 };
@@ -188,5 +188,130 @@ describe("FixedRouting", () => {
     // A fixed route ignores its input on purpose, so two different inputs give the same answer.
     expect(await routing.route({ from: SETIF, to: BBA })).toEqual(fixed);
     expect(await routing.route({ from: BBA, to: SETIF })).toEqual(fixed);
+  });
+});
+
+describe("the route cache", () => {
+  const payload = { code: "Ok", routes: [{ distance: 71475.6, duration: 3220.7 }] };
+
+  it("answers a repeated coordinate pair from the cache, without calling OSRM twice", async () => {
+    const { fetchImpl, count } = recordingFetch(payload);
+    const routing = new OsrmRouting({
+      baseUrl: "http://osrm:5000",
+      fetchImpl,
+      cacheTtlSeconds: 60,
+    });
+
+    const first = await routing.route({ from: SETIF, to: BBA });
+    const second = await routing.route({ from: SETIF, to: BBA });
+
+    expect(second).toEqual(first);
+    expect(count()).toBe(1);
+  });
+
+  it("shares one entry between coordinates that differ by centimetres", async () => {
+    const { fetchImpl, count } = recordingFetch(payload);
+    const routing = new OsrmRouting({
+      baseUrl: "http://osrm:5000",
+      fetchImpl,
+      cacheTtlSeconds: 60,
+    });
+
+    await routing.route({ from: SETIF, to: BBA });
+    await routing.route({ from: { lat: 36.19000001, lng: 5.41000001 }, to: BBA });
+
+    expect(count()).toBe(1);
+  });
+
+  it("does not share an entry between genuinely different destinations", async () => {
+    const { fetchImpl, count } = recordingFetch(payload);
+    const routing = new OsrmRouting({
+      baseUrl: "http://osrm:5000",
+      fetchImpl,
+      cacheTtlSeconds: 60,
+    });
+
+    await routing.route({ from: SETIF, to: BBA });
+    await routing.route({ from: SETIF, to: { lat: 36.75, lng: 3.06 } });
+
+    expect(count()).toBe(2);
+  });
+
+  it("asks OSRM again once the entry has expired", async () => {
+    const { fetchImpl, count } = recordingFetch(payload);
+    // A zero TTL is what "expired" looks like from the outside, without waiting for a clock.
+    const routing = new OsrmRouting({ baseUrl: "http://osrm:5000", fetchImpl, cacheTtlSeconds: 0 });
+
+    await routing.route({ from: SETIF, to: BBA });
+    await routing.route({ from: SETIF, to: BBA });
+
+    expect(count()).toBe(2);
+  });
+
+  it("caches by default when no TTL is configured", async () => {
+    const { fetchImpl, count } = recordingFetch(payload);
+    // No cacheTtlSeconds: the constructor's own default applies, so dispatch still benefits from the
+    // cache without having to configure it.
+    const routing = new OsrmRouting({ baseUrl: "http://osrm:5000", fetchImpl });
+
+    await routing.route({ from: SETIF, to: BBA });
+    await routing.route({ from: SETIF, to: BBA });
+
+    expect(count()).toBe(1);
+  });
+
+  it("uses the platform fetch when no implementation is injected", async () => {
+    // Production never injects a fetch: the constructor's default is the real global one, and a
+    // deployment where that default is broken must fail here rather than at the first dispatch.
+    const { fetchImpl, count } = recordingFetch(payload);
+    vi.stubGlobal("fetch", fetchImpl);
+    try {
+      const routing = new OsrmRouting({ baseUrl: "http://osrm:5000", cacheTtlSeconds: 60 });
+      const result = await routing.route({ from: SETIF, to: BBA });
+      expect(result.source).toBe("osrm");
+      expect(count()).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("drops an entry that has expired since it was stored", async () => {
+    const { fetchImpl, count } = recordingFetch(payload);
+    const routing = new OsrmRouting({
+      baseUrl: "http://osrm:5000",
+      fetchImpl,
+      cacheTtlSeconds: 60,
+    });
+
+    await routing.route({ from: SETIF, to: BBA });
+    // A clock jump rather than a wait: the entry's TTL is compared against the wall clock, so moving
+    // the clock past it is exactly what a slow process experiences.
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.now() + 61_000);
+    try {
+      await routing.route({ from: SETIF, to: BBA });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(count()).toBe(2);
+  });
+
+  it("evicts the oldest entry instead of growing without bound", async () => {
+    const { fetchImpl, count } = recordingFetch(payload);
+    const routing = new OsrmRouting({
+      baseUrl: "http://osrm:5000",
+      fetchImpl,
+      cacheTtlSeconds: 60,
+      cacheMaxEntries: 2,
+    });
+
+    await routing.route({ from: SETIF, to: BBA });
+    await routing.route({ from: SETIF, to: { lat: 36.75, lng: 3.06 } });
+    await routing.route({ from: SETIF, to: { lat: 35.7, lng: 4.54 } });
+    // The first entry is gone, so asking for it again reaches OSRM.
+    await routing.route({ from: SETIF, to: BBA });
+
+    expect(count()).toBe(4);
   });
 });

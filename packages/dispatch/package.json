@@ -1,0 +1,39 @@
+{
+  "name": "@roadhelp/dispatch",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "RoadHelp DZ dispatch engine: PostGIS nearest-eligible-provider search, offers with timeouts and fairness, re-dispatch, idempotent request creation, and the guarded acceptance that makes double-acceptance a database fact (ADR-0015). Framework-free so the API and the worker run the same code rather than two copies that drift.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "clean": "rm -rf dist",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src --max-warnings 0",
+    "test:unit": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@roadhelp/shared": "workspace:*",
+    "pg": "8.13.1",
+    "zod": "3.23.8"
+  },
+  "devDependencies": {
+    "@roadhelp/config": "workspace:*",
+    "@types/node": "22.7.5",
+    "@types/pg": "8.11.10",
+    "typescript": "5.6.3",
+    "vitest": "2.1.3"
+  }
+}

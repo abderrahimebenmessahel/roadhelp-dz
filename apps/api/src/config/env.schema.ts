@@ -82,6 +82,11 @@ export const envSchema = z.object({
 
   RATE_LIMIT_GLOBAL_RPM: z.coerce.number().int().positive().default(600),
 
+  // The web origins allowed to talk to this deployment, for both the REST API and the socket gateway
+  // (apps/api/src/config/cors.ts is the single definition; a deployment adds its own here). The local
+  // dev apps are always allowed, so `docker compose up` needs nothing extra.
+  CORS_ORIGINS: z.string().default(""),
+
   // ── Authentication (ADR-0007: OTP login, short-lived JWTs, rotating refresh tokens) ───────────
   // The signing key is env-only and rotatable: a compromise is handled by bumping TOKEN_VERSION,
   // which invalidates every issued access token at once (docs/SECURITY.md §3, Elevation of

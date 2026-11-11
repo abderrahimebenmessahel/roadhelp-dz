@@ -11,11 +11,14 @@
  *
  *  1. `serve()` used to return as soon as the application context was created. Nest's context opens
  *     handles only if something inside it does, so the worker exited 0 within a second of starting
- *     and Docker restarted it forever — a "healthy looking" restart loop. It now holds a ref'd timer
- *     until a signal arrives.
+ *     and Docker restarted it forever — a "healthy looking" restart loop. In Phase 2 the BullMQ
+ *     workers opened by `QueueRegistry.onModuleInit` hold the connections that do this job, so the
+ *     keep-alive timer is gone: a fake handle keeping the process alive is exactly the illusion
+ *     AGENTS.md §2.2 bans.
  *  2. A `process.on(...)` listener does NOT keep Node alive: only a ref'd handle does. Awaiting a
  *     promise resolved by a signal handler is not enough on its own, so the signal handler also
- *     clears the keep-alive timer that is doing the holding.
+ *     resolves the promise that `serve()` is awaiting — which is now the ONLY thing holding the
+ *     event loop open once the workers are closed.
  *  3. The startup banner used Nest's Logger, which buffers until the app is ready and drops the buffer
  *     when the process ends first. It is written directly, so an operator always sees it.
  */
@@ -36,17 +39,12 @@ async function serve(): Promise<void> {
 
   process.stdout.write("roadhelp-worker: started\n");
   logger.log(
-    "Queues are declared in src/jobs/job-names.ts; the processors that serve them are fail-loud " +
-      "placeholders until their phase lands (AGENTS.md §2.2).",
+    "Serving the dispatch and offer-expiry queues (ROADMAP Phase 2); the retention, webhook and " +
+      "heatmap queues stay idle until their phase lands.",
   );
-
-  // Phase 2 replaces this with real BullMQ workers, whose open connections do this job. Until then a
-  // ref'd timer is what keeps the event loop — and therefore the container — alive.
-  const keepAlive = setInterval(() => undefined, 60_000);
 
   await new Promise<void>((resolve) => {
     const shutdown = (signal: string): void => {
-      clearInterval(keepAlive);
       process.stdout.write(`roadhelp-worker: received ${signal}, shutting down\n`);
       resolve();
     };
