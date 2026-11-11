@@ -217,24 +217,24 @@ These belong to the owner. The register records the absence of an answer on purp
   carrying `ref=A1`, and `packages/shared/src/region.ts` carries the result as configuration
   (`areas` plus the corridor's `bounds`). `regionBoundingBox` unions them and applies the margin
   once, and reports its provenance so a caller can tell real geometry from an approximation.
-  *If wrong* (the derivation is re-run and produces different numbers): re-run the script with
+  _If wrong_ (the derivation is re-run and produces different numbers): re-run the script with
   `--write`, update `DEFAULT_LAUNCH_REGION.areas`, and re-run `pnpm maps:download && pnpm maps:osrm`
   — the extract, the graph, the simulator and the tests all read the one function.
 - **A31 — The `provider_not_verified` error code is engineering's, not the API design's.**
   `docs/API-DESIGN.md` §2 names a `provider_not_verified` gate but no error code existed for it, so one
   was added to `packages/shared`'s `ERROR_CODES` and mapped to 403 in the problem-details filter.
-  *If wrong*: the code is removed and the route answers `forbidden`, which loses the client's ability to
+  _If wrong_: the code is removed and the route answers `forbidden`, which loses the client's ability to
   tell "not signed in" from "not verified".
 - **A32 — The dispatch profile's providers are re-seeded per run, not persisted.**
   The 200 providers and 500 requests of the acceptance profile are inserted into a Testcontainers
-  database by the test itself and dropped with the container. A run against the *seeded* development
-  database is not what this phase proves. *If wrong*: the profile is re-pointed at `pnpm db:seed` data
+  database by the test itself and dropped with the container. A run against the _seeded_ development
+  database is not what this phase proves. _If wrong_: the profile is re-pointed at `pnpm db:seed` data
   and its numbers change.
 - **A33 — The simulator publishes positions at three decimals, matching the API's idle precision.**
   The simulator used to coarsen to two decimals (~1.1 km) against a comment citing a retention rule
   `docs/DATA-MODEL.md` does not state, while `apps/api/src/realtime/position.ingest.ts` stores three
   decimals (~110 m) for an idle provider. The simulator now mirrors the platform.
-  *If wrong*: the platform's rule is the single source, and the simulator follows it; if the platform
+  _If wrong_: the platform's rule is the single source, and the simulator follows it; if the platform
   changes, both change together.
 
 ## Phase 1 additions

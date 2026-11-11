@@ -22,7 +22,7 @@ volumes:
   prometheus-data:
   grafana-data:
   osrm-data:
-  tiles-data:
+  nominatim-data:
 
 networks:
   roadhelp:
@@ -233,7 +233,7 @@ services:
       PBF_PATH: /nominatim/data/algeria.osm.pbf
       NOMINATIM_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
     volumes:
-      - tiles-data:/nominatim/data
+      - nominatim-data:/nominatim/data
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
@@ -253,22 +253,42 @@ services:
   #
   # Behind the "maps" profile for the same reason as osrm and nominatim: the map pipeline is Phase 2
   # (backlog B-03), and Phase 1 needs no routing, no tiles and no geocoding.
+  # Self-hosted vector tiles for the launch region (ADR-0011).
+  #
+  # The archive is built by scripts/maps/build-pmtiles.mjs from the same bbox-clipped extract as the
+  # OSRM graph, and verified by scripts/maps/verify-pmtiles.mjs (which reads it back through the
+  # `pmtiles` library's own API). This service only serves it: a static file, byte-range requests.
+  # Never the public OSM tile servers (AGENTS.md §4).
+  #
+  # The bind mount is relative, like the osrm service's, because the project directory is pinned to
+  # the repository root by `--project-directory`: a relative `volumes:` entry resolves against it.
   tileserver:
     image: nginx:1.27-alpine
     container_name: roadhelp-tileserver
     restart: unless-stopped
     profiles: ["maps"]
-    command: ["/bin/sh", "-c", "sleep infinity"]
+    command: ["nginx", "-g", "daemon off;"]
     volumes:
-      - tiles-data:/data
+      - ./data/maps/tiles:/data/tiles:ro
+      - ./compose/nginx/tiles.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
       - "127.0.0.1:8081:80"
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/tiles/algeria.json"]
+      # One byte, with an explicit Range header: that is what the PMTiles protocol sends, and a
+      # healthcheck that does not prove range support proves nothing about the map.
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - --header
+        - "Range: bytes=0-0"
+        - http://127.0.0.1/tiles/region.pmtiles
       interval: 15s
       timeout: 5s
       retries: 8
-      start_period: 3600s
+      start_period: 10s
     networks: [roadhelp]
     logging: *default-logging
 

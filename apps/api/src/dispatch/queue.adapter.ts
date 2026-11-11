@@ -11,7 +11,7 @@
  * dispatching — the exact quiet wrongness AGENTS.md §2.2 bans.
  */
 
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, type OnModuleDestroy } from "@nestjs/common";
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
 import {
@@ -27,7 +27,7 @@ export interface BullMqDispatchQueueOptions {
 }
 
 @Injectable()
-export class BullMqDispatchQueue implements DispatchQueuePort {
+export class BullMqDispatchQueue implements DispatchQueuePort, OnModuleDestroy {
   private readonly logger = new Logger(BullMqDispatchQueue.name);
   private readonly connection: Redis;
   private readonly dispatchQueue: Queue;
@@ -90,5 +90,28 @@ export class BullMqDispatchQueue implements DispatchQueuePort {
     await this.dispatchQueue.close();
     await this.expiryQueue.close();
     this.connection.disconnect();
+  }
+
+  /**
+   * Close the producer when the module is destroyed.
+   *
+   * Without this, an API that shuts down (a container stop, a test's `app.close()`) leaves the BullMQ
+   * queues and their Redis client alive: ioredis reconnects, the socket is refused, it retries, and
+   * every retry logs a ECONNREFUSED and a MaxRetriesPerRequestError. The health integration suite
+   * printed ~120 lines of that per run — noise that looked like a broken dependency and was actually
+   * a teardown that never happened.
+   *
+   * The method is ASYNC because Nest awaits it: a fire-and-forget close leaves BullMQ's own blocking
+   * connections mid-handshake, and those surface as errors attributed to whichever test happened to
+   * be running when they landed.
+   */
+  async onModuleDestroy(): Promise<void> {
+    try {
+      await this.close();
+    } catch (error) {
+      this.logger.warn(
+        `the dispatch queue did not close cleanly: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 }

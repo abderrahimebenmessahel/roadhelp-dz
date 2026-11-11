@@ -51,6 +51,7 @@ simulate:
 maps:
     pnpm maps:download
     pnpm maps:osrm
+    pnpm maps:tiles
 
 openapi:
     pnpm run openapi:check
