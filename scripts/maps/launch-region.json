@@ -1,0 +1,37 @@
+{
+  "source": "Geofabrik algeria-latest.osm.pbf — wilaya relations tagged ISO3166-2, A1 ways tagged highway=motorway + ref=A1",
+  "derivedAt": "2026-11-11",
+  "wilayaBoxes": {
+    "DZ-19": {
+      "minLng": 4.728285,
+      "minLat": 35.615082,
+      "maxLng": 6.026243,
+      "maxLat": 36.596292,
+      "vertices": 8648,
+      "name": "Setif"
+    },
+    "DZ-34": {
+      "minLng": 4.069475,
+      "minLat": 35.761104,
+      "maxLng": 5.197159,
+      "maxLat": 36.431038,
+      "vertices": 4243,
+      "name": "Bordj Bou Arreridj"
+    }
+  },
+  "corridor": {
+    "minLng": 4.010044,
+    "minLat": 36.044051,
+    "maxLng": 6.076551,
+    "maxLat": 36.653902,
+    "vertices": 6220,
+    "elementsInStrip": 606,
+    "elementsTotal": 4099
+  },
+  "union": {
+    "minLng": 4.069475,
+    "minLat": 35.615082,
+    "maxLng": 6.026243,
+    "maxLat": 36.596292
+  }
+}

@@ -145,20 +145,53 @@ export interface BoundingBox {
   readonly maxLng: number;
 }
 
+/**
+ * The real extent of one administrative area, derived from OSM boundary geometry.
+ *
+ * A `Wilaya.center` is an approximation for search seeding; this is the area's actual boundary, and
+ * it exists because the centre-based box covered two discs around two cities while calling itself
+ * "the Sétif and Bordj Bou Arreridj wilayas" (assumption A30, closed 2026-11-11).
+ */
+export interface AreaBounds extends BoundingBox {
+  /** The identifier that selected the boundary: ISO3166-2 for Algerian wilayas (DZ-19, DZ-34). */
+  readonly code: string;
+  /** Where the numbers came from and when, so they are auditable rather than magic. */
+  readonly source: string;
+}
+
+/** A named corridor the region covers, with its derived geometry when there is one. */
+export interface RegionCorridor {
+  readonly id: string;
+  readonly nameAr: string;
+  readonly nameFr: string;
+  /**
+   * The real extent of the corridor SEGMENT this region covers, when derived.
+   *
+   * Present for the A1 because the autoroute runs Algiers to Constantine: without a clipped extent,
+   * "the A1 segment between them" would pull a third of the country into the box.
+   */
+  readonly bounds?: BoundingBox;
+}
+
 /** How a pilot region is defined: a set of wilayas plus a margin around them. */
 export interface LaunchRegion {
   readonly id: string;
   readonly nameAr: string;
   readonly nameFr: string;
   readonly wilayas: readonly string[];
-  /** Extra kilometres of margin around the wilaya centres, so an edge case is not excluded. */
+  /** Extra kilometres of margin around the region, so an edge case is not excluded. */
   readonly marginKm: number;
-  /** Named corridor this region covers, for documentation and demo copy. */
-  readonly corridors: readonly {
-    readonly id: string;
-    readonly nameAr: string;
-    readonly nameFr: string;
-  }[];
+  /**
+   * Real administrative boundaries, keyed by ISO3166-2 code.
+   *
+   * When present these REPLACE the wilaya-centre approximation: the region's box is the union of the
+   * real boundaries (plus the corridors' extents) expanded by `marginKm`. When absent — a region
+   * whose geometry has not been derived yet — the centres are used, and `regionBoundingBox` says so
+   * through `derived: false` so a caller can tell the difference.
+   */
+  readonly areas?: readonly AreaBounds[];
+  /** Named corridors this region covers, for documentation and, when derived, for the box. */
+  readonly corridors: readonly RegionCorridor[];
 }
 
 /**
@@ -166,6 +199,12 @@ export interface LaunchRegion {
  *
  * Only this constant is the pilot's data. Everything downstream reads it, so changing the region is
  * editing this object (or the deployment's `LAUNCH_REGION_*` variables) and nothing else.
+ *
+ * The `areas` and the corridor's `bounds` were derived on 2026-11-11 by
+ * `scripts/maps/wilaya-boxes.sh`, which filters the Geofabrik extract for the relations tagged
+ * ISO3166-2=DZ-19 / DZ-34 (the actual wilaya polygons — a name filter would have to cope with
+ * "Setif" and "Sétif") and for the `highway=motorway` ways carrying `ref=A1`. The numbers below are
+ * what that script printed, and the script re-derives them on demand.
  */
 export const DEFAULT_LAUNCH_REGION: LaunchRegion = {
   id: "setif-bba-a1",
@@ -173,8 +212,38 @@ export const DEFAULT_LAUNCH_REGION: LaunchRegion = {
   nameFr: "Sétif, Bordj Bou Arreridj et l'A1 est-ouest",
   wilayas: ["19", "34"],
   marginKm: 25,
+  areas: [
+    {
+      code: "DZ-19",
+      minLng: 4.728285,
+      minLat: 35.615082,
+      maxLng: 6.026243,
+      maxLat: 36.596292,
+      source:
+        "OSM relation ISO3166-2=DZ-19, Geofabrik algeria-latest.osm.pbf, derived 2026-11-11 by scripts/maps/wilaya-boxes.sh",
+    },
+    {
+      code: "DZ-34",
+      minLng: 4.069475,
+      minLat: 35.761104,
+      maxLng: 5.197159,
+      maxLat: 36.431038,
+      source:
+        "OSM relation ISO3166-2=DZ-34, Geofabrik algeria-latest.osm.pbf, derived 2026-11-11 by scripts/maps/wilaya-boxes.sh",
+    },
+  ],
   corridors: [
-    { id: "a1", nameAr: "الطريق السيار شرق-غرب (A1)", nameFr: "Autoroute Est-Ouest (A1)" },
+    {
+      id: "a1",
+      nameAr: "الطريق السيار شرق-غرب (A1)",
+      nameFr: "Autoroute Est-Ouest (A1)",
+      bounds: {
+        minLng: 4.010044,
+        minLat: 36.044051,
+        maxLng: 6.076551,
+        maxLat: 36.653902,
+      },
+    },
   ],
 };
 
@@ -195,14 +264,22 @@ export function regionWilayas(region: LaunchRegion): readonly Wilaya[] {
 
 const KM_PER_DEGREE_LAT = 111.32;
 
+/** Where the box came from, so a caller can tell real geometry from an approximation. */
+export interface RegionBoxProvenance {
+  readonly box: BoundingBox;
+  /** True when the box is built from real administrative boundaries rather than wilaya centres. */
+  readonly derived: boolean;
+  /** The area codes that contributed, e.g. ["DZ-19", "DZ-34"]. */
+  readonly areas: readonly string[];
+}
+
 /**
- * The bounding box that contains the region plus its margin.
+ * The bounding box that contains the region plus its margin, and where it came from.
  *
  * Used by the map scripts (`pnpm maps:download` clips to this box) and by the simulator, so a
  * country-wide deployment only has to widen `marginKm` or add wilayas.
  */
-export function regionBoundingBox(region: LaunchRegion): BoundingBox {
-  const wilayas = regionWilayas(region);
+export function regionBoundingBoxWithProvenance(region: LaunchRegion): RegionBoxProvenance {
   const latDelta = region.marginKm / KM_PER_DEGREE_LAT;
 
   let minLat = Number.POSITIVE_INFINITY;
@@ -210,21 +287,72 @@ export function regionBoundingBox(region: LaunchRegion): BoundingBox {
   let minLng = Number.POSITIVE_INFINITY;
   let maxLng = Number.NEGATIVE_INFINITY;
 
-  for (const wilaya of wilayas) {
-    minLat = Math.min(minLat, wilaya.center.lat - latDelta);
-    maxLat = Math.max(maxLat, wilaya.center.lat + latDelta);
-    // Longitude degrees shrink towards the poles; this approximation is safe for Algeria's latitudes.
-    const lngDelta = latDelta / Math.max(0.2, Math.cos((wilaya.center.lat * Math.PI) / 180));
-    minLng = Math.min(minLng, wilaya.center.lng - lngDelta);
-    maxLng = Math.max(maxLng, wilaya.center.lng + lngDelta);
+  const areas: string[] = [];
+
+  // The real boundaries, when they have been derived. An `AreaBounds.code` is an ISO3166-2 code
+  // ("DZ-19"), while `region.wilayas` holds the wilaya codes ("19"), so the comparison goes through
+  // one conversion — applying the wilaya→ISO conversion to an already-ISO code silently matched
+  // nothing and fell back to the centres, which is exactly the bug this replaced.
+  const boundaries = (region.areas ?? []).filter((area) =>
+    region.wilayas.includes(wilayaCodeFromIso(area.code)),
+  );
+
+  if (boundaries.length > 0) {
+    for (const area of boundaries) {
+      minLat = Math.min(minLat, area.minLat);
+      maxLat = Math.max(maxLat, area.maxLat);
+      minLng = Math.min(minLng, area.minLng);
+      maxLng = Math.max(maxLng, area.maxLng);
+      areas.push(area.code);
+    }
+    for (const corridor of region.corridors) {
+      if (corridor.bounds === undefined) continue;
+      minLat = Math.min(minLat, corridor.bounds.minLat);
+      maxLat = Math.max(maxLat, corridor.bounds.maxLat);
+      minLng = Math.min(minLng, corridor.bounds.minLng);
+      maxLng = Math.max(maxLng, corridor.bounds.maxLng);
+    }
+  } else {
+    // No derived geometry: the wilaya CENTRES, which cover two discs and call themselves wilayas.
+    // `derived: false` reports the approximation, so nobody mistakes it for a boundary.
+    for (const wilaya of regionWilayas(region)) {
+      minLat = Math.min(minLat, wilaya.center.lat);
+      maxLat = Math.max(maxLat, wilaya.center.lat);
+      minLng = Math.min(minLng, wilaya.center.lng);
+      maxLng = Math.max(maxLng, wilaya.center.lng);
+      areas.push(wilaya.code);
+    }
   }
 
+  // The margin is applied ONCE, here, whichever source was used: the same 25 km of slack around a
+  // real boundary as around a centre. (Applying it in both places doubled it — the box came out
+  // 50 km wide and nobody noticed, because nothing asserted the margin.)
   return {
-    minLat: round6(minLat),
-    minLng: round6(minLng),
-    maxLat: round6(maxLat),
-    maxLng: round6(maxLng),
+    box: {
+      minLat: round6(minLat - latDelta),
+      minLng: round6(minLng - lngDeltaAt(minLat, region.marginKm)),
+      maxLat: round6(maxLat + latDelta),
+      maxLng: round6(maxLng + lngDeltaAt(maxLat, region.marginKm)),
+    },
+    derived: boundaries.length > 0,
+    areas,
   };
+}
+
+/** The bounding box that contains the region plus its margin. */
+export function regionBoundingBox(region: LaunchRegion): BoundingBox {
+  return regionBoundingBoxWithProvenance(region).box;
+}
+
+/** Algeria's wilaya code from its ISO3166-2 code: "DZ-19" → "19". */
+export function wilayaCodeFromIso(iso: string): string {
+  const match = /^DZ-(\d{2})$/.exec(iso);
+  return match?.[1] ?? iso;
+}
+
+/** The longitude degrees `marginKm` of latitude spans at this latitude. */
+function lngDeltaAt(lat: number, marginKm: number): number {
+  return marginKm / KM_PER_DEGREE_LAT / Math.max(0.2, Math.cos((lat * Math.PI) / 180));
 }
 
 function round6(value: number): number {
