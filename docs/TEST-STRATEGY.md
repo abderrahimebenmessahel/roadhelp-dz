@@ -96,6 +96,7 @@ packages/shared/src/request-state-machine.spec.ts
 apps/api/src/dispatch/offer.service.spec.ts        # unit, ports mocked
 apps/api/test/dispatch.integration.spec.ts         # integration, Testcontainers
 apps/api/test/simulator.integration.spec.ts       # the Phase 2 acceptance profile
+apps/api/test/health.integration.spec.ts          # the public routes, with the guard global
 apps/api/test/webhooks.spec.ts
 apps/web-customer/e2e/request-flow.spec.ts         # Playwright
 apps/web-customer/e2e/a11y.spec.ts
