@@ -211,6 +211,41 @@ These belong to the owner. The register records the absence of an answer on purp
 
 ## Phase 2 additions
 
+- **A30 — RESOLVED 2026-11-11: the launch region's box is derived from REAL administrative boundaries.**
+  `scripts/maps/wilaya-boxes.sh` reads the Geofabrik extract for the relations tagged
+  `ISO3166-2=DZ-19` / `DZ-34` (the actual wilaya polygons) and for the `highway=motorway` ways
+  carrying `ref=A1`, and `packages/shared/src/region.ts` carries the result as configuration
+  (`areas` plus the corridor's `bounds`). `regionBoundingBox` unions them and applies the margin
+  once, and reports its provenance so a caller can tell real geometry from an approximation.
+  *If wrong* (the derivation is re-run and produces different numbers): re-run the script with
+  `--write`, update `DEFAULT_LAUNCH_REGION.areas`, and re-run `pnpm maps:download && pnpm maps:osrm`
+  — the extract, the graph, the simulator and the tests all read the one function.
+- **A31 — The `provider_not_verified` error code is engineering's, not the API design's.**
+  `docs/API-DESIGN.md` §2 names a `provider_not_verified` gate but no error code existed for it, so one
+  was added to `packages/shared`'s `ERROR_CODES` and mapped to 403 in the problem-details filter.
+  *If wrong*: the code is removed and the route answers `forbidden`, which loses the client's ability to
+  tell "not signed in" from "not verified".
+- **A32 — The dispatch profile's providers are re-seeded per run, not persisted.**
+  The 200 providers and 500 requests of the acceptance profile are inserted into a Testcontainers
+  database by the test itself and dropped with the container. A run against the *seeded* development
+  database is not what this phase proves. *If wrong*: the profile is re-pointed at `pnpm db:seed` data
+  and its numbers change.
+- **A33 — The simulator publishes positions at three decimals, matching the API's idle precision.**
+  The simulator used to coarsen to two decimals (~1.1 km) against a comment citing a retention rule
+  `docs/DATA-MODEL.md` does not state, while `apps/api/src/realtime/position.ingest.ts` stores three
+  decimals (~110 m) for an idle provider. The simulator now mirrors the platform.
+  *If wrong*: the platform's rule is the single source, and the simulator follows it; if the platform
+  changes, both change together.
+
+## Phase 1 additions
+
+- **A26 — Launch region as configuration.** Sétif (19) and Bordj Bou Arreridj (34) + the A1 corridor, 25 km margin. Owner-decided 2026-11-10. If wrong, `DEFAULT_LAUNCH_REGION` in `packages/shared/src/region.ts` is the single edit; the seed, simulator and tests derive from it.
+- **A27 — The platform is an information/matching intermediary.** Owner-decided 2026-11-10. If wrong, the consequences are legal (licensing, liability, insurance fields) and land in `docs/LEGAL-CHECKLIST.md`, not in code paths.
+- **A28 — Document types are data, not enums.** `document_requirements.document_type` is a text column with a format CHECK so an admin can add one without a migration. Falsified if counsel requires a fixed statutory list.
+- **A29 — Verification runs on the owner's shell, not the engineering shell.** A gate that exits 0 in one shell and not the other is a defect in the gate, not a difference of opinion. The Phase 1 report's `verify:full` claim is now scoped to "from PowerShell on the owner's machine", and the smoke step no longer depends on `bash` or on a single docker probe. If this assumption is wrong — i.e. a shell-specific gate failure is acceptable — the Phase 1 report's section 9 should be rewritten to record that instead.
+
+## Phase 2 additions
+
 - **A30 — The launch region's bounding box is derived from wilaya centres, not from boundaries.**
   `regionBoundingBox` expands each wilaya's _approximate centre_ by `marginKm`. Algeria's wilaya
   boundaries are not present as geometry in this repository (an extract of them is possible but was

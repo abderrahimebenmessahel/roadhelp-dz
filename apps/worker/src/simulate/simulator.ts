@@ -36,6 +36,9 @@ import {
  * anywhere in Algeria is a configuration change (docs/ASSUMPTIONS.md A26). Phase 0 simulated Algiers;
  * Phase 1 simulates Sétif and Bordj Bou Arreridj with a 25 km margin.
  */
+/** The precision a simulated position is published at, matching the API's idle-provider precision. */
+const COARSEN_DECIMALS = 3;
+
 export const SIMULATION_AREA = simulationArea(DEFAULT_LAUNCH_REGION);
 
 export interface SimulatedProvider {
@@ -95,10 +98,21 @@ const CLASS_SERVICES: Readonly<Record<ProviderClass, readonly string[]>> = {
   FUEL_DELIVERY: ["FUEL_DELIVERY"],
 };
 
+/**
+ * A point uniformly inside an area.
+ *
+ * The area is first INSET by the coarsening radius, because the simulator publishes a coarsened
+ * position: a point drawn on the true edge rounds DOWN at 2 decimals and lands outside the region
+ * the plan claims to cover. That is not a rounding curiosity — it is how a simulated provider ends
+ * up in the sea, and the integration test caught it the moment the launch region became the real
+ * wilaya boundaries instead of two small discs.
+ */
 function pointIn(area: typeof SIMULATION_AREA, random: () => number): GeoPoint {
+  const insetLat = 10 ** -COARSEN_DECIMALS / 2;
+  const insetLng = 10 ** -COARSEN_DECIMALS / 2;
   return {
-    lat: area.minLat + random() * (area.maxLat - area.minLat),
-    lng: area.minLng + random() * (area.maxLng - area.minLng),
+    lat: area.minLat + insetLat + random() * (area.maxLat - area.minLat - 2 * insetLat),
+    lng: area.minLng + insetLng + random() * (area.maxLng - area.minLng - 2 * insetLng),
   };
 }
 
@@ -142,7 +156,7 @@ export function planSimulation(options: SimulateOptions = {}): SimulationPlan {
       vehicleClass:
         providerClass === "TOW_TRUCK" ? "POIDS_LOURD" : pick(VEHICLE_CLASSES.slice(0, 5), random),
       // Idle providers are stored coarse, exactly as the retention policy requires in production.
-      coarsePosition: coarsenPoint(pointIn(SIMULATION_AREA, random)),
+      coarsePosition: coarsenPoint(pointIn(SIMULATION_AREA, random), COARSEN_DECIMALS),
       services: CLASS_SERVICES[providerClass],
       // ~70% online: a thin online pool is the interesting case for dispatch, and it is realistic.
       online: random() < 0.7,

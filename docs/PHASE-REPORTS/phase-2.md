@@ -289,8 +289,17 @@ closes the exposure either way).
   green, and `packages/dispatch` and `packages/shared` are gated at 100%.
 - **KL-22**: the map pipeline's OSRM container is **running and healthy**; `nominatim` is still
   unreachable (KL-21, the same registry failure), so geocoding is not verified.
-- New: **KL-29** (the tariff smoke assertion was time-dependent), **KL-30** (no live rate-limit
-  measurement), **KL-31** (MinIO still unreachable, so document storage is memory in development).
+- New: **KL-29** (the dispatch routes' rate-limit budgets have never been measured against a live
+  deployment), **KL-30** (`packages/dispatch` is gated at 100% statements/lines/functions but 98.85%
+  branches), **KL-31** (the `osrm` healthcheck named `curl`, which the image does not carry). MinIO
+  remains **KL-21**/**KL-24**, and the time-dependent tariff assertion was fixed in this phase rather
+  than deferred.
+
+> **Numbering correction.** The first draft of this section listed KL-29 as "the tariff smoke
+> assertion" and KL-31 as "MinIO unreachable". Neither matched `docs/KNOWN-LIMITS.md`, which is the
+> register the phase gate reads. The register is authoritative: KL-29 is the unmeasured rate-limit
+> budget, KL-30 the branch-coverage remainder, KL-31 the osrm healthcheck. This paragraph records the
+> disagreement so a later reader does not have to guess which one is right.
 
 ---
 

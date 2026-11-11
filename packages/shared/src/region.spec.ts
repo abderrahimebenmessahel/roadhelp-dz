@@ -75,7 +75,7 @@ describe("regionBoundingBox", () => {
     // The defect this closes: the centre fallback subtracted its own margin and the return subtracted
     // it again, so a 25 km margin produced a 50 km box. Nothing asserted the margin until this test.
     const marginKm = 25;
-    const centresOnly: LaunchRegion = { ...DEFAULT_LAUNCH_REGION, marginKm, areas: undefined };
+    const centresOnly: LaunchRegion = omitAreas(DEFAULT_LAUNCH_REGION, marginKm);
     const box = regionBoundingBox(centresOnly);
     const spread = box.maxLat - box.minLat;
     // Two centres 0.12° apart, plus 2 × 0.2245° of margin — and not a degree more.
@@ -107,10 +107,7 @@ describe("regionBoundingBox", () => {
     expect(withGeometry.areas).toEqual(["DZ-19", "DZ-34"]);
 
     // A region whose geometry has not been derived falls back to the centres — and SAYS so.
-    const withoutGeometry = regionBoundingBoxWithProvenance({
-      ...DEFAULT_LAUNCH_REGION,
-      areas: undefined,
-    });
+    const withoutGeometry = regionBoundingBoxWithProvenance(omitAreas(DEFAULT_LAUNCH_REGION));
     expect(withoutGeometry.derived).toBe(false);
     expect(withoutGeometry.areas).toEqual(["19", "34"]);
     // The fallback is smaller: that difference is the bug that was fixed.
@@ -187,6 +184,18 @@ describe("regionBoundingBox", () => {
     }
   });
 });
+
+/**
+ * A copy of the region with its derived geometry removed.
+ *
+ * `areas` is optional and `exactOptionalPropertyTypes` forbids assigning `undefined` to an optional
+ * property, so the way to express "no geometry" is to omit the key — which is exactly what this
+ * helper does, and what a deployment configuring a region before the derivation ran looks like.
+ */
+function omitAreas(region: LaunchRegion, marginKm = region.marginKm): LaunchRegion {
+  const { areas: _areas, ...withoutAreas } = region;
+  return { ...withoutAreas, marginKm };
+}
 
 describe("wilayaCodeFromIso", () => {
   it("converts an ISO3166-2 code to the wilaya code", () => {

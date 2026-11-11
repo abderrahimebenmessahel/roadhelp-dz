@@ -42,9 +42,16 @@ describe("planSimulation", () => {
   it("respects the coarse-position storage rule for idle providers", () => {
     const plan = planSimulation({ providers: 40, requests: 10, seed: 11 });
     for (const provider of plan.providers) {
-      // Two decimals is the ~1 km grid the retention policy defines (docs/DATA-MODEL.md §11).
-      expect(provider.coarsePosition.lat).toBe(Math.round(provider.coarsePosition.lat * 100) / 100);
-      expect(provider.coarsePosition.lng).toBe(Math.round(provider.coarsePosition.lng * 100) / 100);
+      // The precision the platform actually stores for an idle provider: IDLE_PRECISION in
+      // apps/api/src/realtime/position.ingest.ts, roughly 110 m. The simulator mirrors the platform
+      // rather than a decimal count of its own — it used to assert two decimals against a comment
+      // citing a rule docs/DATA-MODEL.md does not state, while the API stored three.
+      expect(provider.coarsePosition.lat).toBe(
+        Math.round(provider.coarsePosition.lat * 1000) / 1000,
+      );
+      expect(provider.coarsePosition.lng).toBe(
+        Math.round(provider.coarsePosition.lng * 1000) / 1000,
+      );
     }
   });
 

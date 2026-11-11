@@ -40,23 +40,36 @@ echo "building the OSRM graph with profile=${PROFILE} (this takes a few minutes)
 # script directory of the profile), so copying just the .lua loses the whole lib/ tree next to it and
 # osrm-extract dies with "module 'lib/set' not found". That was a real failure; this comment is why
 # the profile is not "tidied" into a subdirectory.
-docker run --rm -v "$HOST_DATA_DIR:/data" "$OSRM_IMAGE" bash -c "
-  set -euo pipefail
-  WORKDIR=/data/car
-  mkdir -p \$WORKDIR
-  cd \$WORKDIR
-  osrm-extract -p /opt/${PROFILE} /data/region.osm.pbf
-  osrm-partition /data/region.osrm
-  osrm-customize /data/region.osrm
-  # osrm-contract is REQUIRED, not optional: without it osrm-routed aborts with
-  # "Could not find any metrics for CH in the data" and the whole map pipeline silently produces a
-  # graph that cannot answer a route. This line is here because omitting it cost a debugging cycle.
-  osrm-contract /data/region.osrm
-  echo '--- graph files ---'
-  ls -la /data/region.osrm | head -3
-  du -sh /data/region.osrm*
-"
+# A quoted heredoc, NOT `bash -c "..."` with escaped dollar signs.
+#
+# This is a bug fix, not a style choice. The inner script used to be passed as a double-quoted
+# `bash -c` string, and the comment inside it explaining why osrm-contract is required contained
+# double quotes of its own — which terminated the outer string. Everything after that comment
+# silently vanished from the inner script, INCLUDING osrm-contract, and the container still exited 0.
+# The result was a graph without contraction metrics, so osrm-routed aborted with "Could not find any
+# metrics for CH in the data" while `pnpm maps:osrm` reported success. A comment must never be able to
+# delete the step it explains.
+export OSRM_PROFILE="${PROFILE:-car.lua}"
+docker run --rm -i -e OSRM_PROFILE -v "$HOST_DATA_DIR:/data" "$OSRM_IMAGE" bash -s <<'INNER'
+set -euo pipefail
+osrm-extract -p "/opt/${OSRM_PROFILE}" /data/region.osm.pbf
+osrm-partition /data/region.osrm
+osrm-customize /data/region.osrm
+# osrm-contract is REQUIRED, not optional: without it osrm-routed aborts with
+#   Could not find any metrics for CH in the data
+# and the whole map pipeline silently produces a graph that cannot answer a route.
+osrm-contract /data/region.osrm
+echo '--- contracted graph files ---'
+ls -la /data/region.osrm /data/region.osrm.hsgr
+du -sh /data/region.osrm*
+INNER
 
-echo "done: data/maps/car/region.osrm"
+if [ ! -f "$DATA_DIR/region.osrm.hsgr" ]; then
+  echo "the build produced no contraction metrics: $DATA_DIR/region.osrm.hsgr is missing" >&2
+  echo "osrm-routed cannot serve a graph without them (it aborts with 'Could not find any metrics for CH')" >&2
+  exit 1
+fi
+
+echo "done: data/maps/region.osrm (with .hsgr contraction metrics)"
 echo "start the map services with:"
 echo "  docker compose --project-directory . -f compose/docker-compose.yml --env-file .env --profile maps up -d"
