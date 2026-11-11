@@ -102,18 +102,18 @@ structural check and the secret scan).
 
 ```
 $ pnpm --filter @roadhelp/api run test:integration
- ✓ test/auth.integration.spec.ts  (11 tests)
- ✓ test/directory.integration.spec.ts  (13 tests)
- ✓ test/providers.integration.spec.ts  (9 tests)
- ✓ test/dispatch.integration.spec.ts  (9 tests)
- ✓ test/health.integration.spec.ts  (3 tests)
- ✓ test/migrations.integration.spec.ts  (10 tests)
- ✓ test/state-machine.integration.spec.ts  (4 tests)
- ✓ test/seed.integration.spec.ts  (3 tests)
- ✓ test/idempotency.integration.spec.ts  (3 tests)
- ✓ test/simulator.integration.spec.ts  (1 test)
- Test Files  9 passed (9)
-      Tests  56 passed (56)
+ ✓ test/auth.integration.spec.ts  (11 tests) 13918ms
+ ✓ test/directory.integration.spec.ts  (13 tests) 69117ms
+ ✓ test/providers.integration.spec.ts  (9 tests) 50745ms
+ ✓ test/dispatch.integration.spec.ts  (9 tests) 52257ms
+ ✓ test/migrations.integration.spec.ts  (10 tests) 44874ms
+ ✓ test/simulator.integration.spec.ts  (1 test) 529793ms
+ ✓ test/state-machine.integration.spec.ts  (4 tests) 16547ms
+ ✓ test/idempotency.integration.spec.ts  (3 tests) 15147ms
+ ✓ test/health.integration.spec.ts  (3 tests) 16899ms
+ ✓ test/seed.integration.spec.ts  (3 tests) 29949ms
+ Test Files  10 passed (10)
+      Tests  66 passed (66)
 ```
 
 `apps/api/test/simulator.integration.spec.ts` is the acceptance criterion: 200 providers and 500
