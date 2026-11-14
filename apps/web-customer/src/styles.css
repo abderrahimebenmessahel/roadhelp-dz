@@ -1,0 +1,385 @@
+/*
+ * The customer app's whole visual language, in one file.
+ *
+ * WHY logical properties everywhere (AGENTS.md §8): Arabic is the PRIMARY language and French the
+ * secondary one, and a stylesheet written in `left`/`right` has to be mirrored (or duplicated) for
+ * RTL. `inline-start`/`inline-end` resolve against `dir`, so the same rule lays the layout out
+ * correctly in both directions — and a test that flips the language sees a real mirror rather than a
+ * Latin layout with awkward text.
+ *
+ * WHY one file and not a design-system package: this is the customer PWA, it is the only consumer of
+ * these rules, and the admin app will get its own when its phase lands. A component library shared
+ * by two apps neither has yet is a dependency invented before the need.
+ *
+ * WHAT THE SIZES ARE FOR: every control a driver taps is at least 44px square. That is the
+ * comfortable minimum on a phone held one-handed, on a roadside, in gloves — not a nicety.
+ */
+
+/* ── Tokens ────────────────────────────────────────────────────────────────────
+ * The palette is the app's own (the manifest's theme colour and the icon's), defined once so a
+ * change is a change in one place. */
+:root {
+  --rh-teal-900: #0b4f4a;
+  --rh-teal-700: #0f766e;
+  --rh-teal-100: #d9efec;
+  --rh-amber-500: #f5b942;
+  --rh-ink-900: #1c1b19;
+  --rh-ink-700: #3d3a34;
+  --rh-ink-500: #5c584f;
+  --rh-paper: #f7f4ef;
+  --rh-surface: #ffffff;
+  --rh-danger: #b42318;
+  --rh-outline: #d8d2c7;
+
+  --rh-tap: 44px;
+  --rh-radius: 14px;
+  --rh-gap: 16px;
+
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--rh-paper);
+  color: var(--rh-ink-900);
+  /* System fonts first, so the app renders identically with no network: the font stack is the
+   * one the phone already has, which is also what an Arabic-first product wants. */
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    "Noto Sans Arabic",
+    sans-serif;
+  font-size: 17px;
+  line-height: 1.6;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* ── The shell ─────────────────────────────────────────────────────────────── */
+.app {
+  max-width: 640px;
+  margin-inline: auto;
+  padding: var(--rh-gap);
+  /* The bottom inset keeps the last action clear of a phone's home indicator (viewport-fit=cover is
+   * set in index.html precisely so this has a value to read). */
+  padding-bottom: calc(var(--rh-gap) + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: var(--rh-gap);
+}
+
+.app__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rh-gap);
+}
+
+.app__title {
+  margin: 0;
+  font-size: 1.4rem;
+  line-height: 1.3;
+  color: var(--rh-teal-900);
+}
+
+.app__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rh-gap);
+}
+
+/* ── A step ────────────────────────────────────────────────────────────────── */
+.step {
+  background: var(--rh-surface);
+  border: 1px solid var(--rh-outline);
+  border-radius: var(--rh-radius);
+  padding: var(--rh-gap);
+  display: flex;
+  flex-direction: column;
+  gap: var(--rh-gap);
+}
+
+.step h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.step__hint,
+.step__note {
+  margin: 0;
+  color: var(--rh-ink-500);
+  font-size: 0.95rem;
+}
+
+.step__error {
+  margin: 0;
+  color: var(--rh-danger);
+  font-weight: 600;
+}
+
+/* The choice grid: two per row on a phone, because a problem and a vehicle are picked from a
+ * short list and the screen should not scroll while deciding either. */
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+/* ── Controls ──────────────────────────────────────────────────────────────── */
+button,
+.button {
+  min-height: var(--rh-tap);
+  min-width: var(--rh-tap);
+  padding: 10px 18px;
+  border: 1px solid var(--rh-outline);
+  border-radius: var(--rh-radius);
+  background: var(--rh-surface);
+  color: var(--rh-ink-900);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-align: center;
+  text-decoration: none;
+}
+
+button:hover,
+.button:hover {
+  border-color: var(--rh-teal-700);
+}
+
+button[aria-pressed="true"] {
+  background: var(--rh-teal-100);
+  border-color: var(--rh-teal-700);
+  color: var(--rh-teal-900);
+}
+
+/* The primary action on a step (its first button in the actions row). */
+.step__actions button:first-child,
+.step__actions .button:first-child {
+  background: var(--rh-teal-700);
+  border-color: var(--rh-teal-700);
+  color: #ffffff;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.step__manual {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.step__manual input {
+  min-height: var(--rh-tap);
+  padding: 10px 14px;
+  font: inherit;
+  border: 1px solid var(--rh-outline);
+  border-radius: var(--rh-radius);
+  background: var(--rh-surface);
+}
+
+.step__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.step__actions > * {
+  flex: 1 1 auto;
+}
+
+.step__cancel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--rh-amber-500);
+  border-radius: var(--rh-radius);
+  background: #fdf6e7;
+}
+
+/* ── The price ─────────────────────────────────────────────────────────────── */
+.price {
+  margin: 0;
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--rh-teal-900);
+  font-variant-numeric: tabular-nums;
+}
+
+.price__note,
+.price__cap {
+  margin: 0;
+  color: var(--rh-ink-500);
+  font-size: 0.95rem;
+}
+
+/* ── The map ───────────────────────────────────────────────────────────────── */
+.map {
+  width: 100%;
+  border: 1px solid var(--rh-outline);
+  border-radius: var(--rh-radius);
+  background: #e8e2d9;
+  overflow: hidden;
+}
+
+.map--loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--rh-ink-500);
+}
+
+.map--unavailable {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  text-align: center;
+  color: var(--rh-ink-500);
+}
+
+/* ── The timeline ──────────────────────────────────────────────────────────── */
+.timeline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.timeline li {
+  padding: 8px 12px;
+  border-inline-start: 4px solid var(--rh-teal-700);
+  background: var(--rh-teal-100);
+  border-radius: 8px;
+  font-size: 0.95rem;
+}
+
+/* ── SOS and the emergency numbers ─────────────────────────────────────────── */
+.app__sos {
+  display: flex;
+  gap: 10px;
+}
+
+/* The SOS action is the one control on the screen a driver uses in the worst moment of their week.
+ * It is the largest thing on it. */
+.sos__button {
+  flex: 1 1 auto;
+  min-height: 56px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 1.1rem;
+  border-radius: var(--rh-radius);
+  background: var(--rh-danger);
+  border: 1px solid var(--rh-danger);
+  color: #ffffff;
+}
+
+.sos__call {
+  flex: 0 0 auto;
+  min-width: 64px;
+  min-height: 56px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 1.2rem;
+  border-radius: var(--rh-radius);
+  background: var(--rh-surface);
+  border: 2px solid var(--rh-danger);
+  color: var(--rh-danger);
+}
+
+.emergency-numbers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.emergency-numbers__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.emergency-numbers__link {
+  min-height: var(--rh-tap);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  font-weight: 700;
+  color: var(--rh-teal-900);
+}
+
+.emergency-numbers__phone {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── The queue notice and errors ───────────────────────────────────────────── */
+.app__queue,
+.app__error {
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--rh-radius);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.app__queue {
+  background: var(--rh-teal-100);
+  border: 1px solid var(--rh-teal-700);
+}
+
+.app__error {
+  background: #fdeceb;
+  border: 1px solid var(--rh-danger);
+  color: var(--rh-danger);
+  font-weight: 600;
+}
+
+/* ── The language switcher ─────────────────────────────────────────────────── */
+.language-switcher {
+  display: flex;
+  gap: 6px;
+}
+
+.language-switcher__button {
+  min-height: var(--rh-tap);
+  padding: 6px 14px;
+  border-radius: 999px;
+}
+
+/* ── Motion and contrast preferences ───────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

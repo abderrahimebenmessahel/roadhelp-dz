@@ -1,12 +1,16 @@
 {
-  // The build-tool program: vite.config.ts only.
+  // The build-tool program: vite.config.ts, the Playwright config, and the e2e specs.
   // Extends the *web* preset rather than `@roadhelp/config/tsconfig.node.json` on purpose — that
   // preset sets `types: ["node"]`, and this app has no Node-only dependency to satisfy it, so it
-  // would resolve `@types/node` out of the root of the monorepo by accident. The Vite config imports
-  // no Node built-in, so the browser preset is the correct, self-contained choice.
+  // would resolve `@types/node` out of the root of the monorepo by accident. Neither the Vite config
+  // nor the Playwright config imports a Node built-in, so the browser preset is the correct,
+  // self-contained choice.
+  // The e2e specs are listed here because eslint's project service resolves a file against the
+  // nearest tsconfig that INCLUDES it: a spec included by none of them is a lint parsing error
+  // ("was not found by the project service") rather than a lint result.
   "extends": "@roadhelp/config/tsconfig.web.json",
   "compilerOptions": {
     "noEmit": true
   },
-  "include": ["vite.config.ts"]
+  "include": ["vite.config.ts", "playwright.config.ts", "e2e"]
 }

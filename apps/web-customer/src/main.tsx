@@ -16,6 +16,7 @@ import type { Locale } from "@roadhelp/shared";
 
 import { App } from "./App";
 import { DEFAULT_LOCALE } from "./i18n/messages";
+import "./styles.css";
 
 function Root(): ReactElement {
   const [locale, setLocale] = useState<Locale>(DEFAULT_LOCALE);

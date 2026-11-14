@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="نجدة الطريق">
+  <!--
+    The app icon, drawn rather than generated: a road narrowing to the horizon, with a light at the
+    end of it. No text, because an Arabic glyph in an icon depends on the font the device happens
+    to have installed, and a letterboxed "ن" is worse than a mark that renders the same everywhere.
+  -->
+  <rect width="512" height="512" rx="96" fill="#0f766e" />
+  <!-- The road: a trapezoid of white that narrows toward the horizon. -->
+  <path d="M236 96 L276 96 L404 416 L300 416 Z" fill="#ffffff" />
+  <!-- Lane markings: the gaps between them are the road showing through. -->
+  <g fill="#0f766e">
+    <rect x="252" y="120" width="8" height="46" rx="4" />
+    <rect x="250" y="196" width="12" height="56" rx="6" />
+    <rect x="246" y="284" width="20" height="62" rx="10" />
+    <rect x="240" y="376" width="32" height="66" rx="16" />
+  </g>
+  <!-- The light at the end of it: the help that is coming. -->
+  <circle cx="256" cy="176" r="26" fill="#f5b942" />
+</svg>

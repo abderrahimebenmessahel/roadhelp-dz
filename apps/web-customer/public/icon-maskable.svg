@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="نجدة الطريق">
+  <!--
+    The maskable icon: the same mark, drawn inside the 80% safe zone so a device that masks it
+    (circle, squircle, rounded square) crops the MARGIN and never the road. The background fills the
+    whole canvas, which is what makes the mask invisible rather than a letterbox.
+  -->
+  <rect width="512" height="512" fill="#0f766e" />
+  <!-- Everything inside 410..102 leaves the outer 20% to be masked. -->
+  <path d="M266 130 L306 130 L370 410 H286 Z" fill="#ffffff" />
+  <g fill="#0f766e">
+    <rect x="282" y="170" width="8" height="34" rx="4" />
+    <rect x="280" y="228" width="12" height="42" rx="6" />
+    <rect x="276" y="296" width="20" height="46" rx="10" />
+  </g>
+  <circle cx="286" cy="196" r="22" fill="#f5b942" />
+</svg>

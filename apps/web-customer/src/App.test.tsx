@@ -8,20 +8,47 @@
  */
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import type { ReactElement } from "react";
 
 import { RtlProvider } from "@roadhelp/ui";
 import type { Locale } from "@roadhelp/shared";
+import type { EmergencyNumberEntry } from "./api/client.js";
 
 import { App } from "./App";
 import { DEFAULT_LOCALE, MESSAGES, useMessages } from "./i18n/messages";
+
+/**
+ * The digits the deployment configured, for the tests that assert the app renders exactly those
+ * (AGENTS.md §6). `fetch` is stubbed rather than a live API reached: a unit test that needs the
+ * network is not a unit test, and the digits under test are the SHAPE of the contract.
+ */
+function mockEmergency(items: readonly EmergencyNumberEntry[]): void {
+  vi.stubGlobal("fetch", (input: unknown) => {
+    const url = String(input);
+    if (url.includes("/emergency-numbers")) {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ items }),
+      } as unknown as Response);
+    }
+    // Every other call the app makes (quotes, requests, tracking) fails loudly here: this suite is
+    // about the entry screen, and a stub that answers everything would let a broken flow look fine.
+    return Promise.resolve({
+      ok: false,
+      status: 500,
+      json: () => Promise.resolve({}),
+    } as unknown as Response);
+  });
+}
 
 afterEach(() => {
   // `globals: false` means Testing Library does not auto-register cleanup; without this the
   // document element keeps the previous test's language.
   cleanup();
+  // The stubbed fetch must not leak into the next test.
+  vi.unstubAllGlobals();
 });
 
 const ar = useMessages("ar");
@@ -50,12 +77,30 @@ describe("web-customer landing shell", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(ar("app.title"));
   });
 
-  it("renders the emergency numbers as tel: links", () => {
+  it("renders the emergency numbers as tel: links from configuration", async () => {
+    mockEmergency([
+      { phone: "14", labelAr: "الحماية المدنية", labelFr: "Protection civile", telUrl: "tel:14" },
+      {
+        phone: "1055",
+        labelAr: "الدرك الوطني",
+        labelFr: "Gendarmerie nationale",
+        telUrl: "tel:1055",
+      },
+      { phone: "17", labelAr: "الشرطة", labelFr: "Police", telUrl: "tel:17" },
+    ]);
     render(<CustomerApp />);
+    // The list arrives from the API, so it is not on the first paint: wait for the DOM to fill.
+    await vi.waitFor(() => {
+      expect(document.querySelectorAll(".emergency-numbers__item")).toHaveLength(3);
+    });
 
-    expect(screen.getAllByRole("listitem")).toHaveLength(4);
-    // The accessible name carries the label and the digits, so the same element answers both "call
-    // the civil protection" and "what is 1055?".
+    // Scoped to the emergency list itself: the landing step also renders the problem choices as a
+    // list, so a page-wide count would count a driver's options as an emergency number.
+    const emergency = document.querySelector("ul.emergency-numbers");
+    expect(emergency).not.toBeNull();
+    expect(emergency?.querySelectorAll("li")).toHaveLength(3);
+    // The digits come from the CONFIGURED list, not from the component: an operator who changes a
+    // number changes the rendered anchor (AGENTS.md §6).
     const gendarmerie = screen.getByRole("link", {
       name: `${ar("emergency.gendarmerie")} 1055`,
     });

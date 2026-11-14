@@ -1,0 +1,4 @@
+# The customer PWA is a single-page app behind a login: there is nothing a crawler should index,
+# and disallowing it is not a SEO decision so much as the honest answer about what this site is.
+User-agent: *
+Disallow: /
