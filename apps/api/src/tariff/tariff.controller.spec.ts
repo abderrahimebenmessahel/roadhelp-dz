@@ -3,7 +3,7 @@ import { fixedClock, type Tariff } from "@roadhelp/shared";
 import { parseTariffQuoteQuery } from "./tariff.schemas.js";
 import { TariffController } from "./tariff.controller.js";
 import { TariffService, type TariffStore } from "./tariff.service.js";
-import { DomainError, ValidationError } from "@roadhelp/shared";
+import { ValidationError } from "@roadhelp/shared";
 
 /** The seed tariff, as the database store would return it. */
 function seedTariff(): Tariff {
@@ -132,20 +132,25 @@ describe("the boundary rejects what it does not declare", () => {
   });
 });
 
-describe("TariffController.rejectTamperedPrice", () => {
-  it("rejects any body that carries a price", () => {
-    expect(() => TariffController.rejectTamperedPrice({ price: 900000 })).toThrow(DomainError);
-    expect(() => TariffController.rejectTamperedPrice({ price: 1 })).toThrow(
-      /must not carry a price/,
-    );
-    expect(() => TariffController.rejectTamperedPrice({ price: 0 })).toThrow(DomainError);
+/*
+ * The retired `TariffController.rejectTamperedPrice` helper used to be proved here. It was never
+ * called by a route — the same rule is now enforced by the boundary itself:
+ * `parseTariffQuoteQuery` is `.strict()`, so a query that carries a price or a price-determining
+ * `localHour` is REJECTED rather than ignored (see the tests below, and
+ * `dispatch/request.schemas.ts`, which grew the same guarantee for every request body).
+ */
+
+describe("the strict tariff boundary", () => {
+  it("rejects a price-determining input the schema does not name", () => {
+    // A client that could set the surcharge window could set the price (ADR-0010).
+    expect(() =>
+      parseTariffQuoteQuery({ distanceMeters: 10, vehicleClass: "CITADINE", localHour: 23 }),
+    ).toThrow(ValidationError);
   });
 
-  it("allows a body with no price field", () => {
-    expect(() => TariffController.rejectTamperedPrice({ distanceMeters: 1000 })).not.toThrow();
-    expect(() => TariffController.rejectTamperedPrice({})).not.toThrow();
-    expect(() => TariffController.rejectTamperedPrice(null)).not.toThrow();
-    expect(() => TariffController.rejectTamperedPrice("no")).not.toThrow();
-    expect(() => TariffController.rejectTamperedPrice({ price: undefined })).not.toThrow();
+  it("rejects a price carried in the query", () => {
+    expect(() =>
+      parseTariffQuoteQuery({ distanceMeters: 10, vehicleClass: "CITADINE", price: 900000 }),
+    ).toThrow(ValidationError);
   });
 });
