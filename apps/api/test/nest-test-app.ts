@@ -21,6 +21,7 @@ import { buildConfig } from "../src/config/env.schema.js";
 import type { Env } from "../src/config/env.schema.js";
 import { ENV_TOKEN } from "../src/app.tokens.js";
 import { DOCUMENT_STORAGE } from "../src/providers/document-storage.js";
+import { DISPATCH_QUEUE } from "../src/dispatch/tokens.js";
 import type { DocumentStorage } from "../src/providers/document-storage.js";
 
 export interface TestAppOptions {
@@ -32,10 +33,32 @@ export interface TestAppOptions {
   readonly env?: Env;
   /** A storage adapter the test wants to inspect (overrides the module's own provider). */
   readonly storage?: DocumentStorage;
+  /**
+   * Extra modules to import ALONGSIDE the module under test.
+   *
+   * This is what lets a spec boot a module that reaches `AuthModule`: `AppModule` provides `ENV` and
+   * `PG_POOL` as GLOBAL providers, and a testing module that imports only `DispatchModule` leaves
+   * `AuthModule`'s `TokenService` unable to resolve `ENV` — "Nest can't resolve dependencies" at
+   * boot. The spec passes a `@Global()` module of its own carrying the two tokens, so the graph
+   * resolves with the testcontainer's values instead of the real environment's.
+   */
+  readonly extraModules?: readonly Type<unknown>[];
 }
 
 /** The agent type `supertest` actually returns, so this file never names a type it does not have. */
 type HttpAgent = ReturnType<typeof request>;
+
+/**
+ * A caller-attached requester.
+ *
+ * Deliberately NOT the agent itself: supertest's `.set` belongs to the request (`Test`), not to the
+ * agent, so handing the agent out and calling `.set` on it throws "agent.set is not a function".
+ * This shape attaches the headers on each request instead.
+ */
+export interface CallerAgent {
+  get(path: string): ReturnType<HttpAgent["get"]>;
+  post(path: string): ReturnType<HttpAgent["post"]>;
+}
 
 export interface TestApp {
   readonly app: INestApplication;
@@ -53,7 +76,7 @@ export interface TestApp {
   /** An anonymous POST. */
   post(path: string): ReturnType<HttpAgent["post"]>;
   /** A request with a caller attached, the way the Phase 1 auth guard will attach one. */
-  as(userId: string, role: string): HttpAgent;
+  as(userId: string, role: string): CallerAgent;
   /** A request with no caller at all; identical to `get`/`post` on this object. */
   anonymous(): HttpAgent;
 }
@@ -70,7 +93,12 @@ export async function createApiTestApp(options: TestAppOptions): Promise<TestApp
   const database = createDatabase(options.connectionString);
 
   let builder: TestingModuleBuilder = Test.createTestingModule({
-    imports: [options.moduleClass],
+    imports: [
+      // The module under test comes FIRST so a spec's own global module (env, pool) is the one the
+      // graph resolves, never the real process's environment.
+      options.moduleClass,
+      ...(options.extraModules ?? []),
+    ],
   });
 
   builder = builder
@@ -113,6 +141,27 @@ export async function createApiTestApp(options: TestAppOptions): Promise<TestApp
   );
 
   await app.init();
+
+  // Complete the dispatch queue's version handshake NOW, while the test's Redis is still up.
+  //
+  // BullMQ opens a Queue's connection and starts a version handshake as a fire-and-forget promise in
+  // the Queue's constructor. If the Redis container is stopped before that handshake finishes, the
+  // pending command rejects with "Stream isn't writeable and enableOfflineQueue options is false"
+  // and NOTHING is holding the promise — vitest reports it as an unhandled rejection and fails a
+  // suite whose tests all passed. Waiting for it here (and calling it "ready" is what the API's own
+  // first request needs anyway) leaves nothing pending at teardown.
+  try {
+    const queue = app.get<{ whenReady?(): Promise<void> } | undefined>(DISPATCH_QUEUE, {
+      strict: false,
+    });
+    if (typeof queue?.whenReady === "function") {
+      await queue.whenReady();
+    }
+  } catch {
+    // A module graph without the dispatch queue (the directory and provider suites boot only their
+    // own module) has nothing to wait for.
+  }
+
   // `getHttpServer()` is loosely typed in Nest's own API; the cast is the single place that is true.
   const agent = request(app.getHttpServer() as Parameters<typeof request>[0]);
 
@@ -124,8 +173,15 @@ export async function createApiTestApp(options: TestAppOptions): Promise<TestApp
     },
     get: (path: string): ReturnType<HttpAgent["get"]> => agent.get(path),
     post: (path: string): ReturnType<HttpAgent["post"]> => agent.post(path),
-    as: (userId: string, role: string): HttpAgent =>
-      agent.set({ "x-test-user": userId, "x-test-role": role }),
+    // The caller's headers are set on each REQUEST, because that is where supertest puts them. An
+    // earlier version returned the agent with the headers set on it, which threw
+    // "agent.set is not a function" the first time any spec used it.
+    as: (userId: string, role: string): CallerAgent => ({
+      get: (path: string): ReturnType<HttpAgent["get"]> =>
+        agent.get(path).set({ "x-test-user": userId, "x-test-role": role }),
+      post: (path: string): ReturnType<HttpAgent["post"]> =>
+        agent.post(path).set({ "x-test-user": userId, "x-test-role": role }),
+    }),
     anonymous: (): HttpAgent => agent,
   };
 }

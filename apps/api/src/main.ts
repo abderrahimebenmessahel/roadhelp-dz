@@ -1,12 +1,13 @@
 import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
-import { Logger, ValidationPipe } from "@nestjs/common";
+import { Logger } from "@nestjs/common";
 import type { NestExpressApplication } from "@nestjs/platform-express";
+import { IoAdapter } from "@nestjs/platform-socket.io";
 
 import { AppModule } from "./app.module.js";
 import { ENV_TOKEN } from "./app.tokens.js";
 import type { Env } from "./config/env.schema.js";
-import { ProblemDetailsFilter } from "./common/problem-details.filter.js";
+import { requestIdLogger } from "./common/request-id.middleware.js";
 import { allowedSocketOrigins } from "./config/cors.js";
 
 async function bootstrap(): Promise<void> {
@@ -16,15 +17,27 @@ async function bootstrap(): Promise<void> {
   // any port is opened (docs/KNOWN-LIMITS.md KL-03, AGENTS.md §2.2).
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true });
 
+  // Hand the socket gateway the application's OWN HTTP server.
+  //
+  // Without this the gateway never comes up. Nest's default socket.io adapter has no reference to
+  // the HTTP server, so `@WebSocketGateway({ port: 0 })` — the documented "share the app's port"
+  // signal — is not enough: the adapter's `httpServer` is only set when an adapter is constructed
+  // WITH the application. Left to itself the gateway opens a SECOND server of its own, `/socket.io/`
+  // is a 404 from Express, and a driver's tracking screen says "no network" forever while the log
+  // shows nothing at all. This is the wiring the realtime API has never had.
+  app.useWebSocketAdapter(new IoAdapter(app));
+
   app.setGlobalPrefix("v1");
 
   // Path-based versioning, not header-based: partners and the web clients both hit /v1, and a client
   // bug then fails loudly instead of silently hitting an unversioned route (docs/API-DESIGN.md §1).
-  app.useGlobalPipes(
-    new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }),
-  );
-  // The one place a client-facing error is shaped, so no route can leak a stack (docs/SECURITY.md §3).
-  app.useGlobalFilters(new ProblemDetailsFilter());
+  //
+  // The validation pipe and the problem-details filter are NOT registered here. They are registered
+  // as APP_PIPE / APP_FILTER providers in `app.module.ts`, and registering them again here used to
+  // give the filter TWO instances: the first one wrote the problem document, the second one tried to
+  // write a response to a Request that already had headers, and the client got a truncated 500 on a
+  // perfectly good 404. One registration, one place, in the module.
+  app.use(requestIdLogger());
 
   // The API never trusts a proxy-supplied protocol header unless the operator set one.
   app.set("trust proxy", 1);

@@ -1,11 +1,16 @@
 /**
  * Realtime wiring.
  *
- * The gateway is provided here with the two things it needs — the room authorization context backed
- * by the shared pool, and the position throttle that the HTTP ingest path shares — and it is
- * registered in `app.module.ts` so a socket.io endpoint actually exists. Without this module the
- * gateway was a class nothing constructed, which is the "reads as done but is inert" failure the
- * review found (found by review, Phase 2).
+ * The gateway is a CLASS provider here, on purpose, and that is the whole reason this file looks
+ * the way it does: Nest binds a gate's lifecycle (`afterInit`, `handleConnection`, the socket.io
+ * server itself) only for providers it recognises as decorated with `@WebSocketGateway()`. This
+ * module used to build the gateway with a `useFactory`, which produced a perfectly usable object
+ * for injecting — the request routes broadcast through it to this day — while leaving Nest's
+ * WebSocketsController nothing to attach. The symptom: `/socket.io/` was a 404 from Express, no
+ * socket ever connected, and every driver's tracking screen said "no network" forever.
+ *
+ * Everything else here is what its handshake verifier needs: the room authorization context backed
+ * by the shared pool, and the position throttle that the HTTP ingest path shares.
  */
 
 import { Module } from "@nestjs/common";
@@ -40,15 +45,7 @@ import { JwtSocketAuthenticator, SocketAuthorizationContext } from "./socket-aut
       useFactory: (tokens: TokenService, store: AuthStore): JwtSocketAuthenticator =>
         new JwtSocketAuthenticator(tokens, store),
     },
-    {
-      provide: RealtimeGateway,
-      inject: [SocketAuthorizationContext, JwtSocketAuthenticator, PositionIngest],
-      useFactory: (
-        authz: SocketAuthorizationContext,
-        authenticator: JwtSocketAuthenticator,
-        positions: PositionIngest,
-      ): RealtimeGateway => new RealtimeGateway(authz, authenticator, positions),
-    },
+    RealtimeGateway,
   ],
   // Exported so the request routes can broadcast status changes and positions through it.
   exports: [RealtimeGateway, PositionIngest],

@@ -152,14 +152,24 @@ export class OfferExpiryProcessor {
       // The engine refuses a round that starts from anything but SEARCHING, so a request left in
       // OFFERED is returned to SEARCHING first (OFFERED -> SEARCHING is legal): the sweep cannot
       // double-offer a job, because a second sweep finds offers already open and leaves it alone.
-      const returned = await this.engine.state.transition(
-        requestId,
-        "SEARCHING",
-        { id: null, role: "SYSTEM" },
-        { reason: "the offers expired or were taken; the request is looking again" },
-      );
-      if (!returned.changed && (await this.engine.state.statusOf(requestId)) !== "SEARCHING") {
-        continue;
+      //
+      // The status is READ FIRST, because the shared state machine rejects a no-op transition
+      // outright — "Request is already in status SEARCHING" is an IllegalRequestTransitionError, not
+      // a `{ changed: false }` — and `strandedRequests` returns SEARCHING requests as well as
+      // OFFERED ones. Calling transition unconditionally therefore threw the whole sweep every
+      // minute, and expired offers were never re-dispatched.
+      const status = await this.engine.state.statusOf(requestId);
+      if (status === null) continue;
+      if (status !== "SEARCHING") {
+        const returned = await this.engine.state.transition(
+          requestId,
+          "SEARCHING",
+          { id: null, role: "SYSTEM" },
+          { reason: "the offers expired or were taken; the request is looking again" },
+        );
+        // Another actor moved it (an API round, an acceptance): leave it to them rather than
+        // re-dispatching a request that is no longer looking.
+        if (!returned.changed) continue;
       }
       const round = await this.engine.dispatch.runRound({ requestId, actor: "SYSTEM" });
       outcomes.push({

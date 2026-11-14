@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 import type pg from "pg";
+import { assertTransition, type Actor, type RequestStatus } from "@roadhelp/shared";
 import { RoutingUnavailableError } from "@roadhelp/dispatch";
 import {
   DispatchEngine,
@@ -45,6 +46,8 @@ function engineRound(overrides: { round?: number; offers?: number; exhausted?: b
 function fakeEngine(
   options: {
     status?: string | null;
+    /** Per-request statuses, for the cases where one request's answer differs from another's. */
+    statuses?: Readonly<Record<string, string | null>>;
     round?: { round?: number; offers?: number; exhausted?: boolean };
     stranded?: readonly string[];
     expired?: number;
@@ -53,15 +56,37 @@ function fakeEngine(
   const calls = {
     runRound: [] as { requestId: string; actor: string }[],
     expire: [] as (string | undefined)[],
+    transitions: [] as { requestId: string; to: string }[],
   };
-  // The two casts below are the fake's seams: `RequestStateMachine`'s pool is private, so a
-  // structural double cannot satisfy the type without having a pool of its own.
+  const statusOf = (requestId: string): string | null => {
+    // `null` means "the request is gone" and is distinct from "unspecified", which is SEARCHING, so
+    // the presence of the KEY is what is checked — `?? SEARCHING` would silently turn a vanished
+    // request into a searching one.
+    if (options.statuses !== undefined && Object.hasOwn(options.statuses, requestId)) {
+      return options.statuses[requestId] ?? null;
+    }
+    return options.status === null ? null : (options.status ?? "SEARCHING");
+  };
+  // The transition goes through the SHARED state machine's rules, because a fake that permits a
+  // no-op is a fake that cannot catch the defect this double exists to prove: the real
+  // `RequestStateMachine.transition` throws on `SEARCHING -> SEARCHING` before the guarded UPDATE
+  // can answer `{ changed: false }`, so a permissive double passes a caller that would throw in
+  // production.
   const state = {
-    statusOf: () =>
-      // `null` means "the request is gone" and is distinct from "unspecified", which is SEARCHING.
-      Promise.resolve((options.status === null ? null : (options.status ?? "SEARCHING")) as never),
-    transition: () =>
-      Promise.resolve({ changed: true, from: "SEARCHING", to: "OFFERED", rowsAffected: 1 }),
+    statusOf: (requestId: string) => Promise.resolve(statusOf(requestId) as never),
+    transition: (
+      requestId: string,
+      to: string,
+      actor: { role: string },
+    ): Promise<{ changed: boolean; from: string | null; to: string; rowsAffected: number }> => {
+      const from = statusOf(requestId);
+      if (from === null) {
+        return Promise.reject(new Error(`no request with id ${requestId}`));
+      }
+      assertTransition(from as RequestStatus, to as RequestStatus, actor.role as Actor);
+      calls.transitions.push({ requestId, to });
+      return Promise.resolve({ changed: true, from, to, rowsAffected: 1 });
+    },
     recordCreation: () => Promise.resolve(),
     timeline: () => Promise.resolve([]),
   } as unknown as DispatchEngineLike["state"];
@@ -200,6 +225,38 @@ describe("OfferExpiryProcessor", () => {
     // A request whose rounds are spent is left for an administrator: `dispatch_attempts < maxRounds`
     // is the query's own filter, so a stranded list that comes back empty means nobody is called.
     const { engine, calls } = fakeEngine({ stranded: [], expired: 3 });
+    const processor = new OfferExpiryProcessor(engine);
+
+    expect(await processor.process({})).toEqual([]);
+    expect(calls.runRound).toEqual([]);
+  });
+
+  it("re-dispatches a request that is ALREADY searching without attempting a no-op transition", async () => {
+    // The regression: `strandedRequests` returns SEARCHING requests as well as OFFERED ones, and the
+    // shared state machine throws on `SEARCHING -> SEARCHING` INSTEAD of answering
+    // `{ changed: false }`. Calling transition unconditionally therefore threw the whole sweep every
+    // minute — the running worker logged
+    //     InvalidStateTransitionError: Request is already in status "SEARCHING"
+    // once a minute, forever, and expired offers were never re-dispatched.
+    const { engine, calls } = fakeEngine({
+      statuses: { [REQUEST]: "SEARCHING", [OTHER]: "OFFERED" },
+      stranded: [REQUEST, OTHER],
+    });
+    const processor = new OfferExpiryProcessor(engine);
+
+    const outcomes = await processor.process({});
+
+    // The SEARCHING request is re-dispatched, and the OFFERED one is returned first.
+    expect(calls.runRound.map((call) => call.requestId)).toEqual([REQUEST, OTHER]);
+    expect(calls.transitions).toEqual([{ requestId: OTHER, to: "SEARCHING" }]);
+    expect(outcomes).toHaveLength(2);
+  });
+
+  it("skips a request that vanished between the stranded query and the round", async () => {
+    const { engine, calls } = fakeEngine({
+      statuses: { [REQUEST]: null },
+      stranded: [REQUEST],
+    });
     const processor = new OfferExpiryProcessor(engine);
 
     expect(await processor.process({})).toEqual([]);

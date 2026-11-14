@@ -10,9 +10,18 @@ FROM node:22-alpine AS deps
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# Every workspace package the API depends on, transitively: `@roadhelp/shared` and
+# `@roadhelp/dispatch` publish `dist/` (their `exports` maps point at it), so the API cannot be
+# typechecked until both are built INSIDE the image, and `@roadhelp/worker` must be linked because
+# the API depends on it. Naming the packages one at a time is what made this build fail silently:
+# a package added to the workspace was not added here, `nest build` could not resolve
+# `@roadhelp/dispatch`, and the last good image (from Phase 1) kept serving the old routes — a
+# 404 that looks like a missing route rather than a build that never happened.
 COPY packages/config/package.json packages/config/
 COPY packages/shared/package.json packages/shared/
+COPY packages/dispatch/package.json packages/dispatch/
 COPY packages/api-client/package.json packages/api-client/
+COPY apps/worker/package.json apps/worker/
 COPY apps/api/package.json apps/api/
 RUN pnpm install --frozen-lockfile --filter @roadhelp/api... --prod=false
 
@@ -21,11 +30,15 @@ FROM deps AS build
 WORKDIR /app
 COPY packages/config packages/config
 COPY packages/shared packages/shared
+COPY packages/dispatch packages/dispatch
 COPY packages/api-client packages/api-client
+COPY apps/worker apps/worker
 COPY apps/api apps/api
 
-# Shared must be built first: its `exports` map points at dist/, and the API typechecks against it.
+# Shared and dispatch must be built first: both `exports` maps point at dist/, and the API
+# typechecks against both.
 RUN pnpm --filter @roadhelp/shared run build
+RUN pnpm --filter @roadhelp/dispatch run build
 RUN pnpm --filter @roadhelp/api run build
 
 # ---- runtime ----

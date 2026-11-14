@@ -20,7 +20,11 @@
  *     resolves the promise that `serve()` is awaiting — which is now the ONLY thing holding the
  *     event loop open once the workers are closed.
  *  3. The startup banner used Nest's Logger, which buffers until the app is ready and drops the buffer
- *     when the process ends first. It is written directly, so an operator always sees it.
+ *     when the process ends first. It is written directly, so an operator always sees it. The same
+ *     argument applies to the whole module graph: `bufferLogs: false` is what makes the registry's
+ *     "queue: serving" lines actually appear, instead of a worker that is provably consuming nothing
+ *     while its log says only "started" — which is exactly how a stale-worker deployment looked
+ *     healthy for two days.
  */
 
 import "reflect-metadata";
@@ -29,13 +33,13 @@ import { Logger } from "@nestjs/common";
 import { WorkerModule } from "./worker.module.js";
 
 async function check(): Promise<void> {
-  const app = await NestFactory.createApplicationContext(WorkerModule, { bufferLogs: true });
+  const app = await NestFactory.createApplicationContext(WorkerModule, { bufferLogs: false });
   await app.close();
 }
 
 async function serve(): Promise<void> {
   const logger = new Logger("Worker");
-  const app = await NestFactory.createApplicationContext(WorkerModule, { bufferLogs: true });
+  const app = await NestFactory.createApplicationContext(WorkerModule, { bufferLogs: false });
 
   process.stdout.write("roadhelp-worker: started\n");
   logger.log(

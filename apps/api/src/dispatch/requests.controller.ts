@@ -1,9 +1,12 @@
 /**
  * The customer's request surface (docs/API-DESIGN.md §3).
  *
- *   POST /v1/requests               create a request at a fixed, server-computed price
- *   POST /v1/requests/{id}/confirm  confirm it, which is what starts dispatch
- *   GET  /v1/requests/{id}          the authoritative state (what a reconnect re-syncs from)
+ *   POST /v1/requests                 create a request at a fixed, server-computed price
+ *   POST /v1/requests/{id}/confirm    confirm it, which is what starts dispatch
+ *   GET  /v1/requests/{id}            the authoritative state (what a reconnect re-syncs from)
+ *   POST /v1/requests/{id}/cancel    cancel, with the fee the server decides
+ *   POST /v1/requests/{id}/rating    rate a finished job, and optionally report a problem
+ *   POST /v1/requests/{id}/share     mint a shareable trip link (unguessable, expiring)
  *
  * The three rules this file enforces:
  *
@@ -12,8 +15,10 @@
  *     (ADR-0010). The client never sends a price — not here, not anywhere (AGENTS.md §6).
  *  2. **A retry maps to the same request.** The `Idempotency-Key` header is required, and a second
  *     caller with the same key gets the first caller's request id, never a second dispatch.
- *  3. **A customer acts only on their own request.** The ownership check reads the database, never
- *     the path parameter's word for it.
+ *  3. **A caller acts only on what the database says is theirs.** The ownership check reads the
+ *     database, never the path parameter's word for it — and for a provider, "is theirs" means the
+ *     ACCEPTED offer they hold, exactly as the socket authoriser decides it: a provider whose offer
+ *     was declined or has since expired is a stranger to that request, not a related party.
  */
 
 import {
@@ -29,9 +34,10 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import pg from "pg";
-import { DomainError, type RequestStatus } from "@roadhelp/shared";
+import { cancellationFee, DomainError, type RequestStatus } from "@roadhelp/shared";
 import { ADMIN_ROLES } from "../realtime/socket-auth.js";
 import { RateLimit, RateLimitGuard } from "./rate-limit.guard.js";
+import { RequestIdPipe } from "./request-id.pipe.js";
 import {
   IdempotencyService,
   RequestStateMachine,
@@ -48,7 +54,9 @@ import type { TariffService } from "../tariff/tariff.service.js";
 import { DISPATCH_QUEUE, IDEMPOTENCY_SERVICE, REQUEST_STATE_MACHINE } from "./tokens.js";
 import {
   idempotencyKeyFrom,
+  parseCancelReason,
   parseCreateRequest,
+  parseRating,
   wilayaFor,
   type CreateRequestInput,
 } from "./request.schemas.js";
@@ -64,6 +72,9 @@ const CREATED = HttpStatus.CREATED;
 const CREATE_PER_MINUTE = 10;
 const CONFIRM_PER_MINUTE = 20;
 const READ_PER_MINUTE = 120;
+const CANCEL_PER_MINUTE = 10;
+const RATING_PER_MINUTE = 6;
+const SHARE_PER_MINUTE = 6;
 
 @Controller("requests")
 @UseGuards(RateLimitGuard)
@@ -75,7 +86,13 @@ export class RequestsController {
     @Inject(TARIFF_SERVICE) private readonly tariffs: TariffService,
     @Inject(ROUTING_PORT) private readonly routing: RoutingPort,
     @Inject(PG_POOL) private readonly pool: pg.Pool,
+    @Inject("ENV") private readonly env: { readonly API_PUBLIC_URL: string },
   ) {}
+
+  /** The public base URL, for links that must work outside this deployment. */
+  private get publicBaseUrl(): string {
+    return this.env.API_PUBLIC_URL.replace(/\/+$/, "");
+  }
 
   /**
    * Create a request at a fixed price.
@@ -135,12 +152,18 @@ export class RequestsController {
 
   /** Confirm the quote: the request starts searching, and one dispatch round is enqueued. */
   @Post(":id/confirm")
+  // 200, not Nest's POST default of 201: a confirm creates nothing, it moves a request that already
+  // exists from AWAITING_CONFIRMATION to SEARCHING. docs/API-DESIGN.md §3 documents => 200, and a
+  // partner building against the contract should get the status the contract names.
+  @HttpCode(HttpStatus.OK)
   @RateLimit(CONFIRM_PER_MINUTE, 60)
   async confirm(
-    @Param("id") requestId: string,
+    @Param("id", RequestIdPipe) requestId: string,
     @CurrentCaller() caller: Caller | null,
   ): Promise<unknown> {
     const user = requireCaller(caller);
+    // Validated before the database, so a garbage id is a 400 the client can act on rather than a
+    // 22P02 the filter turns into a 500 (AGENTS.md §2.7).
     await this.assertCustomerOwns(requestId, user.userId);
 
     // AWAITING_CONFIRMATION -> SEARCHING is the only legal confirmation transition, and the guarded
@@ -153,6 +176,21 @@ export class RequestsController {
     );
     if (!moved.changed) {
       return { id: requestId, status: await this.state.statusOf(requestId), dispatchQueued: false };
+    }
+
+    // The confirmation timestamp is what the cancellation fee rules measure the grace window from
+    // (packages/shared/src/tariff.ts). Nothing wrote it before this, so a cancellation after a
+    // confirmation reached `cancellationFee`'s "a request in a cancellable searching status must
+    // carry its confirmation timestamp" and threw: the rules could not run at all, and the driver
+    // was told nothing about what cancelling would cost (docs/API-DESIGN.md §3).
+    const stamped = await this.pool.query(
+      `UPDATE service_requests SET confirmed_at = now() WHERE id = $1 AND confirmed_at IS NULL`,
+      [requestId],
+    );
+    if ((stamped.rowCount ?? 0) === 0) {
+      // A request that just moved to SEARCHING with no timestamp is a defect, not a state to paper
+      // over: the fee rules would then throw on every cancellation (AGENTS.md §2.2).
+      throw new Error(`the confirmation timestamp for request ${requestId} was not written`);
     }
 
     await this.queue.enqueueDispatch(dispatchJobFor(requestId, 1));
@@ -168,10 +206,12 @@ export class RequestsController {
   @Get(":id")
   @RateLimit(READ_PER_MINUTE, 60)
   async read(
-    @Param("id") requestId: string,
+    @Param("id", RequestIdPipe) requestId: string,
     @CurrentCaller() caller: Caller | null,
   ): Promise<unknown> {
     const user = requireCaller(caller);
+    // Validated before the database, so a garbage id is a 400 the client can act on rather than a
+    // 22P02 the filter turns into a 500 (AGENTS.md §2.7).
     await this.assertCanRead(requestId, user.userId, user.role);
 
     const result = await this.pool.query<{
@@ -228,7 +268,181 @@ export class RequestsController {
         providerName: maySeeNames ? offer.legal_name : null,
       })),
       timeline: await this.state.timeline(requestId),
+      // The cancellation rules travel WITH the request, so the driver sees what cancelling costs
+      // before they tap the button (docs/API-DESIGN.md §3). The client never computes a fee.
+      cancellation: await this.cancellationFeeFor(requestId),
     };
+  }
+
+  /**
+   * Cancel a request.
+   *
+   * The fee rules are the server's (docs/API-DESIGN.md §3): free inside the grace window, then the
+   * tariff's cancel fee. The body carries only the customer's reason; the response carries what the
+   * cancellation costs, so the dialog can show it BEFORE the action — and a client that asks twice
+   * gets the same answer rather than a second charge.
+   */
+  @Post(":id/cancel")
+  // 200, for the same reason as confirm: a cancellation moves a request, it creates nothing.
+  @HttpCode(HttpStatus.OK)
+  @RateLimit(CANCEL_PER_MINUTE, 60)
+  async cancel(
+    @Param("id", RequestIdPipe) requestId: string,
+    @Body() body: unknown,
+    @CurrentCaller() caller: Caller | null,
+  ): Promise<unknown> {
+    const user = requireCaller(caller);
+    const reason = parseCancelReason(body);
+    await this.assertCustomerOwns(requestId, user.userId);
+
+    // What this cancellation COSTS, decided before it happens (docs/API-DESIGN.md §3): the shared
+    // fee rules are the server's, and the client shows them rather than inventing its own. A
+    // customer who cancels twice gets the same answer both times, because the rule is a function
+    // of the request's own timestamp.
+    const fee = await this.cancellationFeeFor(requestId);
+
+    // A second cancel is the SAME ANSWER, not an error. The shared state machine refuses a no-op
+    // transition on purpose (CANCELLED's legal targets are none), so the route short-circuits it
+    // here rather than letting a double tap on a weak connection look like a failure.
+    if (fee.status === "CANCELLED") {
+      return { id: requestId, status: "CANCELLED", cancellation: fee };
+    }
+
+    // The cancellation itself is idempotent: a second cancel finds the request already CANCELLED and
+    // the guarded UPDATE matches nothing, which is answered with the same body rather than an error.
+    const moved = await this.state.transition(
+      requestId,
+      "CANCELLED",
+      { id: user.userId, role: "CUSTOMER" },
+      { reason },
+    );
+    if (!moved.changed) {
+      const already = await this.state.statusOf(requestId);
+      return {
+        id: requestId,
+        status: already,
+        cancellation: await this.cancellationFeeFor(requestId),
+      };
+    }
+    return { id: requestId, status: "CANCELLED", cancellation: fee };
+  }
+
+  /**
+   * The cancellation rules for one request, as the tariff computes them.
+   *
+   * Read from the tariff in force and the request's own confirmation timestamp, so the number a
+   * customer is shown before tapping "cancel" is the number the platform would charge.
+   */
+  private async cancellationFeeFor(requestId: string): Promise<{
+    readonly status: string;
+    readonly policy: string;
+    readonly feeMinor: number;
+    readonly currency: string;
+    readonly labelKey: string;
+  }> {
+    const row = await this.pool.query<{
+      status: string;
+      confirmed_at: Date | null;
+    }>("SELECT status, confirmed_at FROM service_requests WHERE id = $1", [requestId]);
+    const found = row.rows[0];
+    if (found === undefined) {
+      throw new DomainError("not_found", "no such request");
+    }
+    const tariff = await this.tariffs.activeTariff();
+    const decision = cancellationFee(
+      tariff,
+      found.status,
+      found.confirmed_at === null
+        ? null
+        : Math.max(0, (Date.now() - found.confirmed_at.getTime()) / 1000),
+    );
+    return {
+      status: found.status,
+      policy: decision.policy,
+      feeMinor: decision.fee.amountMinor,
+      currency: decision.fee.currency,
+      labelKey: decision.labelKey,
+    };
+  }
+
+  /**
+   * Rate a finished job, and optionally report a problem with it.
+   *
+   * The rating is what the trust-and-safety pipeline reads (Phase 5); the report is what a dispute
+   * starts from. Both are the customer's own words, validated at the boundary and stored, never
+   * re-derived from anything.
+   */
+  @Post(":id/rating")
+  @RateLimit(RATING_PER_MINUTE, 60)
+  async rate(
+    @Param("id", RequestIdPipe) requestId: string,
+    @Body() body: unknown,
+    @CurrentCaller() caller: Caller | null,
+  ): Promise<unknown> {
+    const user = requireCaller(caller);
+    // Validated before the database, so a garbage id is a 400 the client can act on rather than a
+    // 22P02 the filter turns into a 500 (AGENTS.md §2.7).
+    const rating = parseRating(body);
+    await this.assertCustomerOwns(requestId, user.userId);
+
+    // A rating is a statement about a job that HAPPENED. Storing one for a request that is still
+    // searching (or that the customer cancelled before any provider was found) would put an opinion
+    // about a service that was never delivered into the trust pipeline that reads it — so it fails
+    // closed rather than letting a client rate anything it can name.
+    const status = await this.state.statusOf(requestId);
+    if (status === null) {
+      throw new DomainError("not_found", "no such request");
+    }
+    if (status !== "DONE" && status !== "DISPUTED") {
+      throw new DomainError(
+        "conflict",
+        `a request in status "${status}" cannot be rated: only a finished job can ` +
+          `(docs/API-DESIGN.md §3)`,
+      );
+    }
+
+    const stored = await this.pool.query(
+      `INSERT INTO request_ratings (request_id, customer_id, stars, report)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (request_id) DO UPDATE SET stars = EXCLUDED.stars, report = EXCLUDED.report
+       RETURNING id`,
+      [requestId, user.userId, rating.stars, rating.report],
+    );
+    if (stored.rows[0] === undefined) {
+      throw new Error("the rating insert reported no row");
+    }
+    return { id: requestId, rated: true };
+  }
+
+  /**
+   * A shareable link for a trip (docs/API-DESIGN.md §5).
+   *
+   * The token is minted server-side, so it is unguessable and expiring: the shared page shows only
+   * what a recipient may see — the provider's name, the vehicle class and a coarse position, never a
+   * phone number or an exact address.
+   */
+  @Post(":id/share")
+  @RateLimit(SHARE_PER_MINUTE, 60)
+  async share(
+    @Param("id", RequestIdPipe) requestId: string,
+    @CurrentCaller() caller: Caller | null,
+  ): Promise<unknown> {
+    const user = requireCaller(caller);
+    // Validated before the database, so a garbage id is a 400 rather than a 500 (AGENTS.md §2.7).
+    await this.assertCustomerOwns(requestId, user.userId);
+
+    const minted = await this.pool.query<{ token: string }>(
+      `INSERT INTO trip_share_tokens (request_id, token, expires_at)
+       VALUES ($1, encode(gen_random_bytes(16), 'hex'), now() + interval '4 hours')
+       ON CONFLICT (request_id) DO UPDATE SET expires_at = now() + interval '4 hours'
+       RETURNING token`,
+      [requestId],
+    );
+    const token = minted.rows[0]?.token;
+    if (token === undefined) {
+      throw new Error("the share-token upsert reported no row");
+    }
+    return { url: `${this.publicBaseUrl}/trips/${token}/live` };
   }
 
   /**
@@ -286,7 +500,11 @@ export class RequestsController {
            $7,
            CASE WHEN $8::float8 IS NULL THEN NULL
                 ELSE ST_SetSRID(ST_MakePoint($8, $9), 4326)::geography END,
-           CASE WHEN $8::float8 IS NULL THEN 'NONE' ELSE 'CUSTOM_PIN' END,
+           -- The enum cast below is not decoration: destination_type is a PostgreSQL enum
+           -- (migration 009), and a bare string parameter is a text the server refuses to coerce.
+           -- That failed loudly the first time a fresh database created a request, which is exactly
+           -- what should happen -- but it should not have taken a fresh database to notice.
+           CASE WHEN $8::float8 IS NULL THEN 'NONE' ELSE 'CUSTOM_PIN' END::destination_type,
            $10, 'DRAFT', $11, (SELECT id FROM tariff), $12)
          RETURNING id`,
         [
@@ -310,6 +528,31 @@ export class RequestsController {
       );
       const row = inserted.rows[0];
       if (row === undefined) throw new Error("the request insert reported no row");
+      // The timeline's first row, in the SAME transaction as the request itself: a request whose
+      // history begins at its first transition has nothing to point at in a dispute, which is the
+      // one moment the customer most needs it. `recordCreation` existed and was tested; no route
+      // ever called it, so every request's timeline started empty.
+      await this.state.recordCreation(row.id, customerId, client);
+
+      // Walked to AWAITING_CONFIRMATION in the same transaction, because the price is ALREADY known
+      // (AGENTS.md §6: the customer sees the number before anything is dispatched). This is the walk
+      // the method's own documentation described and its code never performed, so every confirm —
+      // the only route that moves a request into SEARCHING — was answered 409 "illegal transition
+      // DRAFT -> SEARCHING" and no request was ever dispatched.
+      await this.state.transition(
+        row.id,
+        "PENDING_PRICING",
+        { id: customerId, role: "CUSTOMER" },
+        { reason: "the price was computed with the request", from: "DRAFT" },
+        client,
+      );
+      await this.state.transition(
+        row.id,
+        "AWAITING_CONFIRMATION",
+        { id: customerId, role: "CUSTOMER" },
+        { reason: "the fixed price is ready for the customer to confirm", from: "PENDING_PRICING" },
+        client,
+      );
       await client.query("COMMIT");
       return row.id;
     } catch (error) {
@@ -342,7 +585,7 @@ export class RequestsController {
           AND (
             r.customer_id = $2
             OR EXISTS (SELECT 1 FROM offers o JOIN providers p ON p.id = o.provider_id
-                        WHERE o.request_id = r.id AND p.user_id = $2)
+                        WHERE o.request_id = r.id AND p.user_id = $2 AND o.status = 'ACCEPTED')
           )`,
       [requestId, userId],
     );

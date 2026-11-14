@@ -64,6 +64,41 @@ export class RedisRateLimitStore implements RateLimitStore {
     return Promise.resolve();
   }
 
+  /**
+   * Resolve once the client's socket is up, or reject if it never gets there.
+   *
+   * Why this exists: the very first request after a boot can arrive while the connection is still
+   * being established, and `enableOfflineQueue: false` (fail fast rather than park a command) means
+   * that request gets "unavailable" instead of an answer — the truthful one, but a caller that can
+   * wait for readiness tells the difference between "no budget" and "not connected yet".
+   */
+  whenReady(timeoutMs = 10_000): Promise<void> {
+    if (this.redis.status === "ready") return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        reject(
+          new Error(
+            `the rate limiter's Redis connection was not ready after ${String(timeoutMs)} ms`,
+          ),
+        );
+      }, timeoutMs);
+      const settle = (error?: Error): void => {
+        clearTimeout(timer);
+        this.redis.off("ready", onReady);
+        this.redis.off("end", onEnd);
+        this.redis.off("error", onError);
+        if (error === undefined) resolve();
+        else reject(error);
+      };
+      const onReady = (): void => settle();
+      const onEnd = (): void => settle(new Error("the rate limiter's Redis connection closed"));
+      const onError = (error: Error): void => settle(error);
+      this.redis.once("ready", onReady);
+      this.redis.once("end", onEnd);
+      this.redis.once("error", onError);
+    });
+  }
+
   private async rearmExpiry(key: string, windowSeconds: number): Promise<number> {
     await this.redis.expire(key, windowSeconds);
     return windowSeconds;

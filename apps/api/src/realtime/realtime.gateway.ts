@@ -20,17 +20,19 @@
  *     malformed `rooms.join` is ignored, not turned into a room name.
  */
 
-import { Logger, type OnModuleDestroy } from "@nestjs/common";
+import { Inject, Logger, type OnModuleDestroy } from "@nestjs/common";
 import {
   WebSocketGateway,
   WebSocketServer,
   SubscribeMessage,
   type OnGatewayConnection,
+  type OnGatewayInit,
 } from "@nestjs/websockets";
 import type { Server, Socket } from "socket.io";
 import { z } from "zod";
 import { allowedSocketOrigins } from "../config/cors.js";
 import type { AuthorizationContext, SocketAuthenticator } from "./socket-auth.js";
+import { JwtSocketAuthenticator, SocketAuthorizationContext } from "./socket-auth.js";
 import { POSITION_INTERVAL_MS, PositionIngest, reducePrecision } from "./position.ingest.js";
 
 export interface RealtimeEvents {
@@ -68,6 +70,12 @@ const PositionEvent = z.object({
 });
 
 @WebSocketGateway({
+  // PORT 0 MEANS "USE THE APPLICATION'S OWN HTTP SERVER", and it is load-bearing. Without it Nest
+  // hands the gateway no port, the platform-socket.io adapter reads that as "port undefined" rather
+  // than "port 0", and it opens a SECOND server of its own — on port 80, which a non-root container
+  // user cannot bind. The gateway then never comes up: `/socket.io/` is a 404 from Express, a
+  // customer's tracking screen says "no network" forever, and nothing in the log says why.
+  port: 0,
   // Reflecting any origin with credentials enabled would let a malicious page open a socket with the
   // user's cookies, so the allowlist is the configuration surface (docs/SECURITY.md §3, CORS).
   cors: {
@@ -86,7 +94,7 @@ const PositionEvent = z.object({
     credentials: true,
   },
 })
-export class RealtimeGateway implements OnGatewayConnection, OnModuleDestroy {
+export class RealtimeGateway implements OnGatewayConnection, OnGatewayInit, OnModuleDestroy {
   /**
    * Assigned by the @WebSocketServer() decorator when Nest boots the gateway. Optional here because a
    * unit test constructs the class directly, and a method that emits must degrade rather than throw
@@ -106,10 +114,20 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleDestroy {
    */
   private readonly authorised = new WeakMap<Socket, ReadonlySet<string>>();
 
+  /**
+   * The three things the gateway needs, each injected by an EXPLICIT token.
+   *
+   * A gate must be a Nest provider for its lifecycle hooks (`afterInit`, `handleConnection`) to run
+   * at all, and this module previously provided it through a `useFactory` — which constructs the
+   * class as a plain object and leaves Nest's WebSocketsController nothing to bind: no socket
+   * server, no `/socket.io/` route, and a driver's tracking screen stuck on "no network" while the
+   * application reported a clean boot. The tokens are explicit because the repo's test runner emits
+   * no `design:paramtypes` (the same reason every service in this API names its tokens).
+   */
   constructor(
-    private readonly authz: AuthorizationContext,
-    private readonly authenticator: SocketAuthenticator,
-    private readonly positions: PositionIngest = new PositionIngest(),
+    @Inject(SocketAuthorizationContext) private readonly authz: AuthorizationContext,
+    @Inject(JwtSocketAuthenticator) private readonly authenticator: SocketAuthenticator,
+    @Inject(PositionIngest) private readonly positions: PositionIngest = new PositionIngest(),
   ) {}
 
   /**
@@ -120,6 +138,23 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleDestroy {
    * adapter is a second Socket.IO server waiting to happen. Dropping the socket is the documented
    * socket.io way to refuse a connection, and it is what the client's `connect_error` sees.
    */
+  /**
+   * The gateway is up, and it is up ON THE APPLICATION'S PORT — which is the one thing an operator
+   * needs to be able to see. A gateway that silently opened its own server (or, worse, one that
+   * failed to open anything) is a customer whose tracking screen says "no network" forever while the
+   * server reports a clean boot. This line is the evidence either way.
+   */
+  afterInit(server: Server): void {
+    const address = server.httpServer.address();
+    this.logger.log(
+      `realtime gateway serving on ${
+        typeof address === "object" && address !== null
+          ? String(address.port)
+          : "the application's port"
+      }`,
+    );
+  }
+
   async handleConnection(socket: Socket): Promise<void> {
     try {
       const principal = await this.authenticator.authenticate(socket);
@@ -263,6 +298,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnModuleDestroy {
     event: K,
     payload: RealtimeEvents[K],
   ): void {
+    this.logger.debug(
+      `emit ${event} to request ${requestId}${this.server === undefined ? " (no server)" : ""}`,
+    );
     this.server?.to(`request:${requestId}`).emit(event, payload);
   }
 
