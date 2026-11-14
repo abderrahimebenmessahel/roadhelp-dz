@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type pg from "pg";
 import {
   PROBLEM_TO_SERVICE,
+  PROVIDER_HELD_STATUSES,
   rankCandidates as sharedRankCandidates,
   shouldEscalate as sharedShouldEscalate,
   type Actor,
@@ -219,6 +220,26 @@ describe("the candidate query", () => {
 
     const call = recorded.find((entry) => /SELECT provider_id, provider_class/.test(entry.text));
     expect(call?.text).toContain("DISTINCT ON (p.id)");
+  });
+
+  it("never offers a provider who already holds an accepted job", async () => {
+    const { pool, recorded } = scriptedPool(roundHandlers());
+    const service = new DispatchService(pool, routing(), recordingState());
+
+    await service.findCandidates(CONTEXT);
+
+    // The third exclusion, and the one that makes "a provider can only be in one place" (ADR-0015)
+    // true rather than aspirational: a provider driving to or working on another job must not be
+    // offered a second one, or they would accept it and be in two places at once.
+    const call = recorded.find((entry) => /SELECT provider_id, provider_class/.test(entry.text));
+    expect(call?.text).toContain("busy.status = 'ACCEPTED'");
+    expect(call?.text).toContain("held.status = ANY($8::request_status[])");
+    // The parameter the clause reads, in the position the SQL names it: $1 lng, $2 lat, $3 radius,
+    // $4 services, $5 vehicle class, $6 limit, $7 request id, $8 the held statuses. A clause whose
+    // parameter list is mis-numbered or reordered is invisible to a fake pool that answers by regex.
+    const held = [...PROVIDER_HELD_STATUSES];
+    expect(call?.values?.[7]).toEqual(held);
+    expect(call?.values?.length).toBe(8);
   });
 
   it("ranks by road distance with a fairness term computed from recent load", async () => {

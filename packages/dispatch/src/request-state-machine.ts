@@ -111,9 +111,16 @@ export class RequestStateMachine {
    *
    * A request's timeline starts with its creation; without this first row a dispute would begin with
    * a transition whose `from_status` is null and the customer would have nothing to point at.
+   *
+   * `executor` lets the caller write the row in the same transaction as the request itself, so a
+   * request can never exist without its opening history entry.
    */
-  async recordCreation(requestId: string, actorId: string | null): Promise<void> {
-    await this.pool.query(
+  async recordCreation(
+    requestId: string,
+    actorId: string | null,
+    executor: QueryRunner = this.pool,
+  ): Promise<void> {
+    await executor.query(
       `INSERT INTO request_status_history (request_id, from_status, to_status, actor_id, actor_role)
        VALUES ($1, 'DRAFT', 'DRAFT', $2, 'CUSTOMER')`,
       [requestId, actorId],

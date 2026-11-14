@@ -13,7 +13,6 @@
 
 import { Injectable, Logger, type OnModuleDestroy } from "@nestjs/common";
 import { Queue } from "bullmq";
-import { Redis } from "ioredis";
 import {
   RoadHelpQueue,
   type DispatchJob,
@@ -24,12 +23,20 @@ import {
 export interface BullMqDispatchQueueOptions {
   /** The Redis connection string. Empty means "not configured", which is a failure, not a default. */
   readonly url: string | null;
+  /**
+   * Fail fast instead of queueing a command while the socket is down.
+   *
+   * This is the API's own `enqueueDispatch` behaviour, NOT BullMQ's internal setup: BullMQ opens its
+   * own connections and does a version handshake on each, and a handshake that is told to fail fast
+   * instead of waiting becomes an unhandled rejection the moment the socket goes away — which is how
+   * a green suite goes red in whichever test was running when its Redis container stopped.
+   */
+  readonly enableOfflineQueue?: boolean | undefined;
 }
 
 @Injectable()
 export class BullMqDispatchQueue implements DispatchQueuePort, OnModuleDestroy {
   private readonly logger = new Logger(BullMqDispatchQueue.name);
-  private readonly connection: Redis;
   private readonly dispatchQueue: Queue;
   private readonly expiryQueue: Queue;
 
@@ -40,16 +47,21 @@ export class BullMqDispatchQueue implements DispatchQueuePort, OnModuleDestroy {
           "(docs/SECURITY.md §3, Denial of service: a confirmed request would never be dispatched).",
       );
     }
-    // The connection is shared by both queues: a producer opens one socket per queue otherwise, and
-    // the worker's name for the same backend keeps the two sides recognisable in `redis-cli`.
-    this.connection = new Redis(options.url, {
-      // Fail fast instead of queueing: a command parked in the offline queue turns a refused enqueue
-      // into an unbounded wait inside a request.
-      enableOfflineQueue: false,
-      maxRetriesPerRequest: 1,
-      connectionName: "roadhelp-dispatch-producer",
-    });
-    const connection = { connection: this.connection };
+    // Each queue creates and OWNS its connection, which is BullMQ's own pattern and the reason the
+    // shutdown is clean: `Queue.close()` closes the client it made, so nothing is left holding a
+    // socket that is about to disappear underneath it. Sharing one client between two queues (and
+    // their version handshakes) is what made the teardown reject with "Stream isn't writeable".
+    const connection = {
+      connection: {
+        url: options.url,
+        // The API's enqueue behaviour: a command that cannot be sent NOW fails, rather than sitting
+        // in the offline queue and turning a refused dispatch into an unbounded wait inside a
+        // request the driver is waiting on.
+        enableOfflineQueue: options.enableOfflineQueue ?? false,
+        maxRetriesPerRequest: 1,
+        connectionName: "roadhelp-dispatch-producer",
+      },
+    };
     this.dispatchQueue = new Queue(RoadHelpQueue.DISPATCH, {
       ...connection,
       defaultJobOptions: {
@@ -72,10 +84,42 @@ export class BullMqDispatchQueue implements DispatchQueuePort, OnModuleDestroy {
   }
 
   async enqueueDispatch(job: DispatchJob): Promise<void> {
-    // The request id is the job id, so a duplicate enqueue (a client double-tapping confirm) does not
-    // produce two rounds for one request.
-    await this.dispatchQueue.add("round", job, { jobId: `${job.requestId}:${String(job.round)}` });
+    // The job id names the REQUEST and its round, and that is what makes a duplicate enqueue (a
+    // client double-tapping confirm) produce no second round.
+    //
+    // But it also means a LATER round for the same request needs a different id: BullMQ does not
+    // create a second job when a custom id already exists anywhere in Redis — including a job it
+    // finished an hour earlier and is holding for `removeOnComplete` — so a round 2 keyed
+    // "request:1" is silently dropped while round 1's completed job is still retained. Rounds past
+    // the first therefore carry a unique suffix, and the REQUEST still dedupes its own retries
+    // because those all carry round 1.
+    const roundSuffix = job.round <= 1 ? "" : `:try${String(job.round)}`;
+    await this.dispatchQueue.add("round", job, {
+      jobId: `${job.requestId}:${String(job.round)}${roundSuffix}`,
+    });
     this.logger.debug(`dispatch round ${String(job.round)} queued for request ${job.requestId}`);
+  }
+
+  /**
+   * Resolve once the producer can actually enqueue.
+   *
+   * The socket connects asynchronously and a command sent before it is up is refused rather than
+   * queued (`enableOfflineQueue: false`), so the first confirm after a boot would otherwise fail with
+   * "unavailable" — a request the customer already paid attention to, refused for an infrastructure
+   * reason. BullMQ's own queues each do a version handshake on first use, so this waits for both.
+   */
+  async whenReady(timeoutMs = 15_000): Promise<void> {
+    const timer = setTimeout(() => {
+      throw new Error(`the dispatch queue was not ready after ${String(timeoutMs)} ms`);
+    }, timeoutMs);
+    try {
+      // Each queue owns its connection, and each does its own version handshake on it: waiting for
+      // both is what "the producer can enqueue" means.
+      await this.dispatchQueue.waitUntilReady();
+      await this.expiryQueue.waitUntilReady();
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async enqueueExpiry(job: ExpiryJob): Promise<void> {
@@ -85,11 +129,11 @@ export class BullMqDispatchQueue implements DispatchQueuePort, OnModuleDestroy {
     );
   }
 
-  /** Close both queues and the connection, on shutdown. */
+  /** Close both queues — and the connections each of them owns — on shutdown. */
   async close(): Promise<void> {
+    // Closing a queue closes the client it created; nothing else holds a socket afterwards.
     await this.dispatchQueue.close();
     await this.expiryQueue.close();
-    this.connection.disconnect();
   }
 
   /**
@@ -106,12 +150,8 @@ export class BullMqDispatchQueue implements DispatchQueuePort, OnModuleDestroy {
    * be running when they landed.
    */
   async onModuleDestroy(): Promise<void> {
-    try {
-      await this.close();
-    } catch (error) {
-      this.logger.warn(
-        `the dispatch queue did not close cleanly: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
+    // No try/catch here: `close()` already handles a connection that is gone, and a shutdown path
+    // that can throw is a shutdown path that can crash the process on its way out.
+    await this.close();
   }
 }

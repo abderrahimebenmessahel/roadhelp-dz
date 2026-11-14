@@ -19,6 +19,7 @@ import type pg from "pg";
 import {
   DEFAULT_DISPATCH_POLICY,
   PROBLEM_TO_SERVICE,
+  PROVIDER_HELD_STATUSES,
   fairnessForLoad,
   rankCandidates,
   shouldEscalate,
@@ -46,9 +47,12 @@ import type { RoutingPort } from "./routing.js";
  *  - `DISTINCT ON (p.id)` — the join to `provider_capabilities` produces one row per matching
  *    capability, and a provider able to serve two of the requested services would otherwise appear
  *    twice, be offered twice, and hit `offers_one_open_per_provider` mid-round.
- *  - the two `NOT EXISTS` — never offer a provider who already holds an open offer (a provider can
- *    only be in one place), and never re-offer a provider who already saw THIS request, whether they
- *    declined it or let it expire. Round 2 therefore picks the next-best providers, not the same ones.
+ *  - the three `NOT EXISTS` — never offer a provider who already holds an open offer (a provider can
+ *    only be in one place), never one who is already DRIVING TO or WORKING ON another job (the same
+ *    rule, and the half of it that was missing: a provider holding an accepted job was still being
+ *    offered new ones, and accepting a second would have left them holding two), and never re-offer
+ *    a provider who already saw THIS request, whether they declined it or let it expire. Round 2
+ *    therefore picks the next-best providers, not the same ones.
  *
  * The provider's own position comes out of the same query, so routing does not need a second round
  * trip per candidate.
@@ -74,6 +78,13 @@ const CANDIDATE_SQL = `
       AND pc.vehicle_class = $5::text
       AND NOT EXISTS (
         SELECT 1 FROM offers o WHERE o.provider_id = p.id AND o.status = 'OFFERED'
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM offers busy
+          JOIN service_requests held ON held.id = busy.request_id
+        WHERE busy.provider_id = p.id
+          AND busy.status = 'ACCEPTED'
+          AND held.status = ANY($8::request_status[])
       )
       AND NOT EXISTS (
         SELECT 1 FROM offers seen
@@ -271,6 +282,10 @@ export class DispatchService {
       context.vehicleClass,
       this.policy.candidateLimit,
       context.requestId,
+      // The statuses in which a provider is already committed to another job (shared):
+      // ACCEPTED, EN_ROUTE, ARRIVED, LOADING, IN_PROGRESS. A provider in any of them cannot be
+      // offered a second one.
+      [...PROVIDER_HELD_STATUSES],
     ]);
 
     // One query for every candidate's recent load, so the fairness term is a fact rather than a

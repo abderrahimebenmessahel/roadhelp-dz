@@ -242,12 +242,17 @@ export async function runSeed(databaseUrl: string, options: SeedOptions = {}): P
         ],
       );
 
+      // The capability records what the generator decided for THIS provider. Writing a constant
+      // instead of `seeded.vehicleClass` is not a shortcut: dispatch matches `pc.vehicle_class` to the
+      // request's class exactly (ADR-0015 §candidate eligibility), so a provider whose row says
+      // POIDS_LOURD while its own class is CITADINE is invisible to every citadine job — a seeded
+      // fleet that a real request can never match.
       for (const service of seeded.services) {
         await client.query(
           `INSERT INTO provider_capabilities (provider_id, service_type, vehicle_class)
-           VALUES ($1, $2, 'POIDS_LOURD')
+           VALUES ($1, $2, $3)
            ON CONFLICT (provider_id, service_type, vehicle_class) DO NOTHING`,
-          [id, service],
+          [id, service, seeded.vehicleClass],
         );
       }
       providerIds.push(id);
