@@ -14,9 +14,9 @@ info:
   description: |
     Free, non-profit roadside-assistance platform for Algeria.
 
-    **Status: Phase 1.** The tariff quote, the diagnostic tree, the health endpoints and the OTP
-    auth flow (`/auth/*`) exist. The request flow is Phase 3 and the partner API is Phase 6 (see
-    `docs/ROADMAP.md`).
+    **Status: Phase 3.** The tariff quote, the diagnostic tree, the health endpoints, the OTP auth
+    flow (`/auth/*`) and the customer request surface (`/requests/*`) with its offers, provider jobs
+    and emergency numbers exist. The partner API is Phase 6 (see `docs/ROADMAP.md`).
 
     **Money:** all amounts are integer minor units with an explicit currency. The client never sends a
     price; prices are computed server-side only (ADR-0010).
@@ -55,6 +55,22 @@ tags:
       deploy. The platform records what an administrator reviewed; it never asserts that a licence is
       valid (docs/LEGAL-CHECKLIST.md §3). The configuration and review routes are deliberately absent
       from this published spec.
+  - name: requests
+    description: |
+      The customer's side of a job (docs/API-DESIGN.md §3). A request is created at a fixed,
+      server-computed price, confirmed to start dispatch, re-read by any client that missed a socket
+      frame, cancelled against the fee rules the SERVER states, rated once a job is DONE, and shared
+      through a server-minted expiring token. The body never carries a price.
+  - name: offers
+    description: |
+      Answering a dispatch offer. Exactly one provider wins, enforced by a transactional guarded
+      UPDATE rather than by application code (ADR-0015), and a lost race is a `409` that never says
+      which provider won.
+  - name: emergency
+    description: |
+      The emergency numbers, from the deployment's own configuration and reachable with no account
+      and no network (AGENTS.md §6). These digits are never hard-coded in a UI string: a wrong 14 is
+      the worst bug in the product.
 
 paths:
   /health/live:
@@ -120,6 +136,14 @@ paths:
         `priceSnapshot` when the customer confirms (Phase 3, ADR-0010).
 
         The same formula runs for every caller, so this endpoint is also what the load test exercises.
+
+        These two parameters are the quote's ONLY inputs. There is deliberately NO `localHour`, even
+        though the tariff has a night surcharge: the hour is derived from the server's clock, because
+        a price-determining input must not be under the caller's control (ADR-0010). A client that
+        could neutralise the surcharge by omitting a parameter would be quoted 20% below the tariff,
+        and that number is frozen into the immutable snapshot at confirmation. The boundary is
+        `.strict()`, so a query carrying any other parameter — a `price`, a `localHour` — is refused
+        with `400 invalid_input` rather than quietly ignored.
       operationId: quoteTariff
       security: []
       parameters:
@@ -136,14 +160,6 @@ paths:
           required: true
           schema:
             $ref: "#/components/schemas/VehicleClass"
-        - name: localHour
-          in: query
-          required: false
-          description: Local Algerian hour (0-23) for the night surcharge window. Omit to neutralise the surcharge.
-          schema:
-            type: integer
-            minimum: 0
-            maximum: 23
       responses:
         "200":
           description: The computed quote.
@@ -565,8 +581,730 @@ paths:
         "403":
           $ref: "#/components/responses/ProblemDetails"
 
+  /emergency-numbers:
+    get:
+      tags: [emergency]
+      summary: The emergency numbers, from configuration
+      security: []
+      description: |
+        PUBLIC and cacheable: a stranded driver with no account, and possibly no network, must
+        still be able to read the list (AGENTS.md §6). The digits are the deployment's
+        `EMERGENCY_NUMBERS`, never hard-coded in a UI string — a wrong 14 is the worst bug in the
+        product. Each carries the `tel:` URL the SOS button dials, so the client's offline copy is
+        exactly this payload.
+      operationId: listEmergencyNumbers
+      responses:
+        "200":
+          description: The configured numbers, in the deployment's default language and both others.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmergencyNumbers"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /requests:
+    post:
+      tags: [requests]
+      summary: Create a request at a fixed, server-computed price
+      description: |
+        The body carries NO price and NO distance (AGENTS.md §6, ADR-0010): the tariff engine
+        computes the price from the coordinates and the vehicle class, and the snapshot is stored
+        with the request.
+
+        The row is created `DRAFT` and immediately walked to `AWAITING_CONFIRMATION`, because the
+        price is already known — the customer sees the number BEFORE anything is dispatched.
+
+        An `Idempotency-Key` header is REQUIRED: a retry after a dead connection must map to the
+        same request, never create a second one. A replay answers with the existing row and
+        `replayed: true`.
+      operationId: createRequest
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRequest"
+      responses:
+        "201":
+          description: The request, priced. `replayed` is true when this key was already used.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedRequest"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /requests/{requestId}:
+    get:
+      tags: [requests]
+      summary: The authoritative state of one request
+      description: |
+        What a client re-syncs from after a socket reconnect, because a socket delivers "at most
+        once" and the database cannot lose an event. Carries the offers, the timeline and the
+        cancellation rules for this request.
+      operationId: readRequest
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200":
+          description: The request, its offers, its timeline and its cancellation rules.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RequestDetail"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "404":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /requests/{requestId}/confirm:
+    post:
+      tags: [requests]
+      summary: Confirm the fixed price, which starts dispatch
+      description: |
+        The only legal confirmation transition (`AWAITING_CONFIRMATION` → `SEARCHING`). The guarded
+        UPDATE makes a double confirm — a double tap on a weak connection — a no-op. The request's
+        own `confirmed_at` is stamped here, because the cancellation fee rules measure their grace
+        window from it.
+      operationId: confirmRequest
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200":
+          description: The request is searching and one dispatch round was queued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfirmedRequest"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "404":
+          $ref: "#/components/responses/ProblemDetails"
+        "409":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /requests/{requestId}/cancel:
+    post:
+      tags: [requests]
+      summary: Cancel a request, with the fee the server decides
+      description: |
+        The fee rules are the tariff's and the SERVER's (docs/API-DESIGN.md §3): free before
+        confirmation, free inside the grace window measured from `confirmed_at`, and the tariff's
+        cancel fee after it. The client shows the rule; it never computes the fee.
+
+        The cancellation is idempotent: a second cancel finds the request already `CANCELLED` and
+        answers with the same rules rather than an error.
+      operationId: cancelRequest
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CancelRequest"
+      responses:
+        "200":
+          description: The request is cancelled, with the rules that applied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CancelledRequest"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "404":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /requests/{requestId}/rating:
+    post:
+      tags: [requests]
+      summary: Rate a finished job, and optionally report a problem with it
+      description: |
+        A rating is a statement about a job that HAPPENED: only a request in `DONE` (or
+        `DISPUTED`) may be rated, and anything else is refused rather than storing an opinion about
+        a service that was never delivered. One rating per request; a second one updates it.
+      operationId: rateRequest
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RatingRequest"
+      responses:
+        "201":
+          description: The rating is stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RatedRequest"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "404":
+          $ref: "#/components/responses/ProblemDetails"
+        "409":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /requests/{requestId}/share:
+    post:
+      tags: [requests]
+      summary: Mint a shareable trip link
+      description: |
+        The token is minted server-side (16 random bytes, four-hour expiry), so it is unguessable
+        and it expires. The shared page shows the provider's name, the vehicle class and a coarse
+        position — never a phone number or an exact address.
+      operationId: shareRequest
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "201":
+          description: The share URL.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SharedRequest"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "404":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /offers/{offerId}/accept:
+    post:
+      tags: [offers]
+      summary: Accept an offer — exactly one provider wins
+      description: |
+        TWO PROVIDERS MUST NEVER ACCEPT THE SAME JOB (ADR-0015). The acceptance is one guarded
+        UPDATE inside one transaction in the dispatch package, and the request row is locked before
+        the offer is, so two providers racing on two offers of one request cannot both win.
+
+        `409` is `offer_already_taken`, with the SAME body for "another provider won" and "your
+        offer expired while you were reading it": a client that can tell them apart can be told how
+        to retry into a race.
+      operationId: acceptOffer
+      parameters:
+        - $ref: "#/components/parameters/OfferId"
+      responses:
+        "200":
+          description: The request this provider now holds.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcceptedOffer"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "409":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /offers/{offerId}/decline:
+    post:
+      tags: [offers]
+      summary: Decline an offer, releasing the provider for the next job
+      description: |
+        A provider who cannot take this job declines it and is immediately free for another. An
+        offer that has already been accepted, declined or expired answers `409` rather than a
+        success that never happened.
+      operationId: declineOffer
+      parameters:
+        - $ref: "#/components/parameters/OfferId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeclineOffer"
+      responses:
+        "200":
+          description: The offer is declined.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeclinedOffer"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "409":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /providers/me/offers:
+    get:
+      tags: [providers]
+      summary: The open offers this provider must answer, nearest first
+      description: |
+        Each offer carries the fixed price too: an offer that hides its price is an offer that gets
+        declined for the wrong reason (ADR-0010).
+      operationId: listProviderOffers
+      responses:
+        "200":
+          description: The offers, nearest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderOffers"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /providers/me/location:
+    post:
+      tags: [providers]
+      summary: A position update, at the precision the purpose needs
+      description: |
+        While the provider holds a job the position is stored at five decimals, because the
+        customer's map needs it; between jobs three decimals (~110 m) is enough to be found by
+        dispatch and is what the retention job will eventually purge (docs/SECURITY.md §5).
+
+        Throttled to one update per provider per five seconds, on top of the per-minute budget: a
+        phone that reports every second does not have a better position.
+      operationId: updateProviderLocation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProviderLocation"
+      responses:
+        "200":
+          description: The stored position and the precision actually applied.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoredProviderLocation"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /providers/me/jobs/{requestId}/status:
+    post:
+      tags: [providers]
+      summary: Move a job the provider holds forward, or release it
+      description: |
+        The statuses are the state machine's own (packages/shared): `EN_ROUTE` → `ARRIVED` →
+        `IN_PROGRESS` → `DONE` from a held job, or `CANCELLED` to release it. A provider releases
+        a job back to `SEARCHING` when they cannot come, and a fresh dispatch round is queued — the
+        customer is never left believing a provider who has in fact gone.
+
+        The provider must HOLD the job: only the provider who accepted it may move it, and the
+        transition must be legal from the job's current status. A provider who does not hold the
+        job is refused rather than told the job does not exist.
+      operationId: updateProviderJobStatus
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProviderJobStatus"
+      responses:
+        "200":
+          description: The job's new status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpdatedProviderJobStatus"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "404":
+          $ref: "#/components/responses/ProblemDetails"
+        "409":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
 components:
   schemas:
+
+    EmergencyNumbers:
+      type: object
+      description: |
+        The emergency numbers as the deployment configured them. The digits come from
+        `EMERGENCY_NUMBERS`, never from a UI string (AGENTS.md §6).
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [label, labelAr, labelFr, phone, telUrl]
+            properties:
+              label:
+                type: string
+                description: The label in the deployment's default language.
+              labelAr: { type: string }
+              labelFr: { type: string }
+              phone:
+                type: string
+                description: The digits, exactly as configured.
+              telUrl:
+                type: string
+                description: The native dial link, e.g. `tel:14`. Works with no network.
+
+    CreateRequest:
+      type: object
+      description: |
+        The client's side of a request. There is deliberately NO `price` and NO `distance`: those
+        are computed server-side (AGENTS.md §6, ADR-0010), and a schema that accepted one would be
+        an invitation to send one.
+
+        A point outside Algeria is refused (lat 18.9-37.2, lng -8.7..11.9): a pin on the wrong
+        continent is a client bug a driver can act on, not a 500. A field this schema does not name
+        is REJECTED too, not stripped (docs/SECURITY.md §3-T): a client that sends a `price` or a
+        `status` is told no, so an attempt to smuggle one is never silently tolerated.
+      required: [problemType, vehicleClass, pickup]
+      properties:
+        problemType: { $ref: "#/components/schemas/ProblemType" }
+        vehicleClass: { $ref: "#/components/schemas/VehicleClass" }
+        pickup: { $ref: "#/components/schemas/GeoPoint" }
+        pickupManual:
+          type: boolean
+          default: false
+          description: True when the driver placed the pin by hand.
+        destination:
+          $ref: "#/components/schemas/GeoPoint"
+          description: A tow needs one; every other problem is priced as a service call.
+
+    CreatedRequest:
+      type: object
+      required: [id, status, replayed, price]
+      properties:
+        id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/RequestStatus" }
+        replayed:
+          type: boolean
+          description: True when this idempotency key was already used, so the client can say so.
+        price: { $ref: "#/components/schemas/PriceSnapshot" }
+
+    RequestDetail:
+      type: object
+      required: [id, status, cancellation]
+      properties:
+        id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/RequestStatus" }
+        problemType: { $ref: "#/components/schemas/ProblemType" }
+        vehicleClass: { $ref: "#/components/schemas/VehicleClass" }
+        price: { $ref: "#/components/schemas/PriceSnapshot" }
+        createdAt: { type: string, format: date-time }
+        cancellation: { $ref: "#/components/schemas/Cancellation" }
+        offers:
+          type: array
+          items: { $ref: "#/components/schemas/OfferDetail" }
+        timeline:
+          type: array
+          description: The request's real transitions, oldest first. A dispute is won with these.
+          items: { $ref: "#/components/schemas/TimelineEntry" }
+
+    ConfirmedRequest:
+      type: object
+      required: [id, status, dispatchQueued]
+      properties:
+        id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/RequestStatus" }
+        dispatchQueued:
+          type: boolean
+          description: False when this request was already searching — a double confirm, answered.
+
+    CancelRequest:
+      type: object
+      description: The customer's reason. The fee the server decides is not in this body.
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          enum:
+            - FOUND_OWN_SOLUTION
+            - NO_LONGER_NEEDED
+            - TOO_EXPENSIVE
+            - PROVIDER_TOO_FAR
+            - OTHER
+
+    Cancellation:
+      type: object
+      description: |
+        What cancelling would cost, as the tariff computes it. The server decides this and the
+        client only shows it (docs/API-DESIGN.md §3). It travels WITH the request, so a driver sees
+        the fee before tapping the button, and it is a function of the request's own `confirmed_at`
+        — asking twice gets the same answer both times.
+      required: [status, policy, feeMinor, currency, labelKey]
+      properties:
+        status:
+          allOf:
+            - $ref: "#/components/schemas/RequestStatus"
+          description: The request's status at the moment the rule was evaluated.
+        policy:
+          type: string
+          enum:
+            - free_before_confirm
+            - free_within_grace_window
+            - fee_applies
+            - not_cancellable
+        feeMinor: { type: integer, minimum: 0 }
+        currency: { type: string, examples: [DZD] }
+        labelKey:
+          type: string
+          examples: [cancel.free_before_confirm, cancel.free_within_grace_window, cancel.fee_applies, cancel.not_cancellable]
+          description: |
+            The server's OWN key for the sentence, from `@roadhelp/shared`'s tariff rules. A client
+            switches on `policy` (the stable part) and resolves its own catalog; this key is what a
+            server-side surface or a report uses, so the two never diverge silently. Never a display
+            string.
+
+    CancelledRequest:
+      type: object
+      required: [id, status, cancellation]
+      properties:
+        id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/RequestStatus" }
+        cancellation: { $ref: "#/components/schemas/Cancellation" }
+
+    RatingRequest:
+      type: object
+      required: [stars]
+      properties:
+        stars: { type: integer, minimum: 1, maximum: 5 }
+        report:
+          type: [string, "null"]
+          maxLength: 2000
+          description: A free-text report. This is what a dispute starts from.
+
+    RatedRequest:
+      type: object
+      required: [id, rated]
+      properties:
+        id: { type: string, format: uuid }
+        rated: { type: boolean }
+
+    SharedRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: The expiring, unguessable link the recipient opens.
+
+    OfferDetail:
+      type: object
+      description: |
+        An offer on a request. The customer sees the provider's name; a PROVIDER caller reading
+        this route is not told the identities of the providers it is competing with — dispatch's
+        own ranking is not public information.
+      required: [id, status]
+      properties:
+        id: { type: string, format: uuid }
+        rank:
+          type: [integer, "null"]
+          minimum: 1
+          description: Null when the caller may not see it.
+        status:
+          type: string
+          enum: [OFFERED, ACCEPTED, DECLINED, EXPIRED, CANCELLED]
+        etaSeconds: { type: [integer, "null"], minimum: 0 }
+        providerName: { type: [string, "null"] }
+
+    TimelineEntry:
+      type: object
+      required: [from, to, at, reason]
+      properties:
+        from:
+          oneOf:
+            - $ref: "#/components/schemas/RequestStatus"
+            - type: "null"
+          description: "Null for the row's own creation: it came from nowhere."
+        to: { $ref: "#/components/schemas/RequestStatus" }
+        at: { type: string, format: date-time }
+        reason: { type: [string, "null"] }
+
+    DeclineOffer:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          enum: [TOO_FAR, BUSY, OTHER]
+
+    DeclinedOffer:
+      type: object
+      required: [offerId, status]
+      properties:
+        offerId: { type: string, format: uuid }
+        status: { type: string, enum: [DECLINED] }
+
+    AcceptedOffer:
+      type: object
+      required: [requestId, status, pickup]
+      properties:
+        requestId: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/RequestStatus" }
+        pickup:
+          oneOf:
+            - $ref: "#/components/schemas/GeoPoint"
+            - type: "null"
+          description: |
+            Null only when the journey cannot be started: the offer's request row vanished before
+            the position could be read, and the caller is told `ACCEPTED` with nothing to drive to.
+
+    ProviderOffers:
+      type: object
+      required: [offers]
+      properties:
+        offers:
+          type: array
+          items:
+            type: object
+            required: [offerId, requestId, status, price]
+            properties:
+              offerId: { type: string, format: uuid }
+              requestId: { type: string, format: uuid }
+              rank: { type: integer, minimum: 1 }
+              expiresAt: { type: string, format: date-time }
+              distanceMeters: { type: [number, "null"], minimum: 0 }
+              etaSeconds: { type: [number, "null"], minimum: 0 }
+              status: { type: string, enum: [OFFERED] }
+              problemType: { $ref: "#/components/schemas/ProblemType" }
+              vehicleClass: { $ref: "#/components/schemas/VehicleClass" }
+              price:
+                $ref: "#/components/schemas/PriceSnapshot"
+                description: |
+                  The fixed price, shown to the provider too: an offer that hides its price is an
+                  offer that gets declined for the wrong reason (ADR-0010).
+              pickup: { $ref: "#/components/schemas/GeoPoint" }
+
+    ProviderLocation:
+      type: object
+      description: A provider's position, in Algeria's extent (lat 18.9-37.2, lng -8.7..11.9).
+      required: [lat, lng]
+      properties:
+        lat: { type: number, minimum: -90, maximum: 90 }
+        lng: { type: number, minimum: -180, maximum: 180 }
+        accuracy: { type: number, minimum: 0 }
+        speedKph: { type: number, minimum: 0, maximum: 200 }
+
+    StoredProviderLocation:
+      type: object
+      description: What was actually stored, and at what precision.
+      required: [stored, precisionDecimals, broadcastingTo]
+      properties:
+        stored:
+          type: object
+          required: [lat, lng]
+          properties:
+            lat: { type: number }
+            lng: { type: number }
+        precisionDecimals:
+          type: integer
+          description: 5 while the provider holds a job, 3 between jobs (docs/SECURITY.md §5).
+        broadcastingTo:
+          type: [string, "null"]
+          format: uuid
+          description: The request whose room received this position, when there is one.
+
+    ProviderJobStatus:
+      type: object
+      description: |
+        The status a provider moves a held job into, from the state machine's own vocabulary.
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [EN_ROUTE, ARRIVED, IN_PROGRESS, DONE, CANCELLED]
+        reason: { type: [string, "null"], maxLength: 500 }
+
+    UpdatedProviderJobStatus:
+      type: object
+      required: [requestId, status]
+      properties:
+        requestId: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/RequestStatus" }
+        previousStatus: { $ref: "#/components/schemas/RequestStatus" }
+
+    PriceSnapshot:
+      type: object
+      description: |
+        The price the server computed, frozen with the request. A client never sends one of these;
+        it only reads them (AGENTS.md §6, ADR-0010).
+      required: [totalMinor, currency, distanceMeters]
+      properties:
+        totalMinor: { type: integer, minimum: 0 }
+        currency: { type: string, examples: [DZD] }
+        distanceMeters: { type: number, minimum: 0 }
+        capApplied:
+          type: boolean
+          description: True when the tariff's hard cap limited the price. Surfaced, never silent.
+
+    RequestStatus:
+      type: string
+      description: |
+        The request state machine's statuses (packages/shared/src/request-state-machine.ts). Only
+        the transitions in that table are legal; an illegal one throws rather than being ignored.
+      enum:
+        - DRAFT
+        - PENDING_PRICING
+        - AWAITING_CONFIRMATION
+        - SEARCHING
+        - OFFERED
+        - ACCEPTED
+        - EN_ROUTE
+        - ARRIVED
+        - LOADING
+        - IN_PROGRESS
+        - DONE
+        - CANCELLED
+        - DISPUTED
+        - RESOLVED
     GeoPoint:
       type: object
       description: WGS84 degrees. Stored as a PostGIS geography(Point,4326).
@@ -1048,6 +1786,40 @@ components:
             A stable machine-readable code from `@roadhelp/shared`'s `ERROR_CODES`. Clients switch on
             this, never on `detail`.
         requestId: { type: string }
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        MINTED ON THE DEVICE and persisted with the request, so a retry after a dead connection maps
+        to the SAME request on the server rather than creating a second one (docs/API-DESIGN.md §3).
+        A request created without one can be duplicated by a retry, so the route demands it. The
+        server enforces exactly this: a non-empty value of at most 200 characters.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+
+    RequestId:
+      name: requestId
+      in: path
+      required: true
+      description: |
+        A uuid, validated before it reaches the database: a garbage id answers `400` naming the
+        path, not a `500` from a driver error (AGENTS.md §2.7).
+      schema:
+        type: string
+        format: uuid
+
+    OfferId:
+      name: offerId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
 
   responses:
     ProblemDetails:

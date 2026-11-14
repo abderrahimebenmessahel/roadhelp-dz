@@ -63,6 +63,21 @@ const CLIENT_OPERATIONS: readonly { readonly method: string; readonly operation:
   { method: "getProviderVerification", operation: "getProviderVerification" },
   { method: "createDocumentUploadUrl", operation: "createDocumentUploadUrl" },
   { method: "submitProviderDocument", operation: "submitProviderDocument" },
+  // The emergency numbers, which must be reachable with no account and no network (AGENTS.md §6).
+  { method: "emergencyNumbers", operation: "listEmergencyNumbers" },
+  // The customer request surface (docs/API-DESIGN.md §3, ROADMAP Phase 3).
+  { method: "createRequest", operation: "createRequest" },
+  { method: "readRequest", operation: "readRequest" },
+  { method: "confirmRequest", operation: "confirmRequest" },
+  { method: "cancelRequest", operation: "cancelRequest" },
+  { method: "rateRequest", operation: "rateRequest" },
+  { method: "shareRequest", operation: "shareRequest" },
+  // The dispatch surface a provider answers through (ADR-0015: exactly one provider wins).
+  { method: "acceptOffer", operation: "acceptOffer" },
+  { method: "declineOffer", operation: "declineOffer" },
+  { method: "listProviderOffers", operation: "listProviderOffers" },
+  { method: "updateProviderLocation", operation: "updateProviderLocation" },
+  { method: "updateProviderJobStatus", operation: "updateProviderJobStatus" },
 ];
 
 /**
@@ -74,6 +89,7 @@ const NON_ENDPOINT_METHODS = new Set([
   "request",
   "get",
   "post",
+  "postWithHeaders",
   "postNoContent",
   "parse",
 ]);
@@ -109,6 +125,30 @@ describe("openapi parity", () => {
       "RefreshRequest",
       "AuthenticatedUser",
       "AuthTokens",
+      // The Phase 3 request surface's types (docs/API-DESIGN.md §3).
+      "RequestStatus",
+      "PriceSnapshot",
+      "Cancellation",
+      "OfferDetail",
+      "TimelineEntry",
+      "CreateRequest",
+      "CreatedRequest",
+      "RequestDetail",
+      "ConfirmedRequest",
+      "CancelRequest",
+      "CancelledRequest",
+      "RatingRequest",
+      "RatedRequest",
+      "SharedRequest",
+      "AcceptedOffer",
+      "DeclineOffer",
+      "DeclinedOffer",
+      "ProviderOffers",
+      "ProviderLocation",
+      "StoredProviderLocation",
+      "ProviderJobStatus",
+      "UpdatedProviderJobStatus",
+      "EmergencyNumbers",
     ];
     for (const name of required) {
       expect(

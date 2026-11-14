@@ -49,26 +49,19 @@ describe("RoadHelpApiClient", () => {
     );
   });
 
-  it("sends the local hour when it is provided", async () => {
+  it("sends no price-determining parameter the server would refuse", async () => {
+    // ADR-0010: the night surcharge's hour comes from the server's clock. The client used to accept
+    // a `localHour` and send it; the route always rejected it, so the parameter was contract fiction
+    // and a quote with it was a 400. The client now has nowhere to put it, and this is the proof.
     const calls: string[] = [];
     const client = clientWith((url) => {
       calls.push(url);
       return jsonResponse(PRICE);
     });
 
+    // @ts-expect-error — a `localHour` is no longer part of the contract, so passing one is a
+    // compile error for every caller. The runtime assertion below proves it also never travels.
     await client.quoteTariff({ distanceMeters: 5000, vehicleClass: "SUV_4X4", localHour: 23 });
-
-    expect(calls[0]).toContain("localHour=23");
-  });
-
-  it("omits the local hour entirely when it is null", async () => {
-    const calls: string[] = [];
-    const client = clientWith((url) => {
-      calls.push(url);
-      return jsonResponse(PRICE);
-    });
-
-    await client.quoteTariff({ distanceMeters: 5000, vehicleClass: "SUV_4X4", localHour: null });
 
     expect(calls[0]).not.toContain("localHour");
   });
@@ -423,5 +416,99 @@ describe("the directory and provider client methods", () => {
 
     expect(calls[0]).toBe("http://api.test/v1/providers/me/verification");
     expect(status.isComplete).toBe(false);
+  });
+});
+
+describe("the Phase 3 request surface (docs/API-DESIGN.md §3)", () => {
+  const CREATED = {
+    id: "r1",
+    status: "AWAITING_CONFIRMATION",
+    replayed: false,
+    price: { totalMinor: 124500, currency: "DZD", distanceMeters: 12000, capApplied: false },
+  };
+
+  /**
+   * The idempotency key is what makes a retry safe, so it is asserted here rather than left to the
+   * parity test: a key that never leaves the client is a request that gets duplicated by a retry.
+   */
+  it("sends the idempotency key the device minted as a header", async () => {
+    let seen: { key: string | null; url: string } | null = null;
+    const client = authenticatedClientWith((url, init) => {
+      const headers = new Headers(init?.headers);
+      seen = { key: headers.get("Idempotency-Key"), url };
+      return jsonResponse(CREATED, { status: 201 });
+    });
+
+    const created = await client.createRequest(
+      {
+        problemType: "FLAT_TYRE",
+        vehicleClass: "CITADINE",
+        pickup: { lat: 36.19, lng: 5.41 },
+        pickupManual: true,
+      },
+      "device-key-1",
+    );
+
+    expect(created.status).toBe("AWAITING_CONFIRMATION");
+    // The key must reach the server: without it a second attempt after a dead connection creates a
+    // second request, and a driver gets dispatched twice.
+    expect(seen).toEqual({ key: "device-key-1", url: "http://api.test/v1/requests" });
+  });
+
+  it("puts no price in the body of a created request", async () => {
+    const bodies: string[] = [];
+    const client = authenticatedClientWith((_url, init) => {
+      bodies.push(String(init?.body));
+      return jsonResponse(CREATED, { status: 201 });
+    });
+
+    await client.createRequest(
+      {
+        problemType: "BATTERY_DEAD",
+        vehicleClass: "SUV_4X4",
+        pickup: { lat: 36.2, lng: 5.4 },
+        pickupManual: false,
+      },
+      "device-key-2",
+    );
+
+    // AGENTS.md §6 / ADR-0010: the client never sends a price or a distance, so the body carries
+    // neither — not even as a hidden field a partner could be tempted to read.
+    const parsed: Record<string, unknown> = JSON.parse(bodies[0] ?? "{}");
+    expect(Object.keys(parsed).sort()).toEqual([
+      "pickup",
+      "pickupManual",
+      "problemType",
+      "vehicleClass",
+    ]);
+  });
+
+  it("answers a lost race with the RFC 7807 error, never with which provider won", async () => {
+    const problem = {
+      type: "about:blank",
+      title: "Conflict",
+      status: 409,
+      code: "offer_already_taken",
+      detail: "This offer is no longer available: it was accepted, declined or expired.",
+      requestId: "req-1",
+    };
+    const client = authenticatedClientWith(() => jsonResponse(problem, { status: 409 }));
+
+    await expect(client.acceptOffer("offer-1")).rejects.toThrow(ApiError);
+  });
+
+  it("reads the emergency numbers without a token, because a stranded driver may have none", async () => {
+    let authorization: string | null = "sent";
+    const client = clientWith((_url, init) => {
+      authorization = new Headers(init?.headers).get("Authorization");
+      return jsonResponse({
+        items: [{ label: "16", labelAr: "16", labelFr: "16", phone: "14", telUrl: "tel:14" }],
+      });
+    });
+
+    const numbers = await client.emergencyNumbers();
+
+    expect(numbers.items[0]?.telUrl).toBe("tel:14");
+    expect(authorization).toBeNull();
   });
 });

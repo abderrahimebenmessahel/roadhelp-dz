@@ -300,3 +300,251 @@ export interface ProviderDocument {
   readonly createdAt: string;
   readonly reviewedAt: string | null;
 }
+
+/*
+ * Phase 3 — the customer request surface (docs/API-DESIGN.md §3).
+ *
+ * The rule this whole block obeys: THE PRICE IS NEVER THE CLIENT'S. There is no `price` field on
+ * any request body here, and none may be added (AGENTS.md §6, ADR-0010): the server computes it,
+ * freezes it into a snapshot, and the client only reads `PriceSnapshot` back.
+ */
+
+/** The request state machine's own vocabulary (packages/shared/src/request-state-machine.ts). */
+export type RequestStatus =
+  | "DRAFT"
+  | "PENDING_PRICING"
+  | "AWAITING_CONFIRMATION"
+  | "SEARCHING"
+  | "OFFERED"
+  | "ACCEPTED"
+  | "EN_ROUTE"
+  | "ARRIVED"
+  | "LOADING"
+  | "IN_PROGRESS"
+  | "DONE"
+  | "CANCELLED"
+  | "DISPUTED"
+  | "RESOLVED";
+
+/**
+ * What the server said a request costs.
+ *
+ * The client never computes one and never sends one; it only reads this. `capApplied` is surfaced
+ * rather than silently clamped, so a price the tariff's hard cap limited can still be explained.
+ */
+export interface PriceSnapshot {
+  readonly totalMinor: number;
+  readonly currency: Currency;
+  readonly distanceMeters: number;
+  readonly capApplied: boolean;
+}
+
+/** How the cancellation rules resolved for one request, as the tariff computes them. */
+export type CancellationPolicy =
+  | "free_before_confirm"
+  | "free_within_grace_window"
+  | "fee_applies"
+  | "not_cancellable";
+
+/** What cancelling would cost. Decided by the server; shown by the client, never computed by it. */
+export interface Cancellation {
+  readonly status: RequestStatus;
+  readonly policy: CancellationPolicy;
+  readonly feeMinor: number;
+  readonly currency: Currency;
+  readonly labelKey: string;
+}
+
+/** An offer on a request, as the customer may see it. */
+export interface OfferDetail {
+  readonly id: string;
+  /** The caller's own offer carries its rank; the competitors' ranks are not the customer's business. */
+  readonly rank: number | null;
+  readonly status: "OFFERED" | "ACCEPTED" | "DECLINED" | "EXPIRED" | "CANCELLED";
+  readonly etaSeconds: number | null;
+  /** Null unless the caller is the customer or an administrator. */
+  readonly providerName: string | null;
+}
+
+/** One real transition of a request. A dispute is won with these, so they are never invented. */
+export interface TimelineEntry {
+  readonly from: RequestStatus | null;
+  readonly to: RequestStatus;
+  readonly at: string;
+  readonly reason: string | null;
+}
+
+/** `POST /v1/requests` body. Note the absence of a price or a distance. */
+export interface CreateRequest {
+  readonly problemType: ProblemType;
+  readonly vehicleClass: VehicleClass;
+  readonly pickup: GeoPoint;
+  readonly pickupManual?: boolean;
+  readonly destination?: GeoPoint | undefined;
+}
+
+/** `POST /v1/requests` response. */
+export interface CreatedRequest {
+  readonly id: string;
+  readonly status: RequestStatus;
+  /** True when this idempotency key was already used, so the client can say so instead of lying. */
+  readonly replayed: boolean;
+  readonly price: PriceSnapshot;
+}
+
+/** `GET /v1/requests/{id}`: what a client re-syncs from after a socket reconnect. */
+export interface RequestDetail {
+  readonly id: string;
+  readonly status: RequestStatus;
+  readonly problemType?: ProblemType | undefined;
+  readonly vehicleClass?: VehicleClass | undefined;
+  readonly price?: PriceSnapshot | undefined;
+  readonly createdAt?: string | undefined;
+  readonly cancellation: Cancellation;
+  readonly offers?: readonly OfferDetail[] | undefined;
+  readonly timeline?: readonly TimelineEntry[] | undefined;
+}
+
+/** `POST /v1/requests/{id}/confirm` response. */
+export interface ConfirmedRequest {
+  readonly id: string;
+  readonly status: RequestStatus;
+  /** False when the request was already searching — a double confirm, answered, not an error. */
+  readonly dispatchQueued: boolean;
+}
+
+/** Why a customer cancelled. A closed vocabulary, so a reason can be counted. */
+export type CancelReason =
+  | "FOUND_OWN_SOLUTION"
+  | "NO_LONGER_NEEDED"
+  | "TOO_EXPENSIVE"
+  | "PROVIDER_TOO_FAR"
+  | "OTHER";
+
+/** `POST /v1/requests/{id}/cancel` body: the customer's reason, never a fee. */
+export interface CancelRequest {
+  readonly reason: CancelReason;
+}
+
+/** `POST /v1/requests/{id}/cancel` response, with the rules that actually applied. */
+export interface CancelledRequest {
+  readonly id: string;
+  readonly status: RequestStatus;
+  readonly cancellation: Cancellation;
+}
+
+/** `POST /v1/requests/{id}/rating` body. */
+export interface RatingRequest {
+  readonly stars: number;
+  readonly report?: string | null;
+}
+
+/** `POST /v1/requests/{id}/rating` response. */
+export interface RatedRequest {
+  readonly id: string;
+  readonly rated: boolean;
+}
+
+/** `POST /v1/requests/{id}/share` response: an unguessable, expiring link. */
+export interface SharedRequest {
+  readonly url: string;
+}
+
+/** Why a provider declined an offer. */
+export type DeclineReason = "TOO_FAR" | "BUSY" | "OTHER";
+
+/** `POST /v1/offers/{id}/decline` body. */
+export interface DeclineOffer {
+  readonly reason: DeclineReason;
+}
+
+/** `POST /v1/offers/{id}/decline` response. */
+export interface DeclinedOffer {
+  readonly offerId: string;
+  readonly status: "DECLINED";
+}
+
+/**
+ * `POST /v1/offers/{id}/accept` response.
+ *
+ * `pickup` is null only when the journey cannot be started because the request row vanished
+ * between the acceptance and the read — the caller is told `ACCEPTED` with nothing to drive to,
+ * which is the honest state rather than a silently dropped race.
+ */
+export interface AcceptedOffer {
+  readonly requestId: string;
+  readonly status: RequestStatus;
+  readonly pickup: GeoPoint | null;
+}
+
+/** One open offer for a provider. The fixed price travels with it (ADR-0010). */
+export interface ProviderOffer {
+  readonly offerId: string;
+  readonly requestId: string;
+  readonly rank: number;
+  readonly expiresAt: string;
+  readonly distanceMeters: number | null;
+  readonly etaSeconds: number | null;
+  readonly status: "OFFERED";
+  readonly problemType: ProblemType;
+  readonly vehicleClass: VehicleClass;
+  readonly price: PriceSnapshot;
+  readonly pickup: GeoPoint;
+}
+
+/** `GET /v1/providers/me/offers` response: nearest first. */
+export interface ProviderOffers {
+  readonly offers: readonly ProviderOffer[];
+}
+
+/** `POST /v1/providers/me/location` body. */
+export interface ProviderLocation {
+  readonly lat: number;
+  readonly lng: number;
+  readonly accuracy?: number | undefined;
+  readonly speedKph?: number | undefined;
+}
+
+/**
+ * What was actually stored, and at what precision.
+ *
+ * The precision is returned so a client cannot believe it is more precise than the platform stores:
+ * five decimals while the provider holds a job, three (~110 m) between them (docs/SECURITY.md §5).
+ */
+export interface StoredProviderLocation {
+  readonly stored: GeoPoint;
+  readonly precisionDecimals: number;
+  readonly broadcastingTo: string | null;
+}
+
+/** The statuses a provider may drive a held job into: the state machine's own vocabulary. */
+export type ProviderJobStatus = "EN_ROUTE" | "ARRIVED" | "IN_PROGRESS" | "DONE" | "CANCELLED";
+
+/** `POST /v1/providers/me/jobs/{requestId}/status` body. */
+export interface ProviderJobStatusUpdate {
+  readonly status: ProviderJobStatus;
+  readonly reason?: string | null;
+}
+
+/** `POST /v1/providers/me/jobs/{requestId}/status` response. */
+export interface UpdatedProviderJobStatus {
+  readonly requestId: string;
+  readonly status: RequestStatus;
+  readonly previousStatus: RequestStatus;
+}
+
+/** One emergency number as the deployment configured it (AGENTS.md §6). */
+export interface EmergencyNumber {
+  /** The label in the deployment's default language. */
+  readonly label: string;
+  readonly labelAr: string;
+  readonly labelFr: string;
+  readonly phone: string;
+  /** The native dial link, e.g. `tel:14`. Works with no network. */
+  readonly telUrl: string;
+}
+
+/** `GET /v1/emergency-numbers` response. */
+export interface EmergencyNumbers {
+  readonly items: readonly EmergencyNumber[];
+}

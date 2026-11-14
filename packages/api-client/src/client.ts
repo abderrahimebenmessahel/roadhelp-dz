@@ -10,11 +10,19 @@
  */
 
 import {
+  type AcceptedOffer,
   ApiError,
   type AuthTokens,
+  type CancelRequest,
+  type CancelledRequest,
+  type ConfirmedRequest,
   type CreatedDirectoryEntry,
+  type CreatedRequest,
   type CreateDirectoryEntry,
   type CreateDirectoryReport,
+  type CreateRequest,
+  type DeclineOffer,
+  type DeclinedOffer,
   type DiagnosisResult,
   type DiagnosticQuestion,
   type DirectoryEntry,
@@ -22,16 +30,26 @@ import {
   type DirectorySearchQuery,
   type DocumentContentType,
   type DocumentUploadTarget,
+  type EmergencyNumbers,
   type HealthStatus,
   type OtpRequest,
   type OtpRequestResult,
   type OtpVerify,
   type ProblemDetails,
   type ProviderDocument,
+  type ProviderJobStatusUpdate,
+  type ProviderLocation,
+  type ProviderOffers,
   type ProviderVerificationStatus,
+  type RatingRequest,
+  type RatedRequest,
+  type RequestDetail,
+  type SharedRequest,
+  type StoredProviderLocation,
   type SubmitProviderDocument,
   type PriceResult,
   type RefreshRequest,
+  type UpdatedProviderJobStatus,
   type VehicleClass,
 } from "./types.js";
 
@@ -39,8 +57,12 @@ export interface QuoteParams {
   /** Routing distance in metres. Straight-line distance is only the degraded fallback. */
   readonly distanceMeters: number;
   readonly vehicleClass: VehicleClass;
-  /** Local Algerian hour (0-23) for the night surcharge window. Omit to neutralise the surcharge. */
-  readonly localHour?: number | null;
+  /**
+   * There is deliberately NO `localHour`: the night surcharge's hour comes from the server's clock,
+   * because a price-determining input must not be under the caller's control (ADR-0010). The typed
+   * client used to accept it; the route always refused it, so the parameter was contract fiction and
+   * a client sending it got a 400.
+   */
 }
 
 export interface ApiClientOptions {
@@ -96,9 +118,8 @@ export class RoadHelpApiClient {
       distanceMeters: String(params.distanceMeters),
       vehicleClass: params.vehicleClass,
     });
-    if (params.localHour !== undefined && params.localHour !== null) {
-      search.set("localHour", String(params.localHour));
-    }
+    // No `localHour` is sent, ever: the night surcharge is derived from the server's clock
+    // (ADR-0010), and the strict boundary refuses a query that carries one.
     return this.get<PriceResult>(`/tariffs/quote?${search.toString()}`, false);
   }
 
@@ -225,7 +246,142 @@ export class RoadHelpApiClient {
     await this.postNoContent("/auth/logout", input);
   }
 
-  async request(path: string, init: RequestInit, requiresAuth: boolean): Promise<Response> {
+  /**
+   * The emergency numbers, from configuration.
+   *
+   * PUBLIC: a stranded driver with no account, and possibly no network, must still be able to read
+   * them (AGENTS.md §6). The SOS button dials the returned `tel:` link, so the digits the app shows
+   * are the digits the deployment configured — never a number a developer typed into a UI string.
+   */
+  async emergencyNumbers(): Promise<EmergencyNumbers> {
+    return this.get<EmergencyNumbers>("/emergency-numbers", false);
+  }
+
+  /**
+   * Create a request at a fixed, server-computed price.
+   *
+   * The body carries NO price and NO distance (AGENTS.md §6, ADR-0010): the tariff engine computes
+   * the price from the coordinates and the vehicle class, and the snapshot comes back frozen.
+   *
+   * The `Idempotency-Key` is REQUIRED — see {@link RoadHelpApiClient.postWithHeaders}. A replay
+   * answers with the row's CURRENT status and `replayed: true`, not with what the first attempt did:
+   * telling a customer "awaiting confirmation" for a request they have since confirmed is a lie they
+   * would act on.
+   */
+  async createRequest(body: CreateRequest, idempotencyKey: string): Promise<CreatedRequest> {
+    return this.postWithHeaders<CreatedRequest>("/requests", body, {
+      "Idempotency-Key": idempotencyKey,
+    });
+  }
+
+  /** The authoritative state of one request: what a client re-syncs from after a reconnect. */
+  async readRequest(requestId: string): Promise<RequestDetail> {
+    return this.get<RequestDetail>(`/requests/${encodeURIComponent(requestId)}`, true);
+  }
+
+  /**
+   * Confirm the fixed price, which starts dispatch.
+   *
+   * A double confirm is a no-op rather than a second dispatch round: the guarded UPDATE matches the
+   * `AWAITING_CONFIRMATION` row only, and the response says `dispatchQueued: false`.
+   */
+  async confirmRequest(requestId: string): Promise<ConfirmedRequest> {
+    return this.post<ConfirmedRequest>(
+      `/requests/${encodeURIComponent(requestId)}/confirm`,
+      {},
+      true,
+    );
+  }
+
+  /**
+   * Cancel a request. The response carries the rules that applied, so the number shown BEFORE the
+   * tap is the number the platform would charge.
+   */
+  async cancelRequest(requestId: string, body: CancelRequest): Promise<CancelledRequest> {
+    return this.post<CancelledRequest>(
+      `/requests/${encodeURIComponent(requestId)}/cancel`,
+      body,
+      true,
+    );
+  }
+
+  /**
+   * Rate a finished job.
+   *
+   * Refused (409) for a request that is not DONE or DISPUTED: a rating is a statement about a job
+   * that happened, and one stored for a request still searching would put an opinion about a service
+   * never delivered into the trust pipeline that reads it.
+   */
+  async rateRequest(requestId: string, body: RatingRequest): Promise<RatedRequest> {
+    return this.post<RatedRequest>(`/requests/${encodeURIComponent(requestId)}/rating`, body, true);
+  }
+
+  /**
+   * A shareable trip link.
+   *
+   * The token is minted SERVER-side (16 random bytes, four-hour expiry), so it is unguessable and it
+   * expires. A client-side link would be a guessable identifier into somebody's live trip.
+   */
+  async shareRequest(requestId: string): Promise<SharedRequest> {
+    return this.post<SharedRequest>(`/requests/${encodeURIComponent(requestId)}/share`, {}, true);
+  }
+
+  /**
+   * Accept an offer.
+   *
+   * Exactly one provider wins, and the winner is decided by one transactional guarded UPDATE rather
+   * than by application code (ADR-0015): two providers racing on two offers of one request cannot
+   * both win. A lost race is a 409 whose code says why, and never which provider won.
+   */
+  async acceptOffer(offerId: string): Promise<AcceptedOffer> {
+    return this.post<AcceptedOffer>(`/offers/${encodeURIComponent(offerId)}/accept`, {}, true);
+  }
+
+  /** Decline an offer; the provider is free for the next request immediately. */
+  async declineOffer(offerId: string, body: DeclineOffer): Promise<DeclinedOffer> {
+    return this.post<DeclinedOffer>(`/offers/${encodeURIComponent(offerId)}/decline`, body, true);
+  }
+
+  /** The open offers this provider must answer, nearest first, each with its fixed price. */
+  async listProviderOffers(): Promise<ProviderOffers> {
+    return this.get<ProviderOffers>("/providers/me/offers", true);
+  }
+
+  /**
+   * A position update.
+   *
+   * Throttled to one per provider per five seconds, on top of the per-minute budget: a phone that
+   * reports every second does not have a better position. The response reports the precision the
+   * platform actually applied.
+   */
+  async updateProviderLocation(body: ProviderLocation): Promise<StoredProviderLocation> {
+    return this.post<StoredProviderLocation>("/providers/me/location", body, true);
+  }
+
+  /**
+   * Move a held job forward, or release it.
+   *
+   * `CANCELLED` releases the job back to SEARCHING and queues a FRESH dispatch round — the customer
+   * is never left believing a provider who has in fact gone. Every other target is a transition in
+   * the state machine's own table, reachable from nothing else.
+   */
+  async updateProviderJobStatus(
+    requestId: string,
+    body: ProviderJobStatusUpdate,
+  ): Promise<UpdatedProviderJobStatus> {
+    return this.post<UpdatedProviderJobStatus>(
+      `/providers/me/jobs/${encodeURIComponent(requestId)}/status`,
+      body,
+      true,
+    );
+  }
+
+  async request(
+    path: string,
+    init: RequestInit,
+    requiresAuth: boolean,
+    extraHeaders: Readonly<Record<string, string>> = {},
+  ): Promise<Response> {
     const token = this.options.accessToken;
     if (requiresAuth && (token === undefined || token === null || token.length === 0)) {
       throw new ApiError({
@@ -237,7 +393,7 @@ export class RoadHelpApiClient {
         requestId: "not-sent",
       });
     }
-    const headers: Record<string, string> = { ...JSON_HEADERS };
+    const headers: Record<string, string> = { ...JSON_HEADERS, ...extraHeaders };
     const hasBody = init.body !== undefined;
     if (hasBody) headers["Content-Type"] = "application/json";
     if (token !== undefined && token !== null && token.length > 0) {
@@ -256,6 +412,28 @@ export class RoadHelpApiClient {
       path,
       { method: "POST", body: JSON.stringify(body) },
       requiresAuth,
+    );
+    return this.parse<T>(response);
+  }
+
+  /**
+   * POST carrying the caller's own headers, which only the request-creation key needs.
+   *
+   * The key is minted on the DEVICE and persisted with the queued request, so a retry after a dead
+   * connection maps to the SAME request on the server rather than creating a second one. That is why
+   * it is a parameter of this call and not an option of the client: the key belongs to the write, not
+   * to the connection.
+   */
+  private async postWithHeaders<T>(
+    path: string,
+    body: unknown,
+    headers: Readonly<Record<string, string>>,
+  ): Promise<T> {
+    const response = await this.request(
+      path,
+      { method: "POST", body: JSON.stringify(body) },
+      true,
+      headers,
     );
     return this.parse<T>(response);
   }
