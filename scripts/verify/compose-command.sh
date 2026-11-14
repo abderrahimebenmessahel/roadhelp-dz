@@ -22,7 +22,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 if [ ! -f "$ROOT/.env" ]; then
   cp "$ROOT/.env.example" "$ROOT/.env"
-  echo "created $ROOT/.env from .env.example" >&2
+  {
+    echo "created $ROOT/.env from .env.example" >&2
+    echo "ACTION REQUIRED: JWT_ACCESS_SECRET is a template value the API REFUSES to start with" >&2
+    echo "  (a signing key shipped in a repository is a key an attacker has, AGENTS.md §2.2)." >&2
+    echo "  Generate one and put it in .env:  openssl rand -hex 32" >&2
+  }
 fi
 
 compose_argv() {

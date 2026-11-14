@@ -104,6 +104,22 @@ export default tseslint.config(
     },
   },
   {
+    // The customer PWA's e2e suite and its Playwright config sit outside every tsconfig that
+    // `projectService` can discover (that service looks for a `tsconfig.json`, and this app has
+    // `tsconfig.app.json` and `tsconfig.node.json` instead). Naming the projects here is what makes
+    // the type-aware rules work on them; without it every e2e file is a parsing error rather than a
+    // lint result, which is how a whole suite escapes the constitution's type checking.
+    name: "roadhelp/web-customer-e2e",
+    files: ["apps/web-customer/playwright.config.ts", "apps/web-customer/e2e/**/*.ts"],
+    languageOptions: {
+      parserOptions: {
+        projectService: false,
+        project: ["apps/web-customer/tsconfig.app.json", "apps/web-customer/tsconfig.node.json"],
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+  },
+  {
     // Domain invariants: never allow a silent fallback that hides a state-machine violation.
     files: ["packages/shared/src/**"],
     rules: {

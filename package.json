@@ -2,7 +2,7 @@
   "name": "roadhelp-dz",
   "version": "0.1.0",
   "private": true,
-  "description": "RoadHelp DZ (\u0646\u062c\u062f\u0629 \u0627\u0644\u0637\u0631\u064a\u0642) \u2014 free, non-profit roadside assistance and towing platform for Algeria. Transparent fixed pricing, nearest-provider dispatch, live tracking, community mechanic directory.",
+  "description": "RoadHelp DZ (نجدة الطريق) — free, non-profit roadside assistance and towing platform for Algeria. Transparent fixed pricing, nearest-provider dispatch, live tracking, community mechanic directory.",
   "license": "UNLICENSED",
   "licenseNote": "No licence is granted until the owner decides the terms. See docs/ADR/0014-deferred-licence-and-legal-form.md. Do not distribute this repository.",
   "engines": {
@@ -10,7 +10,7 @@
     "pnpm": ">=9.0.0"
   },
   "scripts": {
-    "verify:quick": "pnpm --filter @roadhelp/shared run build && pnpm --filter @roadhelp/dispatch run build && pnpm -r --if-present run typecheck && pnpm -r --if-present run lint && pnpm run format:check && pnpm -r --if-present run test:unit && node scripts/verify/check-compose-refs.mjs && node scripts/verify/secret-scan.mjs",
+    "verify:quick": "pnpm --filter @roadhelp/shared run build && pnpm --filter @roadhelp/dispatch run build && pnpm --filter @roadhelp/worker run build && pnpm -r --if-present run typecheck && pnpm -r --if-present run lint && pnpm run format:check && pnpm -r --if-present run test:unit && node scripts/verify/check-compose-refs.mjs && node scripts/verify/secret-scan.mjs",
     "verify:full": "pnpm run verify:quick && pnpm -r --if-present run test:integration && pnpm run test:smoke",
     "verify:release": "pnpm run verify:full && pnpm run security:audit",
     "typecheck": "pnpm -r --if-present run typecheck",
@@ -53,6 +53,7 @@
     "eslint-config-prettier": "9.1.0",
     "eslint-plugin-import-x": "4.3.1",
     "geojson-vt": "3.2.1",
+    "lighthouse": "^12.8.2",
     "pbf": "3.2.1",
     "pmtiles": "3.0.4",
     "prettier": "3.3.3",

@@ -5,8 +5,9 @@
  *
  *  1. **The numbers are never hard-coded here.** They arrive as props, sourced from
  *     `GET /v1/emergency-numbers` and mirrored into the offline cache so the list still renders with
- *     no network. The API returns message *keys* for `label` and the caller resolves them through
- *     its own catalog, so this component holds no Arabic or French string of its own.
+ *     no network. The API returns each label in BOTH languages (`labelAr`, `labelFr`) alongside the
+ *     deployment's own default, and the caller picks one by the active locale — so this component
+ *     holds no Arabic or French string of its own and a new service needs no app release.
  *  2. **The action must survive a dead network.** On a phone, `tel:` is handled by the OS dialer,
  *     not by HTTP. That is why each row is an `<a href={telUrl}>` and not a `<button>` with an
  *     `onClick`: an `href` still opens the dialer when JavaScript is dead, the service worker is
