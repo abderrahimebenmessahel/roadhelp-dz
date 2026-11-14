@@ -29,49 +29,26 @@ RUN pnpm --filter @roadhelp/web-customer run build
 
 # ---- runtime ----
 FROM nginx:1.27-alpine AS runtime
-# A minimal cache policy for a PWA: HTML must revalidate, hashed assets can be cached forever.
-RUN printf '%s\n' \
-  'server {' \
-  '  listen 80;' \
-  '  server_name _;' \
-  '  root /usr/share/nginx/html;' \
-  '  index index.html;' \
-  '' \
-  '  gzip on;' \
-  '  gzip_types text/css application/javascript application/json image/svg+xml;' \
-  '' \
-  '  # Service workers must never be cached, or a client can be stuck on a stale build.' \
-  '  location = /sw.js {' \
-  '    add_header Cache-Control "no-cache, no-store, must-revalidate";' \
-  '    try_files $uri =404;' \
-  '  }' \
-  '' \
-  '  location = /index.html {' \
-  '    add_header Cache-Control "no-cache, must-revalidate";' \
-  '  }' \
-  '' \
-  '  # Hashed build output is immutable.' \
-  '  location /assets/ {' \
-  '    add_header Cache-Control "public, max-age=31536000, immutable";' \
-  '  }' \
-  '' \
-  '  # The vector tiles can be cached per region; the service worker does the real caching.' \
-  '  location /tiles/ {' \
-  '    add_header Cache-Control "public, max-age=86400";' \
-  '  }' \
-  '' \
-  '  location / {' \
-  '    try_files $uri $uri/ /index.html;' \
-  '  }' \
-  '' \
-  '  # Security headers (docs/SECURITY.md §5). CSP is filled in by the Phase 3 work; until then the' \
-  '  # defaults-only header set keeps a working policy in place.' \
-  '  add_header X-Content-Type-Options "nosniff" always;' \
-  '  add_header Referrer-Policy "strict-origin-when-cross-origin" always;' \
-  '}' > /etc/nginx/conf.d/default.conf
+# The nginx config is a file, not a `printf` in a Dockerfile: the CSP alone needs single quotes
+# inside a double-quoted header value inside a single-quoted shell argument, and the line that would
+# have produced it was unreadable. Committed config files can also be linted and reviewed like code.
+#
+# Two files, not one: `security-headers.conf` is INCLUDED by every location in `default.conf`,
+# because nginx's add_header inheritance silently drops inherited headers in any location that
+# declares its own add_header — which is all four of them (Cache-Control). Verified over HTTP on
+# every path; see docs/PHASE-REPORTS/phase-3.md §5.
+COPY apps/web-customer/nginx/default.conf /etc/nginx/conf.d/default.conf
+COPY apps/web-customer/nginx/security-headers.conf /etc/nginx/conf.d/security-headers.conf
+
+# The no-JavaScript block is rendered from the deployment's EMERGENCY_NUMBERS at container start,
+# by this entrypoint, so the one page that works with JavaScript dead still shows the numbers the
+# operator configured rather than digits a developer typed into index.html (AGENTS.md §6).
+COPY apps/web-customer/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 COPY --from=build /app/apps/web-customer/dist /usr/share/nginx/html
 EXPOSE 80
 HEALTHCHECK --interval=30s --timeout=5s --retries=5 \
   CMD wget -q --spider http://127.0.0.1/ || exit 1
+ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["nginx", "-g", "daemon off;"]

@@ -11,3 +11,8 @@ docs/ADR/README.md
 
 # Prettier has no shell-script parser; scripts/maps and scripts/load are shell.
 **/*.sh
+
+# Machine-generated reports, written by scripts/verify/lighthouse-audit.sh. They are evidence to be
+# read, not code to be edited: formatting them by hand made `format:check` fail on the next audit
+# run, which is a gate reporting the wrong thing (Phase 3).
+docs/PHASE-REPORTS/lighthouse/

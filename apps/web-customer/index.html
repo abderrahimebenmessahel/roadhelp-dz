@@ -9,6 +9,12 @@
     -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0f766e" />
+    <!--
+      The tab icon is the same mark as the app icon: a browser with no icon asks the server for
+      /favicon.ico and logs a 404, which is a console error on every single page load.
+    -->
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/icon-512.png" />
     <meta
       name="description"
       content="نجدة الطريق — مساعدة مجانية على الطريق في الجزائر: سحب، بنزين، بطارية، إطار مثقوب، وميكانيكي متنقل."
@@ -30,13 +36,21 @@
     <script type="module" src="/src/main.tsx"></script>
     <!--
       A no-JavaScript note in Arabic, because the SOS and emergency paths are the ones that must
-      never depend on the app shell being alive. The numbers are static here on purpose: they are the
-      same values the app renders from the catalog, so a driver with a dead web view still has them.
+      never depend on the app shell being alive — and with JavaScript dead the app can neither fetch
+      `GET /v1/emergency-numbers` nor render it.
+
+      So the NUMBERS ARE NOT WRITTEN HERE. The sentence below ends in a placeholder, and
+      `docker-entrypoint.sh` fills it in at container start from the deployment's own
+      `EMERGENCY_NUMBERS` (the same line the API reads). AGENTS.md §6: configurable, never
+      hard-coded in UI strings — including this one, which is the only part of the product that
+      renders with the network and the interpreter both gone. When the variable is unset, the
+      entrypoint writes a sentence saying the numbers are the operator's to configure, rather than
+      a number nobody chose.
     -->
     <noscript>
       <p style="font-family: system-ui, sans-serif; direction: rtl; text-align: right">
-        يحتاج موقع نجدة الطريق إلى تشغيل جافاسكريبت. في الحالات الطارئة اتصل مباشرة بالحماية المدنية
-        على الرقم 14، أو بالدرك الوطني على الرقم 1055.
+        يحتاج موقع نجدة الطريق إلى تشغيل جافاسكريبت. في الحالات الطارئة اتصل مباشرة بـ:
+        <!--RH_EMERGENCY_NUMBERS_AR-->
       </p>
     </noscript>
   </body>

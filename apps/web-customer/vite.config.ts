@@ -22,10 +22,21 @@ export default defineConfig({
       registerType: "prompt",
       manifest: {
         /**
-         * No `icons` array: no binary assets are committed to this repository and a manifest entry
-         * pointing at a missing file fails installability with a 404 rather than degrading
-         * gracefully. Phase 3 adds the maskable icon set (docs/ROADMAP.md B-13, B-14).
+         * The icons are SVG, not PNG, and that is deliberate: a repository with no binary assets
+         * cannot commit a PNG, and an entry pointing at a missing file fails installability with a
+         * 404 instead of degrading. `sizes: "any"` tells the platform the mark scales to whatever
+         * the launcher needs, which a hand-drawn vector does honestly.
+         *
+         * The maskable entry is the one that matters for an Arabic-launched icon on Android: the
+         * device crops the icon to its own shape, so the mark must live inside the safe zone.
          */
+        icons: [
+          // The 512 PNG is the one the platform actually installs and draws the splash screen from;
+          // the SVGs are the scalable copies for the same mark (docs/ROADMAP.md B-13).
+          { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+          { src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
+          { src: "/icon-maskable.svg", sizes: "any", type: "image/svg+xml", purpose: "maskable" },
+        ],
         name: "نجدة الطريق / RoadHelp DZ",
         short_name: "نجدة",
         lang: "ar",
@@ -37,19 +48,46 @@ export default defineConfig({
       },
       workbox: {
         /**
-         * WHAT is cached and why: the API is read-mostly from the customer side (tariff, dispatch
-         * candidates, emergency numbers), so stale-while-revalidate gives an instant second visit
-         * from cache while a fresh copy is fetched in the background. Writes are NOT cached — a
-         * request creation must go to the network or fail loudly, never be silently retried.
+         * WHAT is cached and why — this list is deliberately a WHITELIST, not a prefix.
+         *
+         * The first rule here used to match every `/v1/` path, which cached `GET
+         * /v1/requests/{id}`: that response carries the price snapshot, the status timeline, the
+         * cancellation rules and — for a provider — the exact pickup coordinates of every open job.
+         * Stale-while-revalidate serves the cached body BEFORE revalidating, on a route that carries
+         * no `Cache-Control: private`, so on a shared device the next user's app could be served a
+         * previous user's dispatch data from disk, and dispatch PII would sit there with no expiry.
+         *
+         * So the cache now holds exactly what AGENTS.md §6 says must survive a dead network: the
+         * emergency numbers (the SOS path), and the public price and symptom data a driver reads
+         * before they have an account. Everything else is network-only — a request is re-read from
+         * the API, which is the source of truth, and the offline QUEUE is what survives a dropped
+         * connection (not the response cache).
          */
         runtimeCaching: [
           {
-            urlPattern: /\/v1\//,
+            // The emergency numbers, which the SOS button dials with the radio off (AGENTS.md §6).
+            urlPattern: /\/v1\/emergency-numbers$/,
             handler: "StaleWhileRevalidate",
             options: {
-              cacheName: "roadhelp-api-v1",
-              expiration: { maxEntries: 50 },
+              cacheName: "roadhelp-public-v1",
+              expiration: { maxEntries: 10, maxAgeSeconds: 86_400 },
             },
+          },
+          {
+            // The public quote and symptom tree: no account, no personal data.
+            urlPattern: /\/(tariffs\/quote|diagnostic)/,
+            handler: "StaleWhileRevalidate",
+            options: {
+              cacheName: "roadhelp-public-v1",
+              expiration: { maxEntries: 20, maxAgeSeconds: 3_600 },
+            },
+          },
+          {
+            // Everything else the API serves is NETWORK ONLY. A request belongs to one customer, a
+            // provider's offer list belongs to one provider, and the socket is the streaming
+            // surface: none of it is safe to put on disk.
+            urlPattern: /\/v1\//,
+            handler: "NetworkOnly",
           },
         ],
       },
@@ -69,5 +107,10 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: false,
+    // Unit tests only. The `e2e/` directory holds Playwright specs, whose `test.beforeAll` and
+    // `test.describe` come from @playwright/test and throw when vitest loads them — "Playwright
+    // Test did not expect test.beforeAll() to be called here" — so the glob has to exclude it.
+    // Running the e2e suite is `pnpm test:e2e`, and it needs the whole Docker stack.
+    exclude: ["**/node_modules/**", "**/dist/**", "e2e/**"],
   },
 });

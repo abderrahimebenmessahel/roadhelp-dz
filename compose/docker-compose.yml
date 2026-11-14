@@ -274,17 +274,12 @@ services:
     ports:
       - "127.0.0.1:8081:80"
     healthcheck:
-      # One byte, with an explicit Range header: that is what the PMTiles protocol sends, and a
-      # healthcheck that does not prove range support proves nothing about the map.
-      test:
-        - CMD
-        - wget
-        - -q
-        - -O
-        - /dev/null
-        - --header
-        - "Range: bytes=0-0"
-        - http://127.0.0.1/tiles/region.pmtiles
+      # A HEAD, so it costs no bytes: nginx answers 200 for a static file and busybox wget treats the
+      # 206 a Range request produces as an error, so a range healthcheck here would be permanently
+      # red while serving correctly. The range behaviour — the thing MapLibre's PMTiles protocol
+      # actually needs — is proved by `pnpm maps:tiles:verify`, which asserts a byte-range request
+      # returns the tile the archive contains.
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/tiles-health"]
       interval: 15s
       timeout: 5s
       retries: 8
@@ -329,6 +324,14 @@ services:
       # dependency that is not running.
     ports:
       - "127.0.0.1:4000:4000"
+    volumes:
+      # The API runs the compiled output, and on the machine this was built on Docker's BuildKit
+      # layer cache does not invalidate for a changed file (`COPY apps/api apps/api` stays CACHED
+      # after an edit), so `docker compose build` can serve a stale image — which is how a route looks
+      # missing when it is only a container that was never rebuilt. Mounting the host's build output
+      # is the dev-stack answer: `pnpm --filter @roadhelp/api run build` then restart. The image
+      # still carries the default (unmounted) build for anybody who runs it without the source tree.
+      - ./apps/api/dist:/app/apps/api/dist:ro
     healthcheck:
       test:
         [
@@ -353,12 +356,21 @@ services:
     env_file: .env
     environment:
       NODE_ENV: development
+      # Service names, not the host names the .env file uses on the host — the same reason the api
+      # service overrides this (see its comment above): inside the compose network `localhost` is
+      # the container itself, so the worker's `.env` DATABASE_URL pointed its engine at nothing and
+      # every dispatch round died with ECONNREFUSED inside pg-pool. Redis was overridden here and
+      # the database was not, which is how a worker can look healthy while never running a round.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-roadhelp}:${POSTGRES_PASSWORD:-change-me-local-only}@postgres:5432/${POSTGRES_DB:-roadhelp}?sslmode=disable
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       REDIS_HOST: redis
       REDIS_PORT: "6379"
       REDIS_URL: redis://redis:6379/0
       S3_ENDPOINT: http://minio:9000
+      # And the routing service, for the same reason: a request is never priced from a straight-line
+      # guess (ADR-0011), so the engine must reach the OSRM container by its service name.
+      OSRM_BASE_URL: http://osrm:5000
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -381,6 +393,11 @@ services:
       dockerfile: apps/web-customer/Dockerfile
     container_name: roadhelp-web-customer
     restart: unless-stopped
+    # The same line the API reads, for the one thing this container renders that the API does not:
+    # the no-JavaScript emergency block, which `docker-entrypoint.sh` fills in from
+    # EMERGENCY_NUMBERS at container start (AGENTS.md §6). One configuration line, two surfaces, so
+    # an operator's correction also reaches a driver whose web view is dead.
+    env_file: .env
     depends_on:
       api: { condition: service_healthy }
     ports:
