@@ -536,4 +536,26 @@ won the same job in 500 requests with 476 fulfilled.
 
 ## 9. Commits in this phase
 
-_To be filled as the work is committed._
+Thirteen, oldest first, each one buildable on its own:
+
+```
+62a4ee0 fix(maps): derive the launch region's bounding box from real wilaya boundaries
+5534079 fix(dispatch): make the request lifecycle reachable, and safe under a retry
+bd9a0cb feat(api): wire the request, offer and provider-job routes to the engine that runs them
+ac8760f feat(api): the emergency numbers, from configuration
+d381fcc feat(openapi): publish the Phase 3 contract and keep the typed client in step
+df803e5 feat(web-customer): the Phase 3 request flow, tracking, offline queue and SOS
+9c5db2f fix(security): take the emergency digits out of the browser, and cache less of it
+c2bd1f7 fix(api): budget every dispatch route separately, and publish the rate-limit headers
+013df92 feat(api): carry a correlation id on every problem document, and pass a route's own code
+d08e4f8 fix(security): refuse a template JWT signing key at boot, and stop misdescribing the OTP guard
+1b0b6e4 test(api): pin the routes the audit found untested, and the price a client cannot supply
+15be5ba chore(verify): run the Phase 3 quality gates, and keep the e2e suite inside them
+eb1f609 docs: write the Phase 3 report, and reconcile the two registers
+```
+
+Part 1(b) of the goal — reconciling the KL numbering — landed inside `eb1f609`, and
+Part 1(c) is recorded there too: the `ECONNREFUSED` / `MaxRetriesPerRequestError`
+noise in `apps/api/test/health.integration.spec.ts` was the test deliberately taking
+its dependencies down, and the store's `whenReady` (committed with `bd9a0cb`) is what
+waits for them instead of letting the connection fail five times first.
