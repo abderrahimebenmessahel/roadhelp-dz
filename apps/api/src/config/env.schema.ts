@@ -61,7 +61,13 @@ export const envSchema = z.object({
           "Arabic must be supported; it is the primary language",
         ),
     ),
-  EMERGENCY_NUMBERS: z.string().min(1),
+  // Parsed into the shape every consumer reads: `parseEmergencyNumbers` fails the boot on a
+  // malformed list, so a deployment with a wrong emergency number never starts rather than serving
+  // it (AGENTS.md §6).
+  EMERGENCY_NUMBERS: z
+    .string()
+    .min(1)
+    .transform((raw) => parseEmergencyNumbers(raw)),
 
   // Seed tariff (replaced by the PostGIS-backed store in Phase 1 — docs/ARCHITECTURE.md §Tariff).
   SEED_CURRENCY: z.enum(["DZD"]).default("DZD"),
@@ -99,6 +105,12 @@ export const envSchema = z.object({
     .min(
       32,
       "JWT_ACCESS_SECRET must be at least 32 characters; a short HS256 key is forgeable offline",
+    )
+    .refine(
+      (secret) => !/dev-access-secret-change-me|change-me|CHANGE_ME/.test(secret),
+      "JWT_ACCESS_SECRET is still a template value: a signing key that ships in `.env.example` is a " +
+        "key an attacker has, so the boot refuses it. Set it from a secret manager or a generated " +
+        "value (`openssl rand -hex 32`).",
     ),
   JWT_ISSUER: z.string().min(1),
   JWT_AUDIENCE: z.string().min(1),
@@ -126,8 +138,12 @@ export const envSchema = z.object({
   DATABASE_URL: z.string().url("DATABASE_URL must be a postgresql:// connection string"),
 
   // How a login code reaches a user. `console` prints it, which is the right behaviour in
-  // development and a security hole in production, so it is refused there rather than merely
-  // discouraged (docs/INTEGRATIONS.md §3: the SMS and email adapters arrive with notifications).
+  // development and a security hole in production. THE REFUSAL IS NOT HERE: this enum accepts
+  // `console` in every environment, and the boot does not reject it. The guard is at the point of
+  // use — `ConsoleOtpDelivery.deliver` refuses when `NODE_ENV` is production
+  // (`auth/delivery.adapter.ts`), so a deployment that selected console fails on the FIRST login
+  // rather than at boot. That is fail-closed and it is what the Phase 3 audit verified, but it is
+  // not the boot check this comment used to claim, and the register says so (KL-25).
   OTP_DELIVERER: z.enum(["console", "sms-generic-http", "email"]).default("console"),
 
   // ── Routing (ADR-0011): self-hosted OSRM only, never the public demo server ───────────────

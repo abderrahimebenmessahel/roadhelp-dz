@@ -29,9 +29,12 @@ function printCode(phoneE164: string, code: string, channel: OtpChannel): void {
 /**
  * Delivers by printing.
  *
- * Selected by `OTP_DELIVERER=console`, which `env.schema.ts` refuses in production: printing a login
- * code to a log is the right behaviour in development and a security hole in production, so the
- * difference is a boot check rather than a comment somebody skims past.
+ * Selected by `OTP_DELIVERER=console`. Printing a login code to a log is the right behaviour in
+ * development and a security hole in production, so THIS adapter is what refuses it: the environment
+ * schema accepts `console` in every environment (it has no production guard, and the Phase 3 audit
+ * caught three comments claiming it did). A deployment that selects console therefore fails on the
+ * first login, with the variable named in the error, rather than at boot — fail-closed either way,
+ * but the honest description is "refused at the point of use", which is what KL-25 now says.
  */
 @Injectable()
 export class ConsoleOtpDelivery implements OtpDeliveryPort {
@@ -40,8 +43,9 @@ export class ConsoleOtpDelivery implements OtpDeliveryPort {
   constructor(private readonly env: Env) {}
 
   deliver(phoneE164: string, code: string, channel: OtpChannel): Promise<void> {
-    // The schema already makes this unreachable in production. The throw is belt and braces: if the
-    // schema is ever relaxed, the adapter still refuses rather than printing a live login code.
+    // THIS IS THE GUARD, not belt and braces. The schema refuses `console` nowhere, so this check is
+    // the only thing standing between a production deployment and a printed live login code. If it
+    // is ever removed, a console-configured production prints every code it issues.
     if (this.env.NODE_ENV === "production") {
       return Promise.reject(
         new IntegrationNotConfiguredError("otp-delivery-console", ["OTP_DELIVERER"]),
