@@ -42,12 +42,32 @@ const DENIED: RateLimitDecision = {
   retryAfterSeconds: 42,
 };
 
+/** What a request carries, the way Express hands it to a guard. */
+interface RequestShape {
+  readonly user?: unknown;
+  readonly method?: string;
+  readonly path?: string;
+  readonly route?: { path?: string };
+  readonly ip?: string;
+  readonly socket?: { remoteAddress?: string };
+}
+
 /** A request whose handler may carry the decorator, with or without a principal. */
-function contextFor(handler: unknown, user?: unknown): ExecutionContext {
+function contextFor(handler: unknown, request: RequestShape = {}): ExecutionContext {
+  return contextForHeaders(handler, request, {});
+}
+
+/** The same, plus a response object that records the headers a guard sets. */
+function contextForHeaders(
+  handler: unknown,
+  request: RequestShape,
+  headers: Record<string, string>,
+): ExecutionContext {
   return {
     getHandler: () => handler,
     switchToHttp: () => ({
-      getRequest: () => ({ headers: {}, user }),
+      getRequest: () => ({ headers: {}, ...request }),
+      getResponse: () => ({ setHeader: (name: string, value: string) => (headers[name] = value) }),
     }),
   } as unknown as ExecutionContext;
 }
@@ -82,6 +102,43 @@ describe("RateLimitGuard", () => {
     expect(JSON.stringify((error as HttpException).getResponse())).toContain("42");
   });
 
+  it("announces the budget on the response the way docs/API-DESIGN.md §1 promises", async () => {
+    // The contract names X-RateLimit-Limit/Remaining/Reset on every limited route; the guard set
+    // none of them, so a partner following the published design had to parse a sentence. These
+    // headers are the answer to "how much budget do I have left" without a round trip.
+    //
+    // The numbers are the RULE's (3 per minute here, from the decorator at the top of this file) —
+    // what the store was asked for is what the client is told, so a header can never promise more
+    // budget than the route actually grants.
+    const headers: Record<string, string> = {};
+    const guard = new RateLimitGuard(store(ALLOWED), new Reflector());
+
+    await guard.canActivate(
+      contextForHeaders(
+        limitedHandler,
+        { user: { userId: "customer-1", role: "CUSTOMER" } },
+        headers,
+      ),
+    );
+
+    expect(headers["X-RateLimit-Limit"]).toBe("3");
+    expect(headers["X-RateLimit-Remaining"]).toBe("2");
+    expect(headers["X-RateLimit-Reset"]).toBe("60");
+  });
+
+  it("sets Retry-After when it refuses, not only the body hint", async () => {
+    const headers: Record<string, string> = {};
+    const guard = new RateLimitGuard(store(DENIED), new Reflector());
+
+    const error = await guard
+      .canActivate(contextForHeaders(limitedHandler, {}, headers))
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(HttpException);
+    // The RFC's header, for a client that reads headers rather than problem documents. Never 0: a
+    // "retry after 0 seconds" is an instruction to hammer the endpoint.
+    expect(headers["Retry-After"]).toBe("42");
+  });
+
   it("ignores a route that declares no budget", async () => {
     const unlimited = (): void => undefined;
     const guard = new RateLimitGuard(store(ALLOWED), new Reflector());
@@ -93,19 +150,71 @@ describe("RateLimitGuard", () => {
     const limiter = store(ALLOWED);
     const guard = new RateLimitGuard(limiter, new Reflector());
 
-    await guard.canActivate(contextFor(limitedHandler, { userId: "customer-1", role: "CUSTOMER" }));
-    await guard.canActivate(contextFor(limitedHandler, { userId: "customer-2", role: "CUSTOMER" }));
+    // The two callers share an address and a route deliberately: what must distinguish them is the
+    // caller, not the network they sit behind (Algeria's CGNAT puts half a city on one IP).
+    const shared = { method: "POST", route: { path: "/requests" }, ip: "197.112.4.9" };
+    await guard.canActivate(
+      contextFor(limitedHandler, { ...shared, user: { userId: "customer-1", role: "CUSTOMER" } }),
+    );
+    await guard.canActivate(
+      contextFor(limitedHandler, { ...shared, user: { userId: "customer-2", role: "CUSTOMER" } }),
+    );
 
-    expect(limiter.keys).toEqual(["dispatch:customer-1", "dispatch:customer-2"]);
+    // Two DIFFERENT keys for the same IP and the same route: the budget follows the caller.
+    expect(limiter.keys).toEqual([
+      "dispatch:customer-1:POST /requests:60",
+      "dispatch:customer-2:POST /requests:60",
+    ]);
   });
 
-  it("gives an unauthenticated caller its own budget rather than exempting it", async () => {
+  it("gives each route its own budget, so reading cannot spend creating", async () => {
+    // The regression: one bucket per caller meant every dispatch route shared it. Eleven cheap reads
+    // (budget 120/min) consumed the single window `POST /requests` (10/min) was meant to have to
+    // itself, so a driver polling a finished job could not open a new one — a limiter stricter than
+    // any documented budget is still a defect (KL-29).
+    const limiter = store(ALLOWED);
+    const guard = new RateLimitGuard(limiter, new Reflector());
+    const user = { userId: "customer-1", role: "CUSTOMER" };
+
+    await guard.canActivate(
+      contextFor(limitedHandler, { user, method: "GET", route: { path: "/requests/:id" } }),
+    );
+    await guard.canActivate(
+      contextFor(limitedHandler, { user, method: "POST", route: { path: "/requests" } }),
+    );
+
+    expect(limiter.keys).toEqual([
+      "dispatch:customer-1:GET /requests/:id:60",
+      "dispatch:customer-1:POST /requests:60",
+    ]);
+  });
+
+  it("budgets a public route by its address, because it has no caller to key on", async () => {
+    // A PUBLIC route (the emergency numbers) has no authenticated user — a stranded driver may have
+    // no account — so the socket address is the only stable identity there. It must still be
+    // budgeted rather than exempted, and each address gets its own.
     const limiter = store(ALLOWED);
     const guard = new RateLimitGuard(limiter, new Reflector());
 
-    await guard.canActivate(contextFor(limitedHandler, undefined));
+    await guard.canActivate(
+      contextFor(limitedHandler, {
+        method: "GET",
+        route: { path: "/emergency-numbers" },
+        ip: "41.97.2.1",
+      }),
+    );
+    await guard.canActivate(
+      contextFor(limitedHandler, {
+        method: "GET",
+        route: { path: "/emergency-numbers" },
+        ip: "41.97.2.2",
+      }),
+    );
 
-    expect(limiter.keys).toEqual(["dispatch:anonymous"]);
+    expect(limiter.keys).toEqual([
+      "dispatch:ip:41.97.2.1:GET /emergency-numbers:60",
+      "dispatch:ip:41.97.2.2:GET /emergency-numbers:60",
+    ]);
   });
 
   it("refuses with 503 when the store cannot answer, rather than allowing unlimited traffic", async () => {

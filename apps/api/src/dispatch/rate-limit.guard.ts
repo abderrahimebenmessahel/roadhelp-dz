@@ -45,10 +45,11 @@ export interface RateLimitRule {
 /**
  * Declare a route's rate limit.
  *
- * The budget is per CALLER (the authenticated user), not per IP: a customer behind Algeria's CGNAT
- * shares an address with half a city, so an IP budget would throttle strangers and never the abusive
- * client. An unauthenticated caller is limited by its own key (null), so a stream of anonymous
- * requests also has a budget.
+ * The budget is keyed per CALLER (the authenticated user) on the authenticated surface: a customer
+ * behind Algeria's CGNAT shares an address with half a city, so an IP budget would throttle
+ * strangers and never the abusive client. A PUBLIC route (the emergency numbers) has no caller — by
+ * design, a stranded driver may have no account — and there the only stable identity is the socket
+ * address, which is what that route budgets by instead.
  */
 export const RateLimit = (limit: number, windowSeconds = 60): MethodDecorator =>
   SetMetadata(RATE_LIMIT_KEY, { limit, windowSeconds } satisfies RateLimitRule);
@@ -76,11 +77,44 @@ export class RateLimitGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<{
       headers: Readonly<Record<string, string | string[] | undefined>>;
       user?: unknown;
+      method?: string;
+      route?: { path?: string };
+      path?: string;
+      ip?: string;
+      socket?: { remoteAddress?: string };
     }>();
-    // The authenticated user, or a stable anonymous key: a request that cannot identify itself is
-    // limited as one bucket, not exempted.
+    // The authenticated user is the bucket when there is one. A PUBLIC route (the emergency
+    // numbers) has no caller at all, and those are the only routes this applies to for an
+    // anonymous request — there the only stable identity is the socket address, with `trust proxy`
+    // already applied by main.ts so a proxy's X-Forwarded-For is honoured. An authenticated route
+    // still budgets by user, because Algeria's CGNAT means an IP budget would throttle strangers and
+    // never the abusive client.
     const caller = readCaller(request.user);
-    const key = `dispatch:${caller?.userId ?? "anonymous"}`;
+    const anonymous = request.ip ?? request.socket?.remoteAddress ?? "unknown";
+    // The key carries the route AND the window, not just the caller. One bucket per caller meant
+    // every dispatch route shared it: eleven cheap reads (budget 120/min) consumed the single
+    // window that `POST /requests` (budget 10/min) is supposed to have to itself, so a driver who
+    // polled a finished job could not open a new one — a limiter that is stricter than any documented
+    // budget is still a defect (KL-29's per-route numbers were a promise the key did not keep).
+    const route = request.route?.path ?? request.path ?? "unknown";
+    const key = `dispatch:${caller?.userId ?? `ip:${anonymous}`}:${request.method ?? "GET"} ${route}:${String(rule.windowSeconds)}`;
+
+    // The response is announced on BOTH paths, because docs/API-DESIGN.md §1 promises
+    // `X-RateLimit-Limit/Remaining/Reset` on every limited route and `429` with `Retry-After` — and
+    // until now the guard set none of them, so a client that followed the published contract had to
+    // read a sentence to learn its budget. The store already returns every number.
+    //
+    // Optional-chained twice: the unit suite's fake execution context carries no response object at
+    // all, and a guard that crashes because a test stub lacks `setHeader` is testing the stub rather
+    // than the budget.
+    const response = context
+      .switchToHttp()
+      .getResponse<{ setHeader?: (name: string, value: string) => void } | undefined>();
+    const announce = (d: RateLimitDecision): void => {
+      response?.setHeader?.("X-RateLimit-Limit", String(d.limit));
+      response?.setHeader?.("X-RateLimit-Remaining", String(d.remaining));
+      response?.setHeader?.("X-RateLimit-Reset", String(d.resetSeconds));
+    };
 
     let decision: RateLimitDecision;
     try {
@@ -97,7 +131,15 @@ export class RateLimitGuard implements CanActivate {
       );
     }
 
+    announce(decision);
+
     if (!decision.allowed) {
+      // `code` is the documented `rate_limited` the API-DESIGN's error table names, and
+      // `retryAfterSeconds` is the retry hint: the problem-details filter passes both through, so a
+      // client can back off on a machine-readable answer instead of parsing a sentence. `Retry-After`
+      // is the same number in the header the RFC names, for clients that read headers rather than
+      // problem documents.
+      response?.setHeader?.("Retry-After", String(Math.max(1, decision.retryAfterSeconds)));
       throw new HttpException(
         {
           code: "rate_limited",
