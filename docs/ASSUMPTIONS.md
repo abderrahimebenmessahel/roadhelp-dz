@@ -211,15 +211,10 @@ These belong to the owner. The register records the absence of an answer on purp
 
 ## Phase 2 additions
 
-- **A30 — RESOLVED 2026-11-11: the launch region's box is derived from REAL administrative boundaries.**
-  `scripts/maps/wilaya-boxes.sh` reads the Geofabrik extract for the relations tagged
-  `ISO3166-2=DZ-19` / `DZ-34` (the actual wilaya polygons) and for the `highway=motorway` ways
-  carrying `ref=A1`, and `packages/shared/src/region.ts` carries the result as configuration
-  (`areas` plus the corridor's `bounds`). `regionBoundingBox` unions them and applies the margin
-  once, and reports its provenance so a caller can tell real geometry from an approximation.
-  _If wrong_ (the derivation is re-run and produces different numbers): re-run the script with
-  `--write`, update `DEFAULT_LAUNCH_REGION.areas`, and re-run `pnpm maps:download && pnpm maps:osrm`
-  — the extract, the graph, the simulator and the tests all read the one function.
+- **A30 — SUPERSEDED BY A34 (2026-11-14).** The original entry assumed the launch region's bounding
+  box was derived from wilaya _centres_, which is narrower than either wilaya and narrower than the
+  A1 corridor between them. It was closed in A34, which records the boundary-derived box, the
+  rebuilt extract and graph, and the re-verified Sétif → Bordj Bou Arreridj route.
 - **A31 — The `provider_not_verified` error code is engineering's, not the API design's.**
   `docs/API-DESIGN.md` §2 names a `provider_not_verified` gate but no error code existed for it, so one
   was added to `packages/shared`'s `ERROR_CODES` and mapped to 403 in the problem-details filter.
@@ -237,32 +232,37 @@ These belong to the owner. The register records the absence of an answer on purp
   _If wrong_: the platform's rule is the single source, and the simulator follows it; if the platform
   changes, both change together.
 
-## Phase 1 additions
+## Phase 3 additions
 
-- **A26 — Launch region as configuration.** Sétif (19) and Bordj Bou Arreridj (34) + the A1 corridor, 25 km margin. Owner-decided 2026-11-10. If wrong, `DEFAULT_LAUNCH_REGION` in `packages/shared/src/region.ts` is the single edit; the seed, simulator and tests derive from it.
-- **A27 — The platform is an information/matching intermediary.** Owner-decided 2026-11-10. If wrong, the consequences are legal (licensing, liability, insurance fields) and land in `docs/LEGAL-CHECKLIST.md`, not in code paths.
-- **A28 — Document types are data, not enums.** `document_requirements.document_type` is a text column with a format CHECK so an admin can add one without a migration. Falsified if counsel requires a fixed statutory list.
-- **A29 — Verification runs on the owner's shell, not the engineering shell.** A gate that exits 0 in one shell and not the other is a defect in the gate, not a difference of opinion. The Phase 1 report's `verify:full` claim is now scoped to "from PowerShell on the owner's machine", and the smoke step no longer depends on `bash` or on a single docker probe. If this assumption is wrong — i.e. a shell-specific gate failure is acceptable — the Phase 1 report's section 9 should be rewritten to record that instead.
-
-## Phase 2 additions
-
-- **A30 — The launch region's bounding box is derived from wilaya centres, not from boundaries.**
-  `regionBoundingBox` expands each wilaya's _approximate centre_ by `marginKm`. Algeria's wilaya
-  boundaries are not present as geometry in this repository (an extract of them is possible but was
-  not landed this phase), so the box covers the two wilaya centres plus 25 km — which is narrower than
-  either wilaya and narrower than the A1 corridor between them. Owner-decided 2026-11-10, and the
-  review of Phase 2 flagged it.
-  _If wrong_: the pilot's map extract, the OSRM graph and the simulator all stop short of a fault
-  reported on a wilaya edge. _Closes when_: real wilaya boundary geometry is derived (the Geofabrik
-  extract already contains the relations) and `regionBoundingBox` reads it, or the owner names a
-  wider explicit box. Everything downstream reads the one function, so this is a single edit.
-- **A31 — The `provider_not_verified` error code is engineering's, not the API design's.**
-  `docs/API-DESIGN.md` §2 names a `provider_not_verified` gate but no error code existed for it, so one
-  was added to `packages/shared`'s `ERROR_CODES` and mapped to 403 in the problem-details filter.
-  _If wrong_: the code is removed and the route answers `forbidden`, which loses the client's ability to
-  tell "not signed in" from "not verified".
-- **A32 — The dispatch profile's providers are re-seeded per run, not persisted.**
-  The 200 providers and 500 requests of the acceptance profile are inserted into a Testcontainers
-  database by the test itself and dropped with the container. A run against the _seeded_ development
-  database is not what this phase proves. _If wrong_: the profile is re-pointed at `pnpm db:seed` data
-  and its numbers change.
+- **A34 — CLOSED: the launch region's bounding box comes from REAL administrative boundaries.**
+  `scripts/maps/wilaya-boxes.sh` reads the Geofabrik extract for the relations tagged
+  `ISO3166-2=DZ-19` / `DZ-34` (the actual wilaya polygons) and for the `highway=motorway` ways
+  carrying `ref=A1`, and `packages/shared/src/region.ts` carries the result as configuration
+  (`areas` plus the corridor's `bounds`). `regionBoundingBox` unions them and applies the 25 km
+  margin once, and reports its provenance so a caller can tell real geometry from an approximation.
+  The clipped extract and the OSRM graph were rebuilt from that box, and the Sétif → Bordj Bou
+  Arreridj route was re-verified over the real graph (see `docs/PHASE-REPORTS/phase-3.md` §2).
+  _If wrong_ (the derivation is re-run and produces different numbers): re-run the script with
+  `--write`, update `DEFAULT_LAUNCH_REGION.areas`, and re-run `pnpm maps:download && pnpm maps:osrm`
+  — the extract, the graph, the simulator and the tests all read the one function.
+- **A35 — The customer PWA keeps its own HTTP client; `@roadhelp/api-client` is the contract gate.**
+  AGENTS.md §5 names `api-client` as the client every app imports, but the PWA's client carries
+  three things the shared package has no reason to know: the offline queue's persisted idempotency
+  key, the service-worker-friendly same-origin base URL, and the browser's raw `ApiError` shape.
+  The two are kept honest the other way: `packages/api-client` grows one method per shipped
+  endpoint and `openapi-parity.spec.ts` fails if the committed spec and the client disagree in
+  EITHER direction, so the PWA cannot drift away from the contract it is not importing.
+  _If wrong_: the PWA switches to the shared client and its queue/key handling moves there, which is
+  a refactor of one file plus the parity table.
+- **A36 — The emergency list renders one row per configured entry, so the digits 14 appear twice.**
+  Algeria routes Protection Civile and SAMU to the same number, and AGENTS.md §6 lists both. The PWA
+  therefore shows two rows for `tel:14` with different labels, and the e2e test counts per tel URL
+  rather than asserting one row each. _If wrong_: the operator removes one entry from
+  `EMERGENCY_NUMBERS`, and the list and the test follow the configuration with no code change.
+- **A37 — The public spec deliberately omits the admin routes and `PATCH /providers/me/availability`.**
+  `openapi.yaml` is the PARTNER-facing contract (its own scope note, docs/SECURITY.md §3): the admin
+  moderation routes and the provider availability toggle are not published, and the offline tile
+  glyphs remain a development-only concern (KL-34). Phase 3 added the twelve customer/dispatch
+  routes and left those out, so a partner building against the spec cannot discover an unauthenticated
+  admin surface from it. _If wrong_: a partner needs one of them, and it is added with its own
+  review — not by publishing the whole admin surface.

@@ -88,6 +88,14 @@ rating and report, emergency numbers, SOS, offline queue.
 **French**; the offline queue survives a killed connection and retries with the idempotency key;
 Lighthouse PWA and accessibility scores are **≥ 90** for both locales; `verify:full` green.
 
+**Status: complete (2026-11-14).** `docs/PHASE-REPORTS/phase-3.md` carries the evidence: 14/14
+Playwright tests against the running stack in Arabic RTL and French (including axe), Lighthouse
+accessibility = 100 and pwa = 100 (seo = 63, deliberately — `robots.txt` disallows a login-gated SPA),
+and `pnpm verify:full` exiting 0. Two pieces are recorded as open rather than faked: the map's
+place-name labels (KL-34, resolved by removing the third-party glyph dependency) and the public
+reader for a minted share link (KL-40). The customer PWA is no longer a shell (KL-04 closed for
+`apps/web-customer`).
+
 ### Phase 4 — Provider app
 
 Expo app: onboarding with document upload, PENDING/VERIFIED/SUSPENDED states, online/offline toggle,
