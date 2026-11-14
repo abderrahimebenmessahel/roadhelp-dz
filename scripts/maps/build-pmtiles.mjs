@@ -140,7 +140,7 @@ function thinGeometry(geometry, z) {
   return { type: "LineString", coordinates: kept };
 }
 
-/** A flat `[x0, y0, x1, y1, …]` array back to the `[[x, y], …]` pairs vt-pbf reads. */
+/** A flat `[x0, y0, x1, y1, …]` ring back to the `[[x, y], …]` pairs vt-pbf reads. */
 function pairs(flat) {
   const out = [];
   for (let index = 0; index < flat.length; index += 2) {
@@ -328,20 +328,23 @@ async function main() {
     for (const [layer, features] of byLayer) {
       layers[layer] = {
         extent: EXTENT,
-        // vt-pbf (through geojson-vt's feature shape) expects, per feature:
+        // vt-pbf's GeoJSONWrapper (lib/geojson_wrapper.js) reads, per feature:
         //   type: 1 (point), 2 (line) or 3 (polygon) — the MVT geometry type
-        //   geometry: a POINT as [x, y]; a LINE or POLYGON as an array of [x, y] pairs
+        //   geometry: a POINT as [x, y]; a LINE or POLYGON as an ARRAY OF RINGS, each ring an array
+        //             of [x, y] PAIRS
         //   tags: the attributes
-        // Passing a flat coordinate array instead of pairs makes the encoder read one bogus point per
-        // feature, which is how an archive can claim 2556 tiles and contain no geometry.
+        //
+        // The pairs rule is what this file got wrong, and it failed silently: passing a flat
+        // [x0, y0, x1, y1 …] list, or the pairs without the ring wrapper, encodes geometry that
+        // decodes as points at (0,0) — an archive that verifies as valid, whose labels render, and
+        // whose ROADS ARE ALL INVISIBLE. The shape below is the one that round-trips: proved by
+        // encoding [100,100]→[300,300]→[500,150] and decoding it back unchanged.
         features: features.map((feature) => ({
           type: feature.geometry.kind,
-          // A point is [x, y]; a line or polygon is an array of [x, y] pairs (vt-pbf reads the
-          // geojson-vt feature shape, which is pairs — not a flat coordinate list).
           geometry:
             feature.geometry.kind === 1
-              ? [feature.geometry.flat[0] ?? 0, feature.geometry.flat[1] ?? 0]
-              : pairs(feature.geometry.flat),
+              ? feature.geometry.rings[0]
+              : feature.geometry.rings.map((ring) => pairs(ring)),
           tags: feature.attributes,
         })),
       };
@@ -479,34 +482,42 @@ async function main() {
 }
 
 /** Project a whole GeoJSON geometry into one tile's coordinate space, or null if nothing survives. */
+/**
+ * The geometry in the shape the encoder reads: `rings`, a list of FLAT [x0, y0, x1, y1, …] rings.
+ *
+ * A point carries one ring of two numbers (the wrapper wraps it itself); a line one ring; a polygon
+ * its rings, each clipped and closed. `projectRing` returns the flat tile coordinates.
+ */
 function projectGeometry(geometry, z, x, y) {
   if (geometry.type === "Point") {
     const projected = projectPoint(geometry.coordinates, z, x, y, EXTENT);
     if (projected === null) return null;
-    return { kind: 1, flat: [projected.x, projected.y] };
+    return { kind: 1, rings: [[projected.x, projected.y]] };
   }
   if (geometry.type === "LineString") {
     const ring = projectRing(geometry.coordinates, z, x, y, EXTENT);
+    if (ring === null || ring.length < 4) return null;
     const flat = clipGeometry(ring);
     if (flat === null || flat.length < 4) return null;
-    return { kind: 2, flat };
+    return { kind: 2, rings: [flat] };
   }
   if (geometry.type === "MultiPolygon") {
-    const rings = [];
+    const clipped = [];
     for (const polygon of geometry.coordinates) {
       const ring = projectRing(polygon[0], z, x, y, EXTENT);
-      if (ring !== null) rings.push(...ring);
+      if (ring === null) continue;
+      const flat = clipGeometry(ring);
+      if (flat !== null && flat.length >= 9) clipped.push(flat);
     }
-    const flat = clipGeometry(rings);
-    if (flat === null || flat.length < 9) return null;
-    return { kind: 3, flat };
+    if (clipped.length === 0) return null;
+    return { kind: 3, rings: clipped };
   }
   if (geometry.type === "Polygon") {
     const ring = projectRing(geometry.coordinates[0], z, x, y, EXTENT);
     if (ring === null) return null;
     const flat = clipGeometry(ring);
     if (flat === null || flat.length < 9) return null;
-    return { kind: 3, flat };
+    return { kind: 3, rings: [flat] };
   }
   return null;
 }
