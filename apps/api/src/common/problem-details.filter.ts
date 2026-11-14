@@ -57,10 +57,10 @@ export class ProblemDetailsFilter implements ExceptionFilter {
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const response = host.switchToHttp().getResponse<Response>();
-    // The request id is always set by the request-id middleware; an unknown value would only mask a
-    // middleware wiring bug, so a plain required field is the honest type here.
-    const request = host.switchToHttp().getRequest<{ requestId: string }>();
-    const requestId = request.requestId;
+    // The request id is set by `requestIdLogger` in main.ts for every request, and honoured from
+    // `x-request-id` when a proxy or partner already traces the call.
+    const request = host.switchToHttp().getRequest<{ requestId?: string }>();
+    const requestId = request.requestId ?? "unset";
 
     if (exception instanceof DomainError) {
       // Every code in the map is a known DomainErrorCode, so an unmapped entry cannot occur; the map
@@ -84,16 +84,27 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
       const body = exception.getResponse();
-      const detail =
-        typeof body === "string"
-          ? body
-          : ((body as { message?: string }).message ?? exception.message);
+      // A route that throws with a STRUCTURED body is naming its own stable code: the rate-limit
+      // guard answers 429 with `{ code: "rate_limited", detail: "…", retryAfterSeconds }`, and
+      // rewriting that to the generic `http_exception` threw away the one field
+      // docs/API-DESIGN.md §1 promises a client can switch on — so a 429 arrived with
+      // `"detail": "Http Exception"` and a code nobody documents. A structured body now passes
+      // through its own `message`, then its own `detail`, and only then the exception's; the title
+      // and the type stay ours.
+      const structured = structuredBody(body);
+      const chosen =
+        typeof body === "string" ? body : (structured?.["message"] ?? structured?.["detail"]);
+      const detail = messageOf(chosen) ?? exception.message;
+      const declaredCode = structured?.["code"];
+      const code = typeof declaredCode === "string" ? declaredCode : "http_exception";
+      const retryAfter = structured?.["retryAfterSeconds"];
       response.status(status).json({
         type: PROBLEM_TYPE(status),
         title: titleFor(status),
         status,
-        detail: typeof detail === "string" ? detail : String(detail),
-        code: "http_exception",
+        detail,
+        code,
+        ...(typeof retryAfter === "number" ? { retryAfterSeconds: retryAfter } : {}),
         requestId,
       });
       return;
@@ -113,6 +124,34 @@ export class ProblemDetailsFilter implements ExceptionFilter {
       requestId,
     });
   }
+}
+
+/**
+ * A message a route chose for the client, or null when it chose nothing showable.
+ *
+ * A string passes through; a number or a boolean renders as itself; an ARRAY or an OBJECT never
+ * does — stringifying one produces "[object Object]", which is worse than no detail at all, and the
+ * caller falls back to the exception's own sentence instead (the lint rule `no-base-to-string` is
+ * what caught this: `String(unknown)` on a structured body is a `[object Object]` bug waiting for
+ * a route that throws `{ message: {...} }`).
+ */
+function messageOf(value: unknown): string | null {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return null;
+}
+
+/**
+ * The structured body a route threw with, or null when it threw a bare string.
+ *
+ * `getResponse()` returns `string | object`, and `unknown` is the parameter type on purpose: the
+ * runtime guard has to hold for every caller, including the ones a future Nest version widens the
+ * declared type for. Null is handled here too, because `typeof null === "object"` — a route that
+ * throws `new HttpException(null, 400)` must not produce a crash inside the error filter.
+ */
+function structuredBody(body: unknown): Record<string, unknown> | null {
+  if (typeof body !== "object" || body === null) return null;
+  return body as Record<string, unknown>;
 }
 
 function titleFor(status: number): string {
