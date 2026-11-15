@@ -545,7 +545,9 @@ won the same job in 500 requests with 476 fulfilled.
 
 ## 9. Commits in this phase
 
-Sixteen, oldest first, each one buildable on its own:
+In order, oldest first, each one buildable on its own. The last few correct this very section as it
+was written, which is the only chapter of the report that could not be right when it was first
+drafted:
 
 ```
 a79eacf fix(maps): serve the launch region's tiles to the browser that reads them
@@ -564,6 +566,8 @@ f752a3e docs: write the Phase 3 report, and reconcile the two registers
 bd8c9de docs(phase-3): record the phase's commits in order
 d1b04fc test(web-customer): assert the word the driver reads, not the status enum
 5054cb6 docs(phase-3): complete the commit list and record the reword
+d252073 docs(phase-3): name the tiles commit for what it fixed
+24768e9 docs(phase-3): quote the latest e2e run and confirm the gate on the final tree
 ```
 
 Two of these were reworded and one file moved between them while the branch was being built, and
