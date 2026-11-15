@@ -544,26 +544,35 @@ won the same job in 500 requests with 476 fulfilled.
 Sixteen, oldest first, each one buildable on its own:
 
 ```
-62a4ee0 fix(maps): derive the launch region's bounding box from real wilaya boundaries
-5534079 fix(dispatch): make the request lifecycle reachable, and safe under a retry
-bd9a0cb feat(api): wire the request, offer and provider-job routes to the engine that runs them
-ac8760f feat(api): the emergency numbers, from configuration
-d381fcc feat(openapi): publish the Phase 3 contract and keep the typed client in step
-df803e5 feat(web-customer): the Phase 3 request flow, tracking, offline queue and SOS
-9c5db2f fix(security): take the emergency digits out of the browser, and cache less of it
-c2bd1f7 fix(api): budget every dispatch route separately, and publish the rate-limit headers
-013df92 feat(api): carry a correlation id on every problem document, and pass a route's own code
-d08e4f8 fix(security): refuse a template JWT signing key at boot, and stop misdescribing the OTP guard
-1b0b6e4 test(api): pin the routes the audit found untested, and the price a client cannot supply
-15be5ba chore(verify): run the Phase 3 quality gates, and keep the e2e suite inside them
-eb1f609 docs: write the Phase 3 report, and reconcile the two registers
-3103989 docs(phase-3): record the phase's commits in order
-a2b1774 test(web-customer): assert the word the driver reads, not the status enum
+a79eacf fix(maps): serve the launch region's tiles to the browser that reads them
+cc6cb31 fix(dispatch): make the request lifecycle reachable, and safe under a retry
+1edca7d feat(api): wire the request, offer and provider-job routes to the engine that runs them
+b7f60d8 feat(api): the emergency numbers, from configuration
+ed6f15c feat(openapi): publish the Phase 3 contract and keep the typed client in step
+41774e9 feat(web-customer): the Phase 3 request flow, tracking, offline queue and SOS
+a8aa992 fix(security): take the emergency digits out of the browser, and cache less of it
+c23bce2 fix(api): budget every dispatch route separately, and publish the rate-limit headers
+80ac43e feat(api): carry a correlation id on every problem document, and pass a route's own code
+086cec2 fix(security): refuse a template JWT signing key at boot, and stop misdescribing the OTP guard
+fdc41c8 test(api): pin the routes the audit found untested, and the price a client cannot supply
+bcaa967 chore(verify): run the Phase 3 quality gates, and keep the e2e suite inside them
+f752a3e docs: write the Phase 3 report, and reconcile the two registers
+bd8c9de docs(phase-3): record the phase's commits in order
+d1b04fc test(web-customer): assert the word the driver reads, not the status enum
+5054cb6 docs(phase-3): complete the commit list and record the reword
 ```
 
-(`eb1f609` and the two above it were reordered while the branch was being built: the wiring commit's
-message was corrected to name the authorization fixes it already carried, and the `request-id`
-middleware was moved into it so that commit builds on its own. Nothing was pushed at the time.)
+Two of these were reworded and one file moved between them while the branch was being built, and
+nothing was pushed at the time: the wiring commit's message now names the authorization fixes it
+already carried, the `request-id` middleware sits in it so that commit builds on its own, and the
+first commit's message was corrected — it fixed the tile CORS and the PMTiles geometry encoding,
+while the bounding box itself was derived in the earlier `50023cf`.
+
+Part 1(b) of the goal — reconciling the KL numbering — landed inside `f752a3e`, and Part 1(c) is
+recorded there too: the `ECONNREFUSED` / `MaxRetriesPerRequestError` noise in
+`apps/api/test/health.integration.spec.ts` was the test deliberately taking its dependencies down,
+and the store's `whenReady` (committed with `1edca7d`) is what waits for them instead of letting the
+connection fail five times first.
 
 Part 1(b) of the goal — reconciling the KL numbering — landed inside `eb1f609`, and
 Part 1(c) is recorded there too: the `ECONNREFUSED` / `MaxRetriesPerRequestError`
