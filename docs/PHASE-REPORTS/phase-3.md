@@ -387,6 +387,11 @@ status enums ("EN_ROUTE → ARRIVED"); a `shareMessage` helper was dead code hol
 French. The SMS is now a catalog sentence in both languages (`tracking.shareSms`), the timeline maps
 every status through `status.*` keys, and the dead helper is deleted.
 
+That last one broke a test on purpose, in the way a behaviour change should: the cancellation test
+asserted `getByText("CANCELLED")`, which passed against a screen that showed a driver a database
+column name. It now asserts the word the driver reads (`getByText("تلغات")`), and the suite is 14/14
+again.
+
 **KL-25's claim was false (finding 18).** The register said `OTP_DELIVERER=console` is refused by the
 env schema; the schema has no such guard — the adapter's own `NODE_ENV` check is the guard. The
 register, `env.schema.ts` and `delivery.adapter.ts` now say the true thing.

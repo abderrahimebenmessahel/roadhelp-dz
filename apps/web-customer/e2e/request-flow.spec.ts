@@ -314,8 +314,12 @@ test.describe("the request flow", () => {
     await expect(page.getByTestId("cancel-rule")).toContainText("مجاني");
     await page.getByRole("button", { name: "نعم، لغي" }).click();
 
-    // The cancellation is the server's, and the timeline the driver keeps is the server's too.
-    await expect(page.getByText("CANCELLED").first()).toBeVisible();
+    // The cancellation is the server's, and the timeline the driver keeps is the server's too — but the
+    // words on it are the DRIVER's, not the database's: the timeline renders each status through the
+    // catalog (`status.*`), so what a reader sees after cancelling is "تلغات" and never the enum. A
+    // test that looked for "CANCELLED" would have passed against a screen that showed a driver a
+    // column name.
+    await expect(page.getByText("تلغات").first()).toBeVisible();
     // The panel that asked the question is gone: the request is no longer cancellable.
     await expect(page.getByTestId("cancel-rule")).toBeHidden();
   });
