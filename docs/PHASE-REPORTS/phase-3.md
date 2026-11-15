@@ -541,7 +541,7 @@ won the same job in 500 requests with 476 fulfilled.
 
 ## 9. Commits in this phase
 
-Thirteen, oldest first, each one buildable on its own:
+Sixteen, oldest first, each one buildable on its own:
 
 ```
 62a4ee0 fix(maps): derive the launch region's bounding box from real wilaya boundaries
@@ -557,7 +557,13 @@ d08e4f8 fix(security): refuse a template JWT signing key at boot, and stop misde
 1b0b6e4 test(api): pin the routes the audit found untested, and the price a client cannot supply
 15be5ba chore(verify): run the Phase 3 quality gates, and keep the e2e suite inside them
 eb1f609 docs: write the Phase 3 report, and reconcile the two registers
+3103989 docs(phase-3): record the phase's commits in order
+a2b1774 test(web-customer): assert the word the driver reads, not the status enum
 ```
+
+(`eb1f609` and the two above it were reordered while the branch was being built: the wiring commit's
+message was corrected to name the authorization fixes it already carried, and the `request-id`
+middleware was moved into it so that commit builds on its own. Nothing was pushed at the time.)
 
 Part 1(b) of the goal — reconciling the KL numbering — landed inside `eb1f609`, and
 Part 1(c) is recorded there too: the `ECONNREFUSED` / `MaxRetriesPerRequestError`
