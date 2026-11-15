@@ -123,8 +123,12 @@ HTTP routes the provider app will call.
 
 ```
 $ pnpm --filter @roadhelp/web-customer run test:e2e
-14 passed (1.2m)
+14 passed (42.7s)
 ```
+
+(An earlier run of the same suite reported `14 passed (1.2m)`; the difference is the dispatch
+profile's own warm-up, not a different set of results. The 42.7 s figure is from the run against the
+stack as it stands now.)
 
 The fourteen, in order:
 
