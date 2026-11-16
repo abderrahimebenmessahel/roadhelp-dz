@@ -261,8 +261,42 @@ These belong to the owner. The register records the absence of an answer on purp
   `EMERGENCY_NUMBERS`, and the list and the test follow the configuration with no code change.
 - **A37 — The public spec deliberately omits the admin routes and `PATCH /providers/me/availability`.**
   `openapi.yaml` is the PARTNER-facing contract (its own scope note, docs/SECURITY.md §3): the admin
-  moderation routes and the provider availability toggle are not published, and the offline tile
-  glyphs remain a development-only concern (KL-34). Phase 3 added the twelve customer/dispatch
+  moderation routes and the provider availability toggle are not published. Phase 3 added the twelve
   routes and left those out, so a partner building against the spec cannot discover an unauthenticated
   admin surface from it. _If wrong_: a partner needs one of them, and it is added with its own
   review — not by publishing the whole admin surface.
+
+## Phase 4 additions
+
+- **A38 — The map's tiles are served from the app's own origin, not the tileserver's.** A PMTiles read
+  is a `fetch`, so it falls under CSP `connect-src`: while the archive lived on `127.0.0.1:8081`, that
+  origin had to be named in the policy in every deployment, and a map that broke in an environment
+  whose address nobody anticipated was the result. The app's nginx now proxies `/tiles/` to the
+  `tileserver` service, so a relative URL is enough and the policy stays `'self'` plus the API. The
+  archive itself stays on the tileserver's bind mount, so rebuilding the tiles does not rebuild the
+  app. _If wrong_: a deployment serves the archive from a CDN, which needs that origin in
+  `connect-src` and is then a stated exception rather than a default.
+- **A39 — The glyph pipeline runs in a container because fontnik has no Windows prebuild.**
+  `pnpm maps:glyphs` generates the map's SDF glyph ranges with `fontnik` (the tool map renderers
+  use), and fontnik ships native prebuilds for darwin and linux only. This repository is developed
+  on Windows, so the generator runs in `node:22-bookworm` — Debian/glibc, because fontnik's linux
+  prebuild will not load on Alpine's musl. The npm install happens in its OWN directory inside the
+  container: `npm i fontnik` with the repository mounted added `"fontnik": "^0.7.7"` to the ROOT
+  package.json and wrote a package-lock.json, which then invalidated the Docker deps layer and
+  broke every later image build. _If wrong_: a Windows prebuild of fontnik appears, or a
+  pure-JavaScript glyph generator is adopted, and the Docker requirement disappears.
+- **A40 — The built app is bind-mounted into the `web-customer` container, like the api's dist.** On
+  this machine the image build cannot reinstall its dependencies: BuildKit's build network gets
+  `connect ETIMEDOUT` from the npm registry while a plain `docker run` reaches it, so a failed build
+  leaves the PREVIOUS image in place and the container silently serves a stale bundle — which is how
+  the map's place labels went missing on 2026-11-16 with every test green. The image still carries the
+  whole build for anybody running it without the source tree; the mount is the development answer,
+  and it is the same pattern the api container has always used. _If wrong_: the build network is
+  fixed, or the app moves to a single static host, and the mount can be dropped.
+- **A41 — One font covers both scripts the place names need, and Noto Sans was removed for having no
+  Arabic.** Noto Naskh Arabic has 181 glyphs in 0-255 (the Latin names OSM carries as French
+  spellings) and 256 in the Arabic block, while Noto Sans' Arabic range is 32 bytes with zero
+  glyphs — and a two-font stack would need the two ranges merged per fontstack, an extra step for a
+  script set one file already covers. The generator prints the coverage table on every run, so this
+  is a measurement rather than a hope. _If wrong_: a place name appears as boxes, and the coverage
+  table names the range to add; the second font is a generator edit, not a redesign.
