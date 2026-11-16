@@ -17,6 +17,12 @@ export default tseslint.config(
       "apps/mobile-provider/**",
       "openapi.yaml",
       "pnpm-lock.yaml",
+      // Third-party build artifacts committed on purpose, with their licence recorded beside them:
+      // the ICU WebAssembly RTL text plugin the map loads, and the OFL fonts the glyphs come from.
+      // Linting a 207 KB minified bundle produces "was not found by the project service", which is a
+      // message about eslint's own config rather than about any defect.
+      "apps/web-customer/public/rtl/**",
+      "data/maps/fonts/**",
     ],
   },
   js.configs.recommended,
