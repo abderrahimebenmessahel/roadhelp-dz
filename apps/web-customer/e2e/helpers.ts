@@ -39,9 +39,16 @@ export function freshPhone(): string {
 /** Read the newest OTP code for a phone out of the API container's log. */
 function otpFromLogs(phone: string): string {
   // A generous window: the container's log is long-lived, and a `--tail 200` that has already
-  // scrolled past the code is indistinguishable from "the API never sent one".
+  // scrolled past the code is indistinguishable from "the API never sent one". 5000 lines is a real
+  // cost in a long-lived container, so the tail is capped and the read is a single pass.
+  //
+  // `stdio` matters as much as the tail: `docker logs` writes the container's STDERR to its own
+  // stderr, which `execFileSync` inherits — so without the ignore, every API error the container has
+  // ever logged is dumped into the suite's output, and a stack trace from an hour ago looks exactly
+  // like a failure now. The console-delivered OTP code is stdout, which is captured and returned.
   const log = execFileSync("docker", ["logs", "--tail", "5000", "roadhelp-api"], {
     encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
   });
   const lines = log.split("\n").filter((line) => line.includes(phone) && line.includes("code for"));
   const last = lines[lines.length - 1];
