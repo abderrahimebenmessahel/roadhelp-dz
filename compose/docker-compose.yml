@@ -398,6 +398,26 @@ services:
     # EMERGENCY_NUMBERS at container start (AGENTS.md §6). One configuration line, two surfaces, so
     # an operator's correction also reaches a driver whose web view is dead.
     env_file: .env
+    # The built app, from the host — the same pattern the `api` container uses for its compiled
+    # output, and for the same reason.
+    #
+    # WITHOUT THIS MOUNT the only way to put a change into this container is to rebuild the image,
+    # and on the machine this repository is developed on the image build CANNOT reinstall its
+    # dependencies: BuildKit's build network gets `connect ETIMEDOUT` from the npm registry while a
+    # plain `docker run` reaches it. A failed build leaves the PREVIOUS image in place and the
+    # container silently serves a stale bundle — which is exactly what happened to the map's
+    # place-name labels on 2026-11-16: the image was one build behind, every test that ran against
+    # `vite preview` was green, and the browser showed no labels.
+    #
+    # The image still carries the whole build for anybody running it without the source tree; this
+    # mount is the development answer. `pnpm --filter @roadhelp/web-customer run build`, then
+    # `docker compose restart web-customer`, is enough — and `pnpm verify:e2e` builds it for you.
+    volumes:
+      # NOT read-only, and the reason is the entrypoint: it renders the no-JavaScript emergency
+      # block into index.html with `sed -i`, which must create a temp file in that directory. A
+      # `:ro` mount makes the entrypoint fail with "can't create temp file ... Read-only file
+      # system" and the container crash-loops — read-only was tried first, and that is the error.
+      - ./apps/web-customer/dist:/usr/share/nginx/html
     depends_on:
       api: { condition: service_healthy }
     ports:

@@ -273,9 +273,22 @@ export async function emergencyNumbers(): Promise<readonly EmergencyNumberEntry[
     });
 }
 
-/** Where the tiles are served from (compose `tileserver`). */
-export const TILES_URL: string =
-  import.meta.env.VITE_TILES_URL ?? "http://localhost:8081/tiles/region.pmtiles";
+/**
+ * Where the launch region's tiles are read from: SAME ORIGIN, by default.
+ *
+ * A PMTiles read is a `fetch`, so it falls under CSP `connect-src`. Pointing this at a second origin
+ * (the `tileserver` container's `127.0.0.1:8081`) would mean naming that origin in the policy in
+ * every deployment, forever — the map would break in any environment whose address was not
+ * anticipated. A relative URL keeps the request same-origin, so `'self'` is enough.
+ *
+ * In the compose stack the app's own nginx proxies `/tiles/` to the tileserver
+ * (`apps/web-customer/nginx/default.conf`); in dev, Vite proxies it (`vite.config.ts`). Both keep the
+ * bytes on the tileserver's bind mount, so rebuilding the tiles does not rebuild the app.
+ *
+ * `VITE_TILES_URL` remains the override for a deployment that serves the archive from elsewhere —
+ * which then needs that origin in `connect-src`, recorded in the ADR when it happens.
+ */
+export const TILES_URL: string = import.meta.env.VITE_TILES_URL ?? "/tiles/region.pmtiles";
 
 /** The map style: the archive's own metadata, not a hand-written copy of it. */
 export const MAP_STYLE: string = `${TILES_URL.replace(/\.pmtiles$/, "")}/style.json`;

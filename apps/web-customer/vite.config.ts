@@ -9,6 +9,21 @@ import { VitePWA } from "vite-plugin-pwa";
  * describe both the dev server and the test runner; the `test` block is read by Vitest and ignored
  * by `vite build`.
  */
+/**
+ * The tiles, forwarded to the compose `tileserver`.
+ *
+ * The app asks for `/tiles/region.pmtiles` — a RELATIVE URL, so the browser sees same-origin and
+ * `connect-src 'self'` is enough — and Vite forwards those to the service that owns the archive.
+ * Both `server` and `preview` need it: the Playwright suite runs against `vite preview`, so a proxy
+ * in `server` alone would leave every map test green against an app that cannot load a tile.
+ */
+const tilesProxy = {
+  "/tiles": {
+    target: "http://localhost:8081",
+    changeOrigin: true,
+  },
+};
+
 export default defineConfig({
   plugins: [
     react(),
@@ -97,6 +112,10 @@ export default defineConfig({
     // 5173 is the port the e2e suite and the docs use for the customer app; web-admin takes 5174 so
     // `pnpm dev` can run both without a clash.
     port: 5173,
+    proxy: tilesProxy,
+  },
+  preview: {
+    proxy: tilesProxy,
   },
   build: {
     // Mobile-first: the target has to match the phones Algeria's drivers actually carry, and this
