@@ -517,6 +517,7 @@ function LocationStep({ draft, onChange, onNext, t }: LocationStepProps): ReactE
 
       <Suspense fallback={<div className="map map--loading" style={{ height: 260 }} />}>
         <MapView
+          t={t}
           pickup={draft.pickup ?? undefined}
           height={260}
           onMapClick={
@@ -642,6 +643,7 @@ function DestinationStep({
       </div>
       <Suspense fallback={<div className="map map--loading" style={{ height: 260 }} />}>
         <MapView
+          t={t}
           pickup={draft.pickup ?? undefined}
           destination={draft.destination ?? undefined}
           height={260}
@@ -712,7 +714,7 @@ function TrackingStep({
       {!tracking.live && <p className="step__note">{t("tracking.offline")}</p>}
 
       <Suspense fallback={<div className="map map--loading" style={{ height: 280 }} />}>
-        <MapView provider={tracking.providerPosition ?? undefined} height={280} />
+        <MapView t={t} provider={tracking.providerPosition ?? undefined} height={280} />
       </Suspense>
 
       <ol className="timeline" aria-label={t("tracking.timeline")}>

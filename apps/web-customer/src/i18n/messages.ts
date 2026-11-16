@@ -6,7 +6,7 @@
  * Arabic — the driver reading it is on a roadside, on a phone, possibly in shock. Not Modern Standard
  * Arabic with case endings; the words a person actually uses.
  *
- The tariff and cancellation rules the server applies return *keys* (`@roadhelp/shared` i18n-keys),
+ * The tariff and cancellation rules the server applies return *keys* (`@roadhelp/shared` i18n-keys),
  * and this catalog is where those keys become Arabic and French. The emergency numbers are the one
  * exception: that endpoint returns each label already written in BOTH languages, and the app picks
  * by the active locale (openapi.yaml `EmergencyNumbers`), so a new service needs no app release.
@@ -98,6 +98,12 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "tracking.cancel": "لغي الطلب",
     "tracking.timeline": "المراحل",
     "tracking.offline": "ما كاينش نت، الطلب محفوظ ويرجع يتبعت منساح",
+
+    // The map's own strings. The fallback does NOT accuse the driver's browser: the map can fail to
+    // construct for more than one reason (no WebGL, a policy refusing the worker), and the honest
+    // sentence names what still works rather than guessing the cause.
+    "map.region": "خريطة المنطقة",
+    "map.unavailable": "الخريطة ما تظهرش. الإحداثيات مكتوبة تحت، والطلب يكمل بنفس الطريقة.",
 
     // The timeline renders the customer's own words, never the database's enum: reading "EN_ROUTE"
     // in Arabic script is the difference between a driver who knows what is happening and one who
@@ -218,6 +224,13 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "tracking.cancel": "Annuler la demande",
     "tracking.timeline": "Les étapes",
     "tracking.offline": "Pas de réseau, la demande est gardée et sera envoyée",
+
+    // Les chaînes de la carte. Le repli n'accuse pas le navigateur du conducteur : la carte peut
+    // échouer à se construire pour plusieurs raisons (pas de WebGL, une politique refusant le
+    // worker), et la phrase honnête dit ce qui marche encore.
+    "map.region": "Carte de la région",
+    "map.unavailable":
+      "La carte ne s'affiche pas. Les coordonnées restent affichées ci-dessous et la demande fonctionne de la même manière.",
 
     // Le calendrier affiche les mots du client, jamais l'enum de la base de données (AGENTS.md §8).
     "status.DRAFT": "Brouillon",

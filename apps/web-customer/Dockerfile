@@ -46,6 +46,22 @@ COPY apps/web-customer/nginx/security-headers.conf /etc/nginx/conf.d/security-he
 COPY apps/web-customer/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
+# LINE ENDINGS, normalised inside the image rather than trusted from the host.
+#
+# The build context comes from a Windows checkout, where git's `core.autocrlf` leaves CRLF in the
+# working tree. A CRLF shell script's shebang is `#!/bin/sh\r`, which the kernel reports as "no such
+# file or directory" while the file sits right there — and nginx would carry the `\r` into a header
+# value. Both are failures that read as "the file is missing" or "the header is odd" rather than as
+# line endings, and both were hit for real: the container crash-looped with
+# `exec /usr/local/bin/docker-entrypoint.sh: no such file or directory` on 2026-11-15.
+#
+# The local file is committed with LF; this RUN is what makes the image immune to whoever checks it
+# out next, which is the only durable version of "the file has the right endings".
+RUN sed -i 's/\r$//' \
+      /etc/nginx/conf.d/default.conf \
+      /etc/nginx/conf.d/security-headers.conf \
+      /usr/local/bin/docker-entrypoint.sh
+
 COPY --from=build /app/apps/web-customer/dist /usr/share/nginx/html
 EXPOSE 80
 HEALTHCHECK --interval=30s --timeout=5s --retries=5 \
