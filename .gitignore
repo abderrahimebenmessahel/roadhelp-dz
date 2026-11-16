@@ -29,8 +29,15 @@ redis-data/
 minio-data/
 osrm-data/
 
-# Maps: large generated artifacts, built by scripts/maps/*
-data/maps/
+# Maps: large generated artifacts, built by scripts/maps/*. The FONTS are the exception — they are
+# small, openly licensed (OFL), and committed so the glyph pipeline runs with NO network: `pnpm
+# maps:glyphs` converts them into the map's SDF glyph ranges without downloading anything. The
+# generated glyph .pbf files stay ignored with the rest of data/maps/.
+data/maps/*
+!data/maps/fonts/
+!data/maps/fonts/*.ttf
+!data/maps/fonts/*.txt
+!data/maps/fonts/*.md
 *.pmtiles
 *.osrm*
 
