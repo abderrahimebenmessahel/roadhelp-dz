@@ -2,7 +2,7 @@
  * One-shot verification of the committed OpenAPI contract:
  *   - it parses as YAML;
  *   - every $ref resolves locally (no dangling reference);
- *   - every Phase 3 path is present;
+ *   - every Phase 3 and Phase 4 path is present;
  *   - the schemas block holds no duplicate key (the corruption the last three edits caused).
  * Prints counts and exits non-zero on a dangling ref or a missing path.
  */
@@ -89,6 +89,9 @@ const REQUIRED_PATHS = [
   "/providers/me/offers",
   "/providers/me/location",
   "/providers/me/jobs/{requestId}/status",
+  "/trips/{shareToken}/live",
+  "/providers/me/earnings",
+  "/providers/me/staging-suggestions",
 ];
 const missing = REQUIRED_PATHS.filter((p) => !paths.includes(p));
 for (const p of missing) console.log(`  MISSING PATH ${p}`);

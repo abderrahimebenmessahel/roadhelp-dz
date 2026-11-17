@@ -229,8 +229,15 @@ export interface DirectorySearchQuery {
   readonly limit?: number;
 }
 
-export type ProviderClassName = "TOW_TRUCK" | "MOBILE_MECHANIC" | "VULCANISATEUR" | "FUEL_DELIVERY";
-export type ProviderStatusName = "PENDING" | "VERIFIED" | "SUSPENDED" | "BANNED";
+/** What a provider does, which decides the tariff, the documents and the demand they wait for. */
+export type ProviderClass = "TOW_TRUCK" | "MOBILE_MECHANIC" | "VULCANISATEUR" | "FUEL_DELIVERY";
+
+/**
+ * The provider lifecycle: `PENDING` until an administrator has reviewed the required documents,
+ * `SUSPENDED` when the platform has paused them, `BANNED` when it will not use them again. A
+ * `PENDING` or `SUSPENDED` provider cannot receive offers, so every provider route answers `403`.
+ */
+export type ProviderStatus = "PENDING" | "VERIFIED" | "SUSPENDED" | "BANNED";
 
 /**
  * What the platform says about one requirement for one provider.
@@ -262,8 +269,8 @@ export interface RequirementVerification {
 
 export interface ProviderVerificationStatus {
   readonly providerId: string;
-  readonly providerClass: ProviderClassName;
-  readonly providerStatus: ProviderStatusName;
+  readonly providerClass: ProviderClass;
+  readonly providerStatus: ProviderStatus;
   readonly isComplete: boolean;
   readonly missingDocumentTypes: readonly string[];
   readonly requirements: readonly RequirementVerification[];
@@ -547,4 +554,74 @@ export interface EmergencyNumber {
 /** `GET /v1/emergency-numbers` response. */
 export interface EmergencyNumbers {
   readonly items: readonly EmergencyNumber[];
+}
+
+/**
+ * `GET /v1/trips/{shareToken}/live` — what a recipient with no account sees on a shared link
+ * (docs/API-DESIGN.md §5).
+ *
+ * Both positions are COARSE by construction, not by omission: the same three decimals
+ * `position.ingest.ts` keeps an idle provider's position at, so the recipient's page is never more
+ * precise than the platform's own idle record. Deliberately absent from this shape, listed here so a
+ * reviewer does not have to guess what is missing and why: the phone number, the customer's
+ * identity, the price, the exact address, the request id, the provider id (docs/SECURITY.md §3-I).
+ */
+export interface TripLive {
+  readonly status: RequestStatus;
+  readonly providerName: string | null;
+  readonly providerClass: ProviderClass | null;
+  /** The pickup, coarsened. */
+  readonly pickup: GeoPoint;
+  /** Null until the first position arrives — never a pin at (0, 0) in the Gulf of Guinea. */
+  readonly providerPosition: GeoPoint | null;
+  /** Null until a position arrives: an ETA computed from a guess is a lie with a number attached. */
+  readonly etaSeconds: number | null;
+}
+
+/** One completed job, as the provider's own history shows it. */
+export interface EarningItem {
+  /** The provider's own job, so a provider reconciling cash can name it. */
+  readonly requestId: string;
+  readonly completedAt: string;
+  /** The request's own frozen price snapshot: the price the CUSTOMER paid (ADR-0010). */
+  readonly totalMinor: number;
+  readonly currency: string;
+}
+
+/**
+ * `GET /v1/providers/me/earnings?month=YYYY-MM` — INFORMATIONAL, never a balance, a payout or a fee
+ * (docs/API-DESIGN.md §4). The platform takes no commission and moves no money; a provider reading
+ * this is reconciling their own cash.
+ */
+export interface ProviderEarnings {
+  readonly month: string;
+  /** One currency per month: a total across two currencies is a number nobody can act on. */
+  readonly currency: string;
+  readonly jobCount: number;
+  readonly totalMinor: number;
+  /** The month's jobs, newest first. Empty in a month with none. */
+  readonly items: readonly EarningItem[];
+}
+
+/** One ~1.1 km cell of the coarse demand heatmap. */
+export interface DemandCell {
+  /** The cell's centre, rounded to the cell's own resolution — never a pickup's coordinates. */
+  readonly center: GeoPoint;
+  readonly requests: number;
+}
+
+/**
+ * `GET /v1/providers/me/staging-suggestions` — the caller's own class, read from their own row
+ * (docs/API-DESIGN.md §4). An AGGREGATE of DEMAND, never another provider's position
+ * (docs/SECURITY.md §5).
+ */
+export interface StagingSuggestions {
+  /** How much history counts as "recent demand". */
+  readonly windowDays: number;
+  /** The edge of a cell, so a client can draw it without knowing the server's maths. */
+  readonly cellRadiusMeters: number;
+  readonly providerClass: ProviderClass;
+  readonly generatedAt: string;
+  /** Ranked, highest first. An empty array is a real answer: no cell cleared the minimum. */
+  readonly cells: readonly DemandCell[];
 }

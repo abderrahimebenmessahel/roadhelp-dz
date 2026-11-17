@@ -92,10 +92,10 @@ export class TripsController {
    * town the truck is on, not the door it is parked at. The recipient's page is never more precise
    * than the platform's own idle record.
    */
-  @Get(":token/live")
+  @Get(":shareToken/live")
   @Public()
   @RateLimit(TRIP_READS_PER_MINUTE, 60)
-  async live(@Param("token") rawToken: string): Promise<unknown> {
+  async live(@Param("shareToken") rawToken: string): Promise<unknown> {
     const parsed = ShareTokenSchema.safeParse(rawToken);
     if (!parsed.success) {
       throw new DomainError("not_found", "this trip link is not valid");

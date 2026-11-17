@@ -14,9 +14,10 @@ info:
   description: |
     Free, non-profit roadside-assistance platform for Algeria.
 
-    **Status: Phase 3.** The tariff quote, the diagnostic tree, the health endpoints, the OTP auth
-    flow (`/auth/*`) and the customer request surface (`/requests/*`) with its offers, provider jobs
-    and emergency numbers exist. The partner API is Phase 6 (see `docs/ROADMAP.md`).
+    **Status: Phase 4.** The tariff quote, the diagnostic tree, the health endpoints, the OTP auth
+    flow (`/auth/*`), the customer request surface (`/requests/*`) with its offers, provider jobs and
+    emergency numbers, and the provider side — earnings, staging suggestions and the public trip page
+    — exist. The partner API is Phase 6 (see `docs/ROADMAP.md`).
 
     **Money:** all amounts are integer minor units with an explicit currency. The client never sends a
     price; prices are computed server-side only (ADR-0010).
@@ -964,6 +965,126 @@ paths:
         "429":
           $ref: "#/components/responses/ProblemDetails"
 
+  /trips/{shareToken}/live:
+    get:
+      tags: [trips]
+      summary: The live state of one trip, for a recipient with no account
+      description: |
+        The ONLY route in this API that answers an unauthenticated caller with data about a specific
+        request, so it carries the whole weight of that rule (docs/API-DESIGN.md §5,
+        docs/SECURITY.md §3-I). The token is the only key: 16 random bytes, minted by the server,
+        four-hour expiry. An unknown token and an expired one answer IDENTICALLY, because the
+        difference between them is precisely what a token-walking script would use.
+
+        The payload is what a family member waiting at home needs — the trip's status, the provider's
+        name and vehicle class, the pickup, and a live ETA. Both positions are coarsened to the same
+        three decimals the platform keeps an idle provider's position at (~110 m), so a recipient's
+        page is never more precise than the platform's own idle record. It is deliberately not: the
+        phone number, the customer's identity, the price, the exact address, the request id, the
+        provider id.
+
+        It is also the only public route reaching the routing engine, hence the tightest read budget
+        of any route here.
+      operationId: readTripLive
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/ShareToken"
+      responses:
+        "200":
+          description: The trip's state. `etaSeconds` and `providerPosition` are null until the first position arrives.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TripLive"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "404":
+          description: |
+            Unknown or expired token — the same answer for both, by design. The recipient's page
+            says the link has expired and offers the customer's own app, never which case it is.
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /providers/me/earnings:
+    get:
+      tags: [providers]
+      summary: What one provider's own completed jobs were worth in a month
+      description: |
+        INFORMATIONAL, and that word is load-bearing (docs/API-DESIGN.md §4). The platform takes no
+        commission and moves no money, so this route shows what the jobs a provider completed were
+        worth, computed from the SAME frozen price snapshot the customer paid — never a balance,
+        never a payout, never a fee. A provider reading it is reconciling their own cash.
+
+        The scope is the caller's own accepted offers, so there is no month, no provider id and no
+        amount in this response that another provider could reach by changing a query parameter. One
+        currency per month: a total across two currencies is a number nobody can act on.
+      operationId: readProviderEarnings
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Month"
+      responses:
+        "200":
+          description: The month's own jobs, newest first, with the total.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderEarnings"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          description: |
+            The caller is not a provider, is not registered, or is not yet VERIFIED. Three distinct
+            answers, because a suspended provider needs to be told so more than an unknown caller
+            does — but never which of the three applies to a token that is not theirs.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /providers/me/staging-suggestions:
+    get:
+      tags: [providers]
+      summary: Where demand for this provider's own class happened recently
+      description: |
+        The product's answer to "where is the next job likely to be": the pickups of the requests that
+        were actually dispatched in the recent window, bucketed into ~1.1 km cells, counted and
+        ranked (docs/API-DESIGN.md §4).
+
+        THE RULE (docs/SECURITY.md §5): the suggestion is an AGGREGATE of DEMAND, never another
+        provider's position. A cell says "twelve drivers needed help here", not "Kamel is parked
+        there". So the query reads `service_requests` and never a provider's `last_position`, and the
+        caller's own provider class is read from their row rather than taken from the query — a
+        provider who could ask for another class's heatmap would learn where a different trade's
+        demand is, which is not theirs to see.
+
+        Cancelled-before-confirmation requests are excluded: counting them as demand would send
+        providers to where nobody wanted a tow.
+      operationId: readStagingSuggestions
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: |
+            The coarse demand heatmap for the caller's class. Each cell carries its centre rounded to
+            the cell's own resolution and its request count, never a pickup's exact coordinates. An
+            empty `cells` array is a real answer: the class had no cell above the threshold in the
+            window.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StagingSuggestions"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
 components:
   schemas:
 
@@ -1417,6 +1538,23 @@ components:
           enum: [OPEN, ACTIONED, DISMISSED]
         createdAt: { type: string, format: date-time }
 
+    ProviderClass:
+      type: string
+      description: |
+        What a provider does, which decides the tariff, the required documents and the demand a
+        provider should wait for. The dispatch, earnings and staging route all read it from the
+        provider's own row — never from a request body.
+      enum: [TOW_TRUCK, MOBILE_MECHANIC, VULCANISATEUR, FUEL_DELIVERY]
+
+    ProviderStatus:
+      type: string
+      description: |
+        The provider lifecycle. `PENDING` until an administrator has reviewed the required
+        documents, `SUSPENDED` when the platform has paused them (an unpaid balance, a complaint
+        under review), `BANNED` when it will not use them again. A `PENDING` or `SUSPENDED` provider
+        cannot receive offers, so every provider route answers `403` rather than dispatching to them.
+      enum: [PENDING, VERIFIED, SUSPENDED, BANNED]
+
     ProviderVerificationStatus:
       type: object
       description: |
@@ -1426,12 +1564,8 @@ components:
       required: [providerId, providerClass, providerStatus, isComplete, missingDocumentTypes, requirements]
       properties:
         providerId: { type: string, format: uuid }
-        providerClass:
-          type: string
-          enum: [TOW_TRUCK, MOBILE_MECHANIC, VULCANISATEUR, FUEL_DELIVERY]
-        providerStatus:
-          type: string
-          enum: [PENDING, VERIFIED, SUSPENDED, BANNED]
+        providerClass: { $ref: "#/components/schemas/ProviderClass" }
+        providerStatus: { $ref: "#/components/schemas/ProviderStatus" }
         isComplete:
           type: boolean
           description: True when every REQUIRED, ACTIVE requirement for this class is reviewed and approved.
@@ -1787,6 +1921,92 @@ components:
             this, never on `detail`.
         requestId: { type: string }
 
+    TripLive:
+      type: object
+      description: |
+        What a recipient with no account sees on a shared link (docs/API-DESIGN.md §5). Both
+        positions are COARSE by construction, not by omission: the same three decimals
+        `position.ingest.ts` keeps an idle provider's position at, so the recipient's page is never
+        more precise than the platform's own idle record.
+
+        Deliberately absent, listed so a reviewer does not have to guess what is missing and why: the
+        phone number, the customer's identity, the price, the exact address, the request id, the
+        provider id (docs/SECURITY.md §3-I).
+      required: [status, providerName, providerClass, pickup, providerPosition, etaSeconds]
+      properties:
+        status: { $ref: "#/components/schemas/RequestStatus" }
+        providerName: { type: [string, "null"] }
+        providerClass: { $ref: "#/components/schemas/ProviderClass" }
+        pickup: { $ref: "#/components/schemas/GeoPoint" }
+        providerPosition:
+          oneOf:
+            - $ref: "#/components/schemas/GeoPoint"
+            - type: "null"
+          description: Null until the first position arrives — never a pin at (0, 0).
+        etaSeconds: { type: [integer, "null"], minimum: 0 }
+
+    ProviderEarnings:
+      type: object
+      description: |
+        What one provider's own completed jobs were worth in one month — INFORMATIONAL, never a
+        balance, a payout or a fee (docs/API-DESIGN.md §4). The total is the sum of the requests' own
+        frozen price snapshots: the price the CUSTOMER paid, never one recalculated or adjusted here
+        (ADR-0010).
+      required: [month, currency, jobCount, totalMinor, items]
+      properties:
+        month:
+          type: string
+          pattern: "^\\d{4}-(0[1-9]|1[0-2])$"
+        currency:
+          type: string
+          description: "One currency per month: the tariff in force carries one."
+        jobCount: { type: integer, minimum: 0 }
+        totalMinor:
+          type: integer
+          description: The sum of this month's own frozen snapshots, in minor units.
+        items:
+          type: array
+          description: The month's jobs, newest first. Empty in a month with none.
+          items:
+            type: object
+            required: [requestId, completedAt, totalMinor, currency]
+            properties:
+              requestId:
+                type: string
+                format: uuid
+                description: The provider's own job, so a provider reconciling cash can name it.
+              completedAt: { type: string, format: date-time }
+              totalMinor: { type: integer, minimum: 0 }
+              currency: { type: string }
+
+    StagingSuggestions:
+      type: object
+      description: |
+        The coarse demand heatmap for the caller's own provider class (docs/API-DESIGN.md §4). An
+        AGGREGATE of DEMAND, never another provider's position (docs/SECURITY.md §5).
+      required: [windowDays, cellRadiusMeters, providerClass, generatedAt, cells]
+      properties:
+        windowDays:
+          type: integer
+          description: How much history counts as recent demand.
+        cellRadiusMeters:
+          type: integer
+          description: The edge of a cell, so a client can draw it without knowing our maths.
+        providerClass: { $ref: "#/components/schemas/ProviderClass" }
+        generatedAt: { type: string, format: date-time }
+        cells:
+          type: array
+          description: |
+            Ranked, highest first. Each centre is rounded to the cell's own resolution and carries
+            its request count, never a pickup's exact coordinates. An empty array is a real answer:
+            no cell cleared the minimum in the window.
+          items:
+            type: object
+            required: [center, requests]
+            properties:
+              center: { $ref: "#/components/schemas/GeoPoint" }
+              requests: { type: integer, minimum: 0 }
+
   parameters:
     IdempotencyKey:
       name: Idempotency-Key
@@ -1820,6 +2040,27 @@ components:
       schema:
         type: string
         format: uuid
+
+    ShareToken:
+      name: shareToken
+      in: path
+      required: true
+      description: |
+        16 random bytes, hex-encoded. Anything else — a uuid, a request id, a short token — is refused
+        with the same `404` an unknown token gets, because the shape is not the secret and telling a
+        caller their guess was malformed narrows the guess.
+      schema:
+        type: string
+        pattern: "^[0-9a-f]{32}$"
+
+    Month:
+      name: month
+      in: query
+      required: true
+      description: The month, as `YYYY-MM`. Not a free-text date range.
+      schema:
+        type: string
+        pattern: "^\\d{4}-(0[1-9]|1[0-2])$"
 
   responses:
     ProblemDetails:

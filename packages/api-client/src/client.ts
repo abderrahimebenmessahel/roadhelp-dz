@@ -37,6 +37,7 @@ import {
   type OtpVerify,
   type ProblemDetails,
   type ProviderDocument,
+  type ProviderEarnings,
   type ProviderJobStatusUpdate,
   type ProviderLocation,
   type ProviderOffers,
@@ -45,8 +46,10 @@ import {
   type RatedRequest,
   type RequestDetail,
   type SharedRequest,
+  type StagingSuggestions,
   type StoredProviderLocation,
   type SubmitProviderDocument,
+  type TripLive,
   type PriceResult,
   type RefreshRequest,
   type UpdatedProviderJobStatus,
@@ -374,6 +377,38 @@ export class RoadHelpApiClient {
       body,
       true,
     );
+  }
+
+  /**
+   * What one provider's own completed jobs were worth in one month — INFORMATIONAL, never a balance,
+   * a payout or a fee (docs/API-DESIGN.md §4). The month is `YYYY-MM`; a free-text date range is
+   * refused by the server, so this client does not accept one.
+   */
+  async readProviderEarnings(month: string): Promise<ProviderEarnings> {
+    const search = new URLSearchParams({ month });
+    return this.get<ProviderEarnings>(`/providers/me/earnings?${search.toString()}`, true);
+  }
+
+  /**
+   * The coarse demand heatmap for the caller's own provider class (docs/API-DESIGN.md §4). An
+   * AGGREGATE of DEMAND, never another provider's position: the server reads `service_requests` and
+   * never a provider's `last_position`, and the class comes from the caller's own row.
+   */
+  async readStagingSuggestions(): Promise<StagingSuggestions> {
+    return this.get<StagingSuggestions>("/providers/me/staging-suggestions", true);
+  }
+
+  /**
+   * The live state of one trip, for a recipient with NO account (docs/API-DESIGN.md §5).
+   *
+   * The one method here that sends no access token even when the caller has one: a shared link is
+   * meant to work in a browser that has never logged in, and a token in the URL's traffic is a
+   * credential the recipient's own network sees. An unknown token and an expired one answer the same
+   * `404`, so this method throws `ApiError` with status 404 and the caller must not try to tell the
+   * two cases apart.
+   */
+  async readTripLive(shareToken: string): Promise<TripLive> {
+    return this.get<TripLive>(`/trips/${encodeURIComponent(shareToken)}/live`, false);
   }
 
   async request(

@@ -62,22 +62,12 @@ interface DemandCell {
 }
 
 /**
- * Requests that were DISPATCHED — the driver confirmed and a round went out.
+ * The demand heatmap, bucketed into ~1.1 km cells: the pickups of the requests that were actually
+ * DISPATCHED, meaning the driver confirmed and a round went out.
  *
  * A request cancelled before confirmation (DRAFT, PENDING_PRICING, AWAITING_CONFIRMATION) is a
- * driver who asked a question and did not need an answer; counting it as demand would send providers
- * to where nobody wanted a tow.
- */
-/**
- * The demand heatmap, bucketed into ~1.1 km cells.
- *
- * `pickup` is a `geography`, and PostGIS's `ST_X`/`ST_Y` take a `geometry` — so the column is cast
- * once here. That is a PostGIS rule, not a preference: `ST_Y(r.pickup)` fails with
- * `function st_y(geography) does not exist` the first time the route runs, which is exactly the kind
- * of error only a live stack surfaces.
- */
-/**
- * The demand heatmap, bucketed into ~1.1 km cells.
+ * driver who asked a question and did not need an answer; counting it as demand would send
+ * providers to where nobody wanted a tow.
  *
  * Two PostGIS/schema facts are encoded here rather than discovered at runtime:
  *
@@ -86,9 +76,6 @@ interface DemandCell {
  *  - `provider_class` lives on `providers`, NOT on `service_requests` — a request's class is the class
  *    of the provider who took it, reached through the ACCEPTED offer. Filtering on a column the table
  *    does not have would 500 on every call.
- *
- * So the class filter joins through `offers`: a request's demand belongs to the class that actually
- * served it, which is the signal a provider of that class wants.
  */
 const DEMAND_SQL = `
   SELECT round(ST_Y(r.pickup::geometry)::numeric, 2) AS lat,
