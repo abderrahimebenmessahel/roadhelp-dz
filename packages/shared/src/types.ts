@@ -18,6 +18,24 @@ export interface Money {
   readonly currency: Currency;
 }
 
+/**
+ * The price the server computed, FROZEN with the request (ADR-0010).
+ *
+ * A client never sends one of these — it sends coordinates and a vehicle class, and the server
+ * stores what it computed (AGENTS.md §6). This is the shape the customer sees, the shape the
+ * provider's earnings history adds up, and the shape the dispatch round never recomputes, so the
+ * three readings of one price agree.
+ *
+ * `capApplied` is surfaced rather than silently clamped: a price the tariff's hard limit bounded has
+ * an explanation, and a driver who cannot see it will assume they were overcharged.
+ */
+export interface PriceSnapshot {
+  readonly totalMinor: number;
+  readonly currency: Currency;
+  readonly distanceMeters: number;
+  readonly capApplied: boolean;
+}
+
 /** WGS84 coordinates in degrees. */
 export interface GeoPoint {
   readonly lat: number;

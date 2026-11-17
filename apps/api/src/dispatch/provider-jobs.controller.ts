@@ -46,6 +46,7 @@ import {
 } from "./request.schemas.js";
 import { DISPATCH_QUEUE, REQUEST_STATE_MACHINE } from "./tokens.js";
 import { RateLimit, RateLimitGuard } from "./rate-limit.guard.js";
+import { providerIdFor as providerScopeFor } from "./provider-scope.js";
 
 const OK = HttpStatus.OK;
 
@@ -324,30 +325,15 @@ export class ProviderJobsController {
     };
   }
 
-  /** The provider row behind a caller, or a 403 naming the real problem. */
+  /**
+   * The provider row behind a caller, or a 403 naming the real problem.
+   *
+   * Delegates to the shared `providerIdFor`, because the earnings history and the staging suggestions
+   * ask the same question — and a scope check that drifts between three controllers is an
+   * authorization bug. The VERIFIED rule that used to live here lives there now, with the other two
+   * answers ("not a provider", "no provider row") that used to be only in this file.
+   */
   private async providerIdFor(userId: string, role: string): Promise<string> {
-    if (role !== "PROVIDER") {
-      throw new DomainError("forbidden", "only a PROVIDER may answer an offer");
-    }
-    const result = await this.pool.query<{ id: string; status: string }>(
-      "SELECT id, status FROM providers WHERE user_id = $1",
-      [userId],
-    );
-    const row = result.rows[0];
-    if (row === undefined) {
-      throw new DomainError("forbidden", "this account is not registered as a provider");
-    }
-    // A provider who is not VERIFIED does not reach the job surface at all. The acceptance
-    // transaction already re-checks this, but the offers route then answered a PENDING provider with
-    // the pickup coordinates and the fixed price of every open job, which API-DESIGN §2 says it may
-    // not see ("a PENDING provider receives 403 provider_not_verified on every job route"). The
-    // availability route already required VERIFIED; every route does now, from one place.
-    if (row.status !== "VERIFIED") {
-      throw new DomainError(
-        "provider_not_verified",
-        "this provider has not been verified, so it may not see or answer jobs",
-      );
-    }
-    return row.id;
+    return providerScopeFor(this.pool, userId, role);
   }
 }

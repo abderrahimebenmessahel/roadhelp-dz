@@ -34,7 +34,12 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import pg from "pg";
-import { cancellationFee, DomainError, type RequestStatus } from "@roadhelp/shared";
+import {
+  cancellationFee,
+  DomainError,
+  type PriceSnapshot,
+  type RequestStatus,
+} from "@roadhelp/shared";
 import { ADMIN_ROLES } from "../realtime/socket-auth.js";
 import { RateLimit, RateLimitGuard } from "./rate-limit.guard.js";
 import { RequestIdPipe } from "./request-id.pipe.js";
@@ -452,12 +457,7 @@ export class RequestsController {
    * straight-line guess (ADR-0011). A routing failure propagates: the customer is told the price
    * could not be computed instead of being shown a number that is quietly wrong.
    */
-  private async price(input: CreateRequestInput): Promise<{
-    readonly totalMinor: number;
-    readonly currency: string;
-    readonly distanceMeters: number;
-    readonly capApplied: boolean;
-  }> {
+  private async price(input: CreateRequestInput): Promise<PriceSnapshot> {
     const distanceMeters =
       input.destination === undefined
         ? 0
