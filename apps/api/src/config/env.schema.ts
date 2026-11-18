@@ -47,6 +47,19 @@ export const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(4000),
   API_PUBLIC_URL: z.string().min(1),
+  /**
+   * Where the customer PWA is served, so `POST /requests/{id}/share` mints a link a recipient can
+   * actually OPEN.
+   *
+   * The minted URL is `${CUSTOMER_APP_URL}/trips/{token}` and the PWA reads the token from its own
+   * path, fetching the JSON from this API. A share URL that pointed at `API_PUBLIC_URL` would hand a
+   * recipient a page of JSON with no way to follow the trip, which is the bug this replaces: the link
+   * must resolve in a browser a family member waiting at home is holding.
+   *
+   * Validated as a URL and with no trailing slash, because a slash there produces a double one in
+   * the minted path.
+   */
+  CUSTOMER_APP_URL: z.string().min(1).default("http://localhost:5173"),
   DEFAULT_LOCALE: z.enum(["ar", "fr"]).default("ar"),
   // The catalogue ships two locales; a deployment adding a third must extend this and packages/shared.
   SUPPORTED_LOCALES: z

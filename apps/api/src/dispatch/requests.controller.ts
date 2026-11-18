@@ -91,12 +91,20 @@ export class RequestsController {
     @Inject(TARIFF_SERVICE) private readonly tariffs: TariffService,
     @Inject(ROUTING_PORT) private readonly routing: RoutingPort,
     @Inject(PG_POOL) private readonly pool: pg.Pool,
-    @Inject("ENV") private readonly env: { readonly API_PUBLIC_URL: string },
+    @Inject("ENV")
+    private readonly env: { readonly API_PUBLIC_URL: string; readonly CUSTOMER_APP_URL: string },
   ) {}
 
-  /** The public base URL, for links that must work outside this deployment. */
-  private get publicBaseUrl(): string {
-    return this.env.API_PUBLIC_URL.replace(/\/+$/, "");
+  /**
+   * Where the customer PWA is served, with the trailing slash removed.
+   *
+   * A share link must resolve in the browser a recipient is holding, so it points at the app — the
+   * page that reads the token and fetches the trip — and never at this API, whose answer to
+   * `/trips/{token}` would be a JSON body with no way to follow the trip. The strip matters: a
+   * configured `https://app.roadhelp.dz/` would otherwise mint a URL with a double slash.
+   */
+  private get customerAppUrl(): string {
+    return this.env.CUSTOMER_APP_URL.replace(/\/+$/, "");
   }
 
   /**
@@ -447,7 +455,7 @@ export class RequestsController {
     if (token === undefined) {
       throw new Error("the share-token upsert reported no row");
     }
-    return { url: `${this.publicBaseUrl}/trips/${token}/live` };
+    return { url: `${this.customerAppUrl}/trips/${token}` };
   }
 
   /**

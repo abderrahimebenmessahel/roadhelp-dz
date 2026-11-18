@@ -89,8 +89,10 @@ export class TripsController {
    *
    * The position is coarsened to the SAME three decimals `position.ingest.ts` keeps an idle
    * provider's position at (~110 m): a family member waiting at home needs to know which side of
-   * town the truck is on, not the door it is parked at. The recipient's page is never more precise
-   * than the platform's own idle record.
+   * town the truck is on, not the door it is parked at. The customer's own tracking map is entitled
+   * to the five-decimal active position because they are the person the platform is driving; a link
+   * that can be forwarded, screenshotted or pasted into a group chat is not. The recipient's page is
+   * never more precise than the platform's own idle record.
    */
   @Get(":shareToken/live")
   @Public()
@@ -115,7 +117,12 @@ export class TripsController {
     const providerPosition =
       found.position_lat === null || found.position_lng === null
         ? null
-        : reducePrecision({ lat: found.position_lat, lng: found.position_lng }, true);
+        : // `false` — the IDLE precision, deliberately, on a route whose recipient is anyone holding
+          // the link. The customer's own tracking map is entitled to the five-decimal active position
+          // because they are the person the platform is driving; a link that can be forwarded,
+          // screenshotted or pasted into a group chat is not. Both positions at the same three
+          // decimals means this public page is never more precise than the platform's own idle record.
+          reducePrecision({ lat: found.position_lat, lng: found.position_lng }, false);
     const pickup = reducePrecision({ lat: found.pickup_lat, lng: found.pickup_lng }, false);
 
     return {

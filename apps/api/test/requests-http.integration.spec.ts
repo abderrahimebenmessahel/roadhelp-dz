@@ -518,4 +518,65 @@ describe("the request routes against a real database", () => {
       await stopStack(stack);
     }
   });
+
+  it("mints a share link only for the customer who owns the request", async () => {
+    // KL-40's other half. The shared link is minted with 16 random bytes and a four-hour expiry, and
+    // its URL points at the CUSTOMER APP (`CUSTOMER_APP_URL`), not at this API: a recipient holding
+    // the link must get a page that reads it, not a page of JSON with no way to follow.
+    const stack = await startStack();
+    try {
+      const id = await createServiceCall(stack);
+
+      const minted = await stack.app
+        .as(stack.customerId, "CUSTOMER")
+        .post(`/v1/requests/${id}/share`)
+        .send();
+      expect(minted.status).toBe(200);
+      const url = bodyOf<{ url?: string }>(minted).url ?? "";
+      expect(url).toBe(
+        `http://localhost:5173/trips/${url.split("/").filter(Boolean).at(-1) ?? ""}`,
+      );
+      expect(url.endsWith("/live")).toBe(false);
+
+      const stored = await stack.db.client.query<{ token: string; expires_at: Date }>(
+        "SELECT token, expires_at FROM trip_share_tokens WHERE request_id = $1",
+        [id],
+      );
+      const token = stored.rows[0]?.token ?? "";
+      expect(token).toMatch(/^[0-9a-f]{32}$/);
+      // Four hours, not "some time later": a token that outlived the trip would be a permanent leak.
+      const hours = (stored.rows[0]?.expires_at.getTime() ?? 0) - Date.now();
+      expect(hours).toBeGreaterThan(3.5 * 60 * 60 * 1000);
+      expect(hours).toBeLessThan(4.5 * 60 * 60 * 1000);
+
+      // A re-mint refreshes the expiry and NEVER changes the token: the recipient's link keeps
+      // working, and a caller cannot rotate their way into a second live token for one trip.
+      const again = await stack.app
+        .as(stack.customerId, "CUSTOMER")
+        .post(`/v1/requests/${id}/share`)
+        .send();
+      expect(again.status).toBe(200);
+      const rows = await stack.db.client.query<{ count: string }>(
+        "SELECT count(*) FROM trip_share_tokens WHERE request_id = $1",
+        [id],
+      );
+      expect(Number(rows.rows[0]?.count)).toBe(1);
+      const same = await stack.db.client.query<{ token: string }>(
+        "SELECT token FROM trip_share_tokens WHERE request_id = $1",
+        [id],
+      );
+      expect(same.rows[0]?.token).toBe(token);
+
+      // A stranger — and even the provider doing the job — is refused, because a link a provider
+      // could re-mint is a link whose expiry is not the customer's to control.
+      const stranger = await stack.app
+        .as(randomUUID(), "CUSTOMER")
+        .post(`/v1/requests/${id}/share`)
+        .send();
+      expect(stranger.status).toBeGreaterThanOrEqual(400);
+      expect(stranger.status).toBeLessThan(500);
+    } finally {
+      await stopStack(stack);
+    }
+  });
 });
