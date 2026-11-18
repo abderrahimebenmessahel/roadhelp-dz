@@ -17,8 +17,8 @@ test.describe("the RTL visual evidence", () => {
   });
 
   test("the flow screen, in Arabic and in French", async ({ page }, testInfo) => {
-    const token = await login(page.request);
-    await signIn(page, token);
+    const session = await login(page.request);
+    await signIn(page, session);
     await page.goto("/");
 
     // The step where a driver has a choice to make: the same screen in both languages.

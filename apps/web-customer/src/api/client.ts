@@ -18,8 +18,11 @@ import type {
   VehicleClass,
 } from "@roadhelp/shared";
 
-/** Where the API lives. Same-origin by default, so the service worker can cache it. */
-export const API_BASE_URL: string = import.meta.env.VITE_API_URL ?? "http://localhost:4000/v1";
+import { API_BASE_URL, ApiError, parseError, request } from "./base.js";
+import { apiRequest } from "./session.js";
+
+/** Where the API lives, re-exported so the app has one place to import it from. */
+export { API_BASE_URL };
 
 /** A geographic point, in the API's shape. */
 export interface GeoPoint {
@@ -96,47 +99,7 @@ export interface ProviderPosition {
 }
 
 /** The error the API answers with: RFC 7807, never a stack trace. */
-export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    message: string,
-  ) {
-    super(message);
-    this.name = "ApiError";
-  }
-}
-
-/** The token the PWA holds. Written by the Phase 4 auth flow; empty until then. */
-export function accessToken(): string | null {
-  try {
-    return window.localStorage.getItem("roadhelp.accessToken");
-  } catch {
-    return null;
-  }
-}
-
-function headers(extra: Record<string, string> = {}): Record<string, string> {
-  const token = accessToken();
-  return {
-    "content-type": "application/json",
-    ...(token === null ? {} : { authorization: `Bearer ${token}` }),
-    ...extra,
-  };
-}
-
-async function parseError(response: Response): Promise<ApiError> {
-  let code = "unknown";
-  let detail = `the API answered ${String(response.status)}`;
-  try {
-    const body = (await response.json()) as { code?: unknown; detail?: unknown };
-    if (typeof body.code === "string") code = body.code;
-    if (typeof body.detail === "string") detail = body.detail;
-  } catch {
-    // A non-JSON body (a proxy error page) must still surface as an ApiError with the status.
-  }
-  return new ApiError(response.status, code, detail);
-}
+export { ApiError };
 
 /** Mint the key the device persists with the request. */
 export function mintIdempotencyKey(): string {
@@ -158,20 +121,19 @@ export async function createRequest(
   },
   idempotencyKey: string,
 ): Promise<RequestRecord> {
-  const response = await fetch(`${API_BASE_URL}/requests`, {
-    method: "POST",
-    headers: headers({ "idempotency-key": idempotencyKey }),
-    body: JSON.stringify(body),
-  });
+  const response = await apiRequest(
+    "/requests",
+    { method: "POST", body: JSON.stringify(body) },
+    { "idempotency-key": idempotencyKey },
+  );
   if (!response.ok) throw await parseError(response);
   return (await response.json()) as RequestRecord;
 }
 
 /** Confirm a priced request, which starts the dispatch. */
 export async function confirmRequest(id: string): Promise<RequestRecord> {
-  const response = await fetch(`${API_BASE_URL}/requests/${encodeURIComponent(id)}/confirm`, {
+  const response = await apiRequest(`/requests/${encodeURIComponent(id)}/confirm`, {
     method: "POST",
-    headers: headers(),
   });
   if (!response.ok) throw await parseError(response);
   return (await response.json()) as RequestRecord;
@@ -179,18 +141,15 @@ export async function confirmRequest(id: string): Promise<RequestRecord> {
 
 /** The authoritative state of a request, which a reconnect re-syncs from. */
 export async function readRequest(id: string): Promise<RequestRecord> {
-  const response = await fetch(`${API_BASE_URL}/requests/${encodeURIComponent(id)}`, {
-    headers: headers(),
-  });
+  const response = await apiRequest(`/requests/${encodeURIComponent(id)}`);
   if (!response.ok) throw await parseError(response);
   return (await response.json()) as RequestRecord;
 }
 
 /** Cancel a request. The server owns the fee rules; the client only shows them. */
 export async function cancelRequest(id: string, reason: string): Promise<RequestRecord> {
-  const response = await fetch(`${API_BASE_URL}/requests/${encodeURIComponent(id)}/cancel`, {
+  const response = await apiRequest(`/requests/${encodeURIComponent(id)}/cancel`, {
     method: "POST",
-    headers: headers(),
     body: JSON.stringify({ reason }),
   });
   if (!response.ok) throw await parseError(response);
@@ -203,9 +162,8 @@ export async function rateRequest(
   stars: number,
   report: string | null,
 ): Promise<RequestRecord> {
-  const response = await fetch(`${API_BASE_URL}/requests/${encodeURIComponent(id)}/rating`, {
+  const response = await apiRequest(`/requests/${encodeURIComponent(id)}/rating`, {
     method: "POST",
-    headers: headers(),
     body: JSON.stringify({ stars, report }),
   });
   if (!response.ok) throw await parseError(response);
@@ -220,9 +178,8 @@ export async function rateRequest(
  * never a phone number or an exact address. A client-side link would be a guessable identifier.
  */
 export async function shareLink(id: string): Promise<string | null> {
-  const response = await fetch(`${API_BASE_URL}/requests/${encodeURIComponent(id)}/share`, {
+  const response = await apiRequest(`/requests/${encodeURIComponent(id)}/share`, {
     method: "POST",
-    headers: headers(),
   });
   if (!response.ok) return null;
   const body = (await response.json()) as { url?: unknown };
@@ -245,7 +202,7 @@ export interface EmergencyNumberEntry {
  * adds later needs no client release.
  */
 export async function emergencyNumbers(): Promise<readonly EmergencyNumberEntry[]> {
-  const response = await fetch(`${API_BASE_URL}/emergency-numbers`, { headers: headers() });
+  const response = await request("/emergency-numbers");
   if (!response.ok) throw await parseError(response);
   const body = (await response.json()) as {
     items?: readonly {
@@ -292,5 +249,50 @@ export const TILES_URL: string = import.meta.env.VITE_TILES_URL ?? "/tiles/regio
 
 /** The map style: the archive's own metadata, not a hand-written copy of it. */
 export const MAP_STYLE: string = `${TILES_URL.replace(/\.pmtiles$/, "")}/style.json`;
+
+/**
+ * The live state of a shared trip, for a recipient with NO account (KL-40).
+ *
+ * This is the ONE call this app makes without the session's bearer token: the recipient never signed
+ * in, and a link that only worked while signed in would be a link nobody could open. `session.ts`
+ * sends no authorization header when there is no session, so a signed-in customer following their own
+ * link is not passing their token to a page that does not need it.
+ *
+ * The payload is six fields by construction — status, provider name, vehicle class, the pickup, a
+ * coarse position and an ETA — and the API deliberately omits the phone number, the customer's
+ * identity, the price, the exact address and every internal id (docs/SECURITY.md §3-I). The screen
+ * here shows exactly what came back, so a field the API stops sending simply stops appearing rather
+ * than being invented client-side.
+ */
+export interface TripLive {
+  readonly status: RequestStatus;
+  readonly providerName: string | null;
+  readonly providerClass: string | null;
+  readonly pickup: GeoPoint;
+  readonly providerPosition: GeoPoint | null;
+  readonly etaSeconds: number | null;
+}
+
+/** Read a shared trip. Throws `ApiError` with status 404 for an unknown, expired or malformed token. */
+export async function readTripLive(token: string): Promise<TripLive> {
+  const response = await request(`/trips/${encodeURIComponent(token)}/live`);
+  if (!response.ok) throw await parseError(response);
+  return (await response.json()) as TripLive;
+}
+
+/** The session surface, so a component imports the app's whole API from one module. */
+export {
+  accessToken,
+  apiRequest,
+  currentSession,
+  needsRefresh,
+  onSessionChange,
+  refreshSession,
+  requestCode,
+  restoreSession,
+  signOut,
+  verifyCode,
+} from "./session.js";
+export type { Session, SessionUser } from "./session.js";
 
 export type { ProblemType, RequestStatus, ServiceType, VehicleClass };

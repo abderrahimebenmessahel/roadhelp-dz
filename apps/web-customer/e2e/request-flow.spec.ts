@@ -164,8 +164,8 @@ test.describe("the request flow", () => {
   test("a driver can create a request, see the server's price, and confirm it", async ({
     page,
   }) => {
-    const token = await login(page.request);
-    await signIn(page, token);
+    const session = await login(page.request);
+    await signIn(page, session);
     await page.goto("/");
 
     await expect(page.getByRole("heading", { level: 1 })).toContainText("نجدة الطريق");
@@ -197,12 +197,15 @@ test.describe("the request flow", () => {
   test("the price comes from the API, not from the client", async ({ page, request }) => {
     // The SAME account for both halves: the browser is signed in as the customer whose token the
     // API call below uses, so the number compared is the server's answer for one driver's request.
-    const token = await login(request);
-    await signIn(page, token);
+    const session = await login(request);
+    await signIn(page, session);
 
     // What the client displays must be what the server computed for the same input.
     const direct = await request.post(`${API}/requests`, {
-      headers: { authorization: `Bearer ${token}`, "idempotency-key": `e2e-price-${Date.now()}` },
+      headers: {
+        authorization: `Bearer ${session.accessToken}`,
+        "idempotency-key": `e2e-price-${Date.now()}`,
+      },
       data: {
         problemType: "FLAT_TYRE",
         vehicleClass: "CITADINE",
@@ -240,8 +243,8 @@ test.describe("the request flow", () => {
     ).not.toBeNull();
     if (provider === null) return;
 
-    const token = await login(request);
-    await signIn(page, token);
+    const session = await login(request);
+    await signIn(page, session);
     await page.goto("/");
 
     // The id comes from the API's answer to the app's own POST, so what follows describes exactly
@@ -271,7 +274,8 @@ test.describe("the request flow", () => {
     const requestId = ids.current;
     expect(requestId, "the app's POST was not answered with a request id").not.toBe("");
 
-    const providerToken = await loginWithPhone(request, provider.phone);
+    const providerSession = await loginWithPhone(request, provider.phone);
+    const providerToken = providerSession.accessToken;
     const offerId = await waitForOffer(request, providerToken, requestId);
 
     // The provider accepts. The customer's screen follows the job ON THE SOCKET: this is the live
@@ -294,8 +298,8 @@ test.describe("the request flow", () => {
   });
 
   test("cancelling shows the fee rules before it charges anything", async ({ page, request }) => {
-    const token = await login(request);
-    await signIn(page, token);
+    const session = await login(request);
+    await signIn(page, session);
     await page.goto("/");
 
     await page.getByRole("button", { name: "البطارية ماتت" }).click();
@@ -325,8 +329,8 @@ test.describe("the request flow", () => {
   });
 
   test("the document is Arabic RTL by default and flips to French LTR", async ({ page }) => {
-    const token = await login(page.request);
-    await signIn(page, token);
+    const session = await login(page.request);
+    await signIn(page, session);
     await page.goto("/");
 
     await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
@@ -342,8 +346,8 @@ test.describe("the request flow", () => {
   test("the RTL layout mirrors: Arabic text renders from the right, French from the left", async ({
     page,
   }) => {
-    const token = await login(page.request);
-    await signIn(page, token);
+    const session = await login(page.request);
+    await signIn(page, session);
     await page.goto("/");
 
     /**
@@ -374,8 +378,8 @@ test.describe("the request flow", () => {
   });
 
   test("the SOS action is a native sms: anchor that needs no network", async ({ page }) => {
-    const token = await login(page.request);
-    await signIn(page, token);
+    const session = await login(page.request);
+    await signIn(page, session);
     await page.goto("/");
 
     const sos = page.getByTestId("sos-button");
@@ -422,8 +426,8 @@ test.describe("the request flow", () => {
   });
 
   test("an offline request is queued with its idempotency key and replayed", async ({ page }) => {
-    const token = await login(page.request);
-    await signIn(page, token);
+    const session = await login(page.request);
+    await signIn(page, session);
     await page.goto("/");
 
     // The queue is local, so this test drives the queue's own storage — which is what the driver's
@@ -459,8 +463,8 @@ test.describe("the request flow", () => {
   });
 
   test("the flow is accessible: axe finds no violations", async ({ page }) => {
-    const token = await login(page.request);
-    await signIn(page, token);
+    const session = await login(page.request);
+    await signIn(page, session);
     await page.goto("/");
 
     // Run it over the real flow rather than a static page: an accessibility problem in a dialog
@@ -485,8 +489,8 @@ test.describe("the request flow", () => {
   });
 
   test("the app is installable: a manifest and a registering service worker", async ({ page }) => {
-    const token = await login(page.request);
-    await signIn(page, token);
+    const session = await login(page.request);
+    await signIn(page, session);
     await page.goto("/");
 
     const manifest = page.locator('link[rel="manifest"]');
@@ -504,8 +508,8 @@ test.describe("the request flow", () => {
 
 test.describe("the flow in French", () => {
   test.beforeEach(async ({ page, request }) => {
-    const token = await login(request);
-    await signIn(page, token);
+    const session = await login(request);
+    await signIn(page, session);
     await page.goto("/");
     await page.getByRole("button", { name: "Français" }).click();
   });
@@ -553,7 +557,8 @@ test.describe("the flow in French", () => {
     await page.getByRole("button", { name: "Je confirme, envoyez un mécanicien" }).click();
     await expect(page.getByTestId("tracking-status")).toBeVisible();
 
-    const providerToken = await loginWithPhone(request, provider.phone);
+    const providerSession = await loginWithPhone(request, provider.phone);
+    const providerToken = providerSession.accessToken;
     const offerId = await waitForOffer(request, providerToken, ids.current);
     await acceptJob(request, providerToken, offerId, ids.current, provider);
     await expect(page.getByTestId("tracking-status")).toContainText("Un mécanicien a accepté", {

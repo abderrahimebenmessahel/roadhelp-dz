@@ -26,6 +26,25 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
   ar: {
     "app.title": "نجدة الطريق",
     "cta.requestHelp": "طلب المساعدة",
+
+    // ── the session (KL-37) ───────────────────────────────────────────────────────────────────────
+    // The phone number IS the identity (ADR-0007), so there is no password field here and never a
+    // "create account" link. The wording deliberately does NOT say whether the number is registered:
+    // the OTP request answers the same thing either way, and a screen that said "no such account"
+    // would hand a caller the one thing the API withholds.
+    "auth.title": "الدخول برقم الهاتف",
+    "auth.body": "اكتب رقمك و نبعثو لك رمز الدخول. ما كاينش كلمة سر: رقم الهاتف هو الهوية.",
+    "auth.phone": "رقم الهاتف",
+    "auth.sendCode": "أرسل الرمز",
+    "auth.sending": "جاري الإرسال…",
+    "auth.sent": "إذا كان هذا الرقم مسجّل، رمز الدخول في الطريق. اكتبو تحت.",
+    "auth.code": "رمز التحقق",
+    "auth.verify": "تحقّق",
+    "auth.verifying": "جاري التحقق…",
+    "auth.codeWrong": "الرمز خطأ أو انتهت صلاحيتو. عاود من جديد.",
+    "auth.sendFailed": "ما قدرناش نبعثو الرمز. عاود من بعد.",
+    "auth.signOut": "خروج",
+    "auth.required": "لازم تسجّل الدخول برقمك باش تبعث الطلب.",
     "emergency.title": "أرقام الطوارئ",
     "emergency.protection_civile": "الحماية المدنية",
     "emergency.gendarmerie": "الدرك الوطني",
@@ -147,6 +166,31 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
 
     "error.generic": "صار مشكل. عاود من بعد.",
     "error.retry": "عاود",
+
+    // ── the public trip page (KL-40) ──────────────────────────────────────────────────────────────
+    // The recipient has NO account: the sentence must say what happened without asking them to log
+    // in, and without telling a token-walker which of their guesses landed.
+    "trip.title": "تتبّع الرحلة",
+    "trip.provider": "الخدمة",
+    "trip.providerUnknown": "ما تعيّنش بعد",
+    "trip.vehicle": "نوع الخدمة",
+    "trip.eta": "يوصل بعد",
+    "trip.etaMinutes": "حوالي {minutes} دقيقة",
+    "trip.etaUnknown": "ما عرفناش بعد",
+    "trip.noPosition": "موقع الميكانيكي غير متوفّر بعد.",
+    "trip.refresh": "حدّث",
+    "trip.expired": "هذا الرابط ما عادش صالح.",
+    "trip.expiredBody":
+      "الروابط تتبعت من التطبيق و تنتهي بعد أربع ساعات. إذا كنت اللي طلبت الخدمة، تتبع الطلب من التطبيق.",
+    "trip.privacy":
+      "هذه الصفحة تبيّن حالة الرحلة و موقع تقريبي، بلا رقم الهاتف و بلا العنوان الكامل.",
+
+    // What the provider does, for the trip page and the provider app. Not the vehicle classes: a
+    // remorqueuse is a service, not a car, and the two lists are different questions.
+    "providerClass.TOW_TRUCK": "عربة سحب",
+    "providerClass.MOBILE_MECHANIC": "ميكانيكي متنقّل",
+    "providerClass.VULCANISATEUR": "فولكانيساتور",
+    "providerClass.FUEL_DELIVERY": "توصيل بنزين",
     "common.next": "الخطوة التالية",
     "common.back": "رجوع",
     "common.close": "غلق",
@@ -155,6 +199,22 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
   fr: {
     "app.title": "RoadHelp DZ",
     "cta.requestHelp": "Demander de l'aide",
+
+    // ── la session (KL-37) ────────────────────────────────────────────────────────────────────────
+    "auth.title": "Connexion par numéro de téléphone",
+    "auth.body":
+      "Entrez votre numéro, nous envoyons un code. Pas de mot de passe : le numéro est l'identité.",
+    "auth.phone": "Numéro de téléphone",
+    "auth.sendCode": "Envoyer le code",
+    "auth.sending": "Envoi en cours…",
+    "auth.sent": "Si ce numéro a un compte, le code arrive. Saisissez-le ci-dessous.",
+    "auth.code": "Code de vérification",
+    "auth.verify": "Vérifier",
+    "auth.verifying": "Vérification…",
+    "auth.codeWrong": "Code incorrect ou expiré. Réessayez.",
+    "auth.sendFailed": "Envoi impossible. Réessayez.",
+    "auth.signOut": "Déconnexion",
+    "auth.required": "Connectez-vous avec votre numéro pour envoyer la demande.",
     "emergency.title": "Numéros d'urgence",
     "emergency.protection_civile": "Protection civile",
     "emergency.gendarmerie": "Gendarmerie nationale",
@@ -273,6 +333,28 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
 
     "error.generic": "Un problème est survenu. Réessayez plus tard.",
     "error.retry": "Réessayer",
+
+    // ── la page publique de suivi (KL-40) ─────────────────────────────────────────────────────────
+    "trip.title": "Suivi de l'intervention",
+    "trip.provider": "Prestataire",
+    "trip.providerUnknown": "Pas encore assigné",
+    "trip.vehicle": "Type de service",
+    "trip.eta": "Arrive dans",
+    "trip.etaMinutes": "environ {minutes} minutes",
+    "trip.etaUnknown": "pas encore connu",
+    "trip.noPosition": "Position du dépanneur pas encore disponible.",
+    "trip.refresh": "Actualiser",
+    "trip.expired": "Ce lien n'est plus valide.",
+    "trip.expiredBody":
+      "Les liens expirent quatre heures après leur création. Si vous avez demandé l'intervention, suivez-la depuis l'application.",
+    "trip.privacy":
+      "Cette page montre l'état de l'intervention et une position approximative — sans numéro de téléphone ni adresse complète.",
+
+    "providerClass.TOW_TRUCK": "Dépanneuse",
+    "providerClass.MOBILE_MECHANIC": "Mécanicien mobile",
+    "providerClass.VULCANISATEUR": "Vulcanisateur",
+    "providerClass.FUEL_DELIVERY": "Livraison de carburant",
+
     "common.next": "Continuer",
     "common.back": "Retour",
     "common.close": "Fermer",

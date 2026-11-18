@@ -59,8 +59,17 @@ function otpFromLogs(phone: string): string {
   return match[1] ?? "";
 }
 
+/** A minted session, as the API hands it over (ADR-0007). */
+export interface AuthSession {
+  readonly accessToken: string;
+  readonly refreshToken: string;
+}
+
 /** Ask the API for a code and exchange it, for any phone number. */
-export async function loginWithPhone(request: APIRequestContext, phone: string): Promise<string> {
+export async function loginWithPhone(
+  request: APIRequestContext,
+  phone: string,
+): Promise<AuthSession> {
   await request.post(`${API}/auth/otp/request`, { data: { phone } });
   const code = otpFromLogs(phone);
   const response = await request.post(`${API}/auth/otp/verify`, {
@@ -69,11 +78,11 @@ export async function loginWithPhone(request: APIRequestContext, phone: string):
   if (!response.ok()) {
     throw new Error(`OTP verify failed: ${String(response.status())} ${await response.text()}`);
   }
-  const body = (await response.json()) as { accessToken?: unknown };
-  if (typeof body.accessToken !== "string") {
-    throw new Error("the OTP verify response carried no access token");
+  const body = (await response.json()) as { accessToken?: unknown; refreshToken?: unknown };
+  if (typeof body.accessToken !== "string" || typeof body.refreshToken !== "string") {
+    throw new Error("the OTP verify response carried no token pair");
   }
-  return body.accessToken;
+  return { accessToken: body.accessToken, refreshToken: body.refreshToken };
 }
 
 /**
@@ -82,9 +91,9 @@ export async function loginWithPhone(request: APIRequestContext, phone: string):
  * Module state is safe here because the config pins `fullyParallel: false` and `workers: 1`: one
  * test at a time, in one process, in file order.
  */
-let customerToken: string | undefined;
+let customerToken: AuthSession | undefined;
 
-export async function login(request: APIRequestContext): Promise<string> {
+export async function login(request: APIRequestContext): Promise<AuthSession> {
   if (customerToken !== undefined) return customerToken;
   customerToken = await loginWithPhone(request, freshPhone());
   return customerToken;
@@ -183,8 +192,8 @@ export function providersHoldingJobs(): readonly string[] {
  * database, and both paths get exercised by the cleanup itself.
  */
 export async function releaseStaleJobs(request: APIRequestContext, phone: string): Promise<number> {
-  const token = await loginWithPhone(request, phone);
-  const headers = { authorization: `Bearer ${token}` };
+  const session = await loginWithPhone(request, phone);
+  const headers = { authorization: `Bearer ${session.accessToken}` };
   const query = (sql: string): string =>
     execFileSync(
       "docker",
@@ -248,11 +257,22 @@ export async function releaseStaleJobs(request: APIRequestContext, phone: string
   return freed;
 }
 
-/** Put the token in the page's storage, where the app reads it. */
-export async function signIn(page: Page, token: string): Promise<void> {
+/**
+ * Put the session in the page, the way the APP stores it (KL-37).
+ *
+ * The REFRESH token goes into `sessionStorage` and the ACCESS token goes nowhere: the app keeps the
+ * access token in module memory and exchanges the refresh token on boot, which is the production
+ * path a reload takes. Writing an access token into `localStorage` — which is what this helper used
+ * to do — would be testing a scheme the app deliberately no longer has.
+ *
+ * The side effect is that every `signIn` exercises the app's own restore path: the page loads with a
+ * refresh token, calls `POST /auth/refresh`, and only then has an access token. That is the behaviour
+ * a reload mid-request depends on, and it was previously untested.
+ */
+export async function signIn(page: Page, session: AuthSession): Promise<void> {
   await page.addInitScript((value) => {
-    window.localStorage.setItem("roadhelp.accessToken", value);
-  }, token);
+    window.sessionStorage.setItem("roadhelp.refreshToken", value);
+  }, session.refreshToken);
 }
 
 /** The app's body, in the readable text. */

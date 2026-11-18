@@ -364,6 +364,163 @@ button:disabled {
   font-weight: 600;
 }
 
+/* ── the session (KL-37) ───────────────────────────────────────────────────────
+ * The sign-in panel and the signed-in badge. Both sit in the flow's own column, use the same tap
+ * target as every other control, and are laid out with logical properties so the RTL layout is the
+ * same rules rather than a mirrored copy. */
+.auth,
+.session {
+  margin: 0 var(--rh-gap) var(--rh-gap);
+  padding: var(--rh-gap);
+  background: var(--rh-surface);
+  border: 1px solid var(--rh-outline);
+  border-radius: var(--rh-radius);
+}
+
+.auth h2,
+.trip__header h1 {
+  margin-block: 0 var(--rh-gap);
+  font-size: 1.125rem;
+}
+
+.auth__body {
+  margin-block: 0 var(--rh-gap);
+  color: var(--rh-ink-500);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.auth__form {
+  display: grid;
+  gap: var(--rh-gap);
+}
+
+.auth__form label {
+  font-size: 0.875rem;
+  color: var(--rh-ink-700);
+}
+
+.auth__form input {
+  min-height: var(--rh-tap);
+  padding: 0 var(--rh-gap);
+  font: inherit;
+  font-size: 1.0625rem;
+  color: var(--rh-ink-900);
+  background: var(--rh-paper);
+  border: 1px solid var(--rh-outline);
+  border-radius: var(--rh-radius);
+}
+
+.auth__form button,
+.session__signout,
+.trip__refresh {
+  min-height: var(--rh-tap);
+  padding: 0 var(--rh-gap);
+  font: inherit;
+  font-weight: 600;
+  color: var(--rh-surface);
+  background: var(--rh-teal-700);
+  border: none;
+  border-radius: var(--rh-radius);
+  cursor: pointer;
+}
+
+/* The "back" affordance on the code step is the quieter of the two: changing a phone number is the
+ * uncommon path, so it must not look like the primary action. */
+.auth__back {
+  background: transparent;
+  color: var(--rh-ink-500);
+}
+
+.auth__error {
+  margin-block: var(--rh-gap) 0;
+  color: var(--rh-danger);
+  font-size: 0.9375rem;
+}
+
+.session {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rh-gap);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.session__phone {
+  color: var(--rh-ink-500);
+  font-size: 0.9375rem;
+}
+
+/* ── the public trip page (KL-40) ──────────────────────────────────────────────
+ * A recipient's page, so it is deliberately plainer than the flow: a status, four facts, a map, a
+ * refresh. No step chrome, no queue, no language dependency beyond the switcher in the header. */
+.trip {
+  display: grid;
+  gap: var(--rh-gap);
+  margin: 0 var(--rh-gap) calc(var(--rh-gap) * 3);
+}
+
+.trip__status {
+  margin: 0;
+  padding: var(--rh-gap);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  color: var(--rh-teal-900);
+  background: var(--rh-teal-100);
+  border-radius: var(--rh-radius);
+}
+
+.trip__facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: calc(var(--rh-gap) / 2) var(--rh-gap);
+  margin: 0;
+}
+
+.trip__facts dt {
+  color: var(--rh-ink-500);
+  font-size: 0.875rem;
+}
+
+.trip__facts dd {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--rh-ink-900);
+}
+
+.trip__map {
+  height: 220px;
+  border: 1px solid var(--rh-outline);
+  border-radius: var(--rh-radius);
+  overflow: hidden;
+}
+
+/* The map is loaded on demand, so a recipient sees this until it arrives — not a grey box, and never
+ * a blank space the page's own text could be mistaken for. */
+.trip__map--pending {
+  background: var(--rh-paper);
+}
+
+.trip__noPosition,
+.trip__privacy,
+.trip__expiredBody {
+  margin: 0;
+  color: var(--rh-ink-500);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.trip__expired p:first-child {
+  margin-block: 0 calc(var(--rh-gap) / 2);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  color: var(--rh-danger);
+}
+
+.trip__refresh {
+  justify-self: start;
+}
+
 /* ── The language switcher ─────────────────────────────────────────────────── */
 .language-switcher {
   display: flex;

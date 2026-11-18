@@ -32,7 +32,27 @@ import {
 } from "@roadhelp/shared";
 
 import { useMessages } from "./i18n/messages";
-import { emergencyNumbers, type EmergencyNumberEntry } from "./api/client.js";
+import {
+  ApiError,
+  accessToken,
+  cancelRequest,
+  confirmRequest,
+  createRequest,
+  emergencyNumbers,
+  formatMoney,
+  mintIdempotencyKey,
+  readRequest,
+  shareLink,
+  signOut,
+  type EmergencyNumberEntry,
+  type GeoPoint,
+  type PriceSnapshot,
+  type RequestRecord,
+} from "./api/client.js";
+import { useRoute } from "./router.js";
+import { TripPage } from "./trips/TripPage.js";
+import { AuthPanel, SessionBadge } from "./auth/AuthPanel.js";
+import { useSession } from "./auth/useSession.js";
 /**
  * The map is loaded on demand: maplibre-gl and the PMTiles reader are ~1 MB of the bundle, and a
  * driver on a 3G connection must not wait for them to see the SOS button and the first step of the
@@ -43,19 +63,6 @@ const MapView = lazy(() =>
 );
 import { useTracking, smsLink } from "./tracking/useTracking.js";
 import { enqueue, flushQueue, loadQueue, type QueuedRequest } from "./offline/queue.js";
-import {
-  accessToken,
-  cancelRequest,
-  confirmRequest,
-  createRequest,
-  formatMoney,
-  mintIdempotencyKey,
-  readRequest,
-  shareLink,
-  type GeoPoint,
-  type PriceSnapshot,
-  type RequestRecord,
-} from "./api/client.js";
 
 /** The steps of the flow, in order. */
 type Step = "problem" | "vehicle" | "location" | "destination" | "price" | "tracking";
@@ -93,6 +100,23 @@ export interface AppProps {
 
 export function App({ locale, onLocaleChange }: AppProps): ReactElement {
   const t = useMemo(() => useMessages(locale), [locale]);
+  // The route comes from the address bar, not from in-app state: a recipient opens
+  // `${CUSTOMER_APP_URL}/trips/{token}` cold, and that URL must render the trip page without a
+  // navigation first (KL-40).
+  const route = useRoute();
+  // The session, which is restored from the TAB's refresh token before the app decides the driver is
+  // signed out — a reload mid-request must not land on a login form (KL-37).
+  const session = useSession();
+
+  /**
+   * What the app shows instead of the flow, while the driver signs in.
+   *
+   * A 401 from a route that needs a session is not an error to report: it is the app's cue to ask for
+   * the one thing it is missing. The action that was refused is remembered so it can be retried once
+   * the session exists, rather than making the driver walk the flow again.
+   */
+  const [retry, setRetry] = useState<(() => void) | null>(null);
+
   const [step, setStep] = useState<Step>("problem");
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [price, setPrice] = useState<PriceSnapshot | null>(null);
@@ -230,7 +254,14 @@ export function App({ locale, onLocaleChange }: AppProps): ReactElement {
       setPrice(await fetchPrice(draft));
       setStep("price");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("error.generic"));
+      // A 401 is the app's cue to ask for a session, not a failure to report: the price is still
+      // waiting on the server once the driver has one. The refused action is remembered so signing in
+      // continues the flow instead of dropping the driver back at the first step.
+      if (cause instanceof ApiError && cause.status === 401) {
+        setRetry(() => () => void goToPrice());
+      } else {
+        setError(cause instanceof Error ? cause.message : t("error.generic"));
+      }
     } finally {
       setBusy(false);
     }
@@ -272,10 +303,18 @@ export function App({ locale, onLocaleChange }: AppProps): ReactElement {
       await confirmRequest(created.id);
       setRequest(await readRequest(created.id));
       setStep("tracking");
-    } catch {
-      // The request is safely queued. The driver is told the truth rather than a failure.
-      setError(t("tracking.offline"));
-      setStep("tracking");
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        // The request was NOT created: without a session the queue holds it locally and the server
+        // has no row, so telling the driver "we're offline" would be a lie about what happened. The
+        // auth panel is the honest answer, and the queued copy is sent by the queue flusher once
+        // there is a session to send it with.
+        setRetry(() => () => void confirm());
+      } else {
+        // The request is safely queued. The driver is told the truth rather than a failure.
+        setError(t("tracking.offline"));
+        setStep("tracking");
+      }
     } finally {
       setBusy(false);
     }
@@ -290,6 +329,21 @@ export function App({ locale, onLocaleChange }: AppProps): ReactElement {
     setRating(0);
     setStep("problem");
   };
+
+  // The public trip page, after every hook above (the Rules of Hooks: a route change must not change
+  // which hooks run, and a recipient who navigates back must not crash the app for having rendered
+  // the trip page first).
+  if (route.kind === "trip") {
+    return (
+      <div className="app">
+        <header className="app__header">
+          <h1 className="app__title">{t("app.title")}</h1>
+          <LanguageSwitcher locale={locale} onLocaleChange={onLocaleChange} />
+        </header>
+        <TripPage token={route.token} locale={locale} t={t} />
+      </div>
+    );
+  }
 
   return (
     <div className="app">
@@ -313,6 +367,36 @@ export function App({ locale, onLocaleChange }: AppProps): ReactElement {
           </a>
         )}
       </section>
+
+      {/*
+      The session. The panel replaces the flow while the driver signs in — a 401 is a request for the
+      one thing the app is missing, not an error to report (KL-37) — and the badge shows the masked
+      phone once they have one. Neither is a gate in front of the SOS anchor above it: the emergency
+      action must work for a driver who has never logged in (AGENTS.md §6).
+    */}
+      {retry === null ? (
+        session.status === "signedIn" && session.phone !== null ? (
+          <SessionBadge
+            phone={session.phone}
+            locale={locale}
+            t={t}
+            onSignOut={() => void signOut()}
+          />
+        ) : null
+      ) : (
+        <AuthPanel
+          locale={locale}
+          t={t}
+          onSignedIn={() => {
+            // The panel is only rendered when an action is waiting, so the narrowed value is there.
+            // The retry runs BEFORE the state settles, so the driver's own tap is what continues the
+            // flow rather than a silent automatic one they did not ask for.
+            const pending = retry;
+            setRetry(null);
+            pending();
+          }}
+        />
+      )}
 
       {queue.length > 0 && (
         <section className="app__queue" aria-live="polite">
