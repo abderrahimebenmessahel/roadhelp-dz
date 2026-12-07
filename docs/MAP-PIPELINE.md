@@ -82,3 +82,32 @@ style and the PMTiles metadata both carry it). The archive and its source cache 
   archive 28 of 29 labels at Sétif z13 have `name:ar`, which the style prefers (KNOWN-LIMITS KL-45).
 - Tile freshness tracks the extract: `region.osm.pbf` is downloaded on demand, not on a schedule.
   The Phase 7 runbook owns refreshing it.
+
+## Verification of this change
+
+`pnpm verify:full` on 2026-12-08, after the pipeline and style were replaced:
+
+```
+Unit, across the workspace:
+packages/api-client test:unit:       Tests  37 passed (37)
+packages/shared test:unit:           Tests  176 passed (176)
+apps/mobile-provider test:unit:      Tests  47 passed (47)
+packages/dispatch test:unit:         Tests  94 passed (94)
+packages/ui test:unit:               Tests  11 passed (11)
+apps/web-admin test:unit:            Tests   4 passed (4)
+apps/web-customer test:unit:         Tests  25 passed (25)
+apps/worker test:unit:               Tests  40 passed (40)
+apps/api test:unit:                  Tests  312 passed (312)
+
+Integration: 12 suites, 85 tests against real PostgreSQL+PostGIS and Redis — passed.
+compose-smoke: PASS — 24 passed, 0 failed.
+Playwright: 21 passed, including the two new route-continuity tests (Arabic and French).
+
+EXIT=0
+```
+
+The route test was also run against the OLD archive and failed (z12: 76/88 sampled points had a
+road), so it asserts the defect rather than painting the new archive green.
+
+The build itself is verified by `pnpm maps:tiles` (exit 0, 43 s, 57 MB) and
+`pnpm maps:tiles:verify` (15 checks, including the same tile over HTTP range requests).
