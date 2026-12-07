@@ -17,7 +17,7 @@
 import { Controller, Get, Inject, Query, UseGuards } from "@nestjs/common";
 import pg from "pg";
 import { z } from "zod";
-import { ValidationError, type PriceSnapshot } from "@roadhelp/shared";
+import { ValidationError } from "@roadhelp/shared";
 import { CurrentCaller, requireCaller } from "../audit/caller.decorator.js";
 import type { Caller } from "../audit/audit-log.service.js";
 import { PG_POOL } from "../app.tokens.js";
@@ -35,7 +35,15 @@ const EARNINGS_PER_MINUTE = 30;
 /** One completed job, as the provider's history shows it. */
 interface EarningRow {
   id: string;
-  price_snapshot: PriceSnapshot;
+  /**
+   * The jsonb column, read as it comes back rather than as it is supposed to be.
+   *
+   * It is `not null` and always written from a `PriceSnapshot` (ADR-0010), so a missing field is a
+   * corrupt row rather than a state — but a route a provider uses to reconcile cash must not turn
+   * "corrupt" into a thrown 500. The mapper below reports zero for such a row, which is what the
+   * comment beside it says; a type annotation alone would only be a promise the database can break.
+   */
+  price_snapshot: { readonly totalMinor?: unknown; readonly currency?: unknown } | null;
   done_at: Date;
 }
 
@@ -60,7 +68,11 @@ const EARNINGS_SQL = `
  * this one.
  */
 function monthWindow(month: string): { readonly from: Date; readonly to: Date } {
-  const [year, monthNumber] = month.split("-").map(Number) as [number, number];
+  // Sliced and converted rather than split-and-cast: the schema has already refused anything that is
+  // not `YYYY-MM`, and a tuple assertion on `split("-")` is a cast that `noUncheckedIndexedAccess`
+  // exists to make unnecessary.
+  const year = Number(month.slice(0, 4));
+  const monthNumber = Number(month.slice(5, 7));
   return {
     from: new Date(Date.UTC(year, monthNumber - 1, 1)),
     to: new Date(Date.UTC(year, monthNumber, 1)),
@@ -102,11 +114,13 @@ export class EarningsController {
       requestId: row.id,
       completedAt: row.done_at,
       // The request's own frozen snapshot: the price the CUSTOMER paid, never one recalculated here
-      // (ADR-0010). The column is `not null` in the migration, so the fallbacks below are the
+      // (ADR-0010). The column is `not null` in the migration, so these fallbacks are the
       // typechecker's rather than a real case — but a total that silently dropped a null job would be
-      // worse than one that said so, so they stay and they say zero.
-      totalMinor: row.price_snapshot.totalMinor,
-      currency: row.price_snapshot.currency,
+      // worse than one that said zero for it, so they stay and they say zero.
+      totalMinor:
+        typeof row.price_snapshot?.totalMinor === "number" ? row.price_snapshot.totalMinor : 0,
+      currency:
+        typeof row.price_snapshot?.currency === "string" ? row.price_snapshot.currency : "DZD",
     }));
 
     // One currency per month: the tariff in force carries one, and a total across two currencies

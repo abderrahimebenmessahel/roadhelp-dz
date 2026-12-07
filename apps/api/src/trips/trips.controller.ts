@@ -23,7 +23,7 @@
 import { Controller, Get, Inject, Param, UseGuards } from "@nestjs/common";
 import pg from "pg";
 import { z } from "zod";
-import { DomainError } from "@roadhelp/shared";
+import { DomainError, PROVIDER_HELD_STATUSES } from "@roadhelp/shared";
 import type { RoutingPort } from "@roadhelp/dispatch";
 import { Public } from "../auth/auth.guard.js";
 import { PG_POOL } from "../app.tokens.js";
@@ -58,6 +58,12 @@ interface TripRow {
 /**
  * One row: the trip, the accepted provider, and the two positions.
  *
+ * The accepted offer is joined ONLY while the request is in a status a provider holds. A request
+ * that ended (DONE, CANCELLED) or was released keeps its last ACCEPTED offer row for the audit trail
+ * — migration 007 does not delete it — and joining that row unconditionally would show the
+ * recipient a provider's name and last known position for a trip that is over. The held-status
+ * vocabulary is `PROVIDER_HELD_STATUSES`, passed in so the SQL cannot drift from the state machine.
+ *
  * `::geometry` is required on both `geography` columns: PostGIS's `ST_X`/`ST_Y` take a `geometry`, so
  * the cast is part of the query rather than a preference.
  */
@@ -71,7 +77,9 @@ const TRIP_SQL = `
          ST_X(p.last_position::geometry)     AS position_lng
     FROM trip_share_tokens t
     JOIN service_requests r ON r.id = t.request_id
-    LEFT JOIN offers o    ON o.request_id = r.id AND o.status = 'ACCEPTED'
+    LEFT JOIN offers o    ON o.request_id = r.id
+                         AND o.status = 'ACCEPTED'
+                         AND r.status::text = ANY($2::text[])
     LEFT JOIN providers p ON p.id = o.provider_id
    WHERE t.token = $1
      AND t.expires_at > now()`;
@@ -104,7 +112,7 @@ export class TripsController {
     }
     const token = parsed.data;
 
-    const result = await this.pool.query<TripRow>(TRIP_SQL, [token]);
+    const result = await this.pool.query<TripRow>(TRIP_SQL, [token, [...PROVIDER_HELD_STATUSES]]);
     const found = result.rows[0];
     if (found === undefined) {
       // Unknown AND expired answer the same: a caller must not be able to tell them apart, because

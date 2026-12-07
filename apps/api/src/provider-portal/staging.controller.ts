@@ -54,10 +54,16 @@ const CELL_DECIMALS = Math.round(Math.log10(1 / CELL_DEGREES));
 /** A quiet read over one table, and a provider can refresh it — so a modest budget. */
 const SUGGESTIONS_PER_MINUTE = 30;
 
-/** One cell of the coarse demand heatmap. */
+/**
+ * One cell of the coarse demand heatmap.
+ *
+ * `lat`/`lng` are STRINGS because that is what node-postgres returns for `numeric`: `round(...)` keeps
+ * the type `numeric`, and pg refuses to guess at a float (a numeric can hold values a JS number
+ * cannot). The mapper below converts them once, where the response shape is decided.
+ */
 interface DemandCell {
-  lat: number;
-  lng: number;
+  lat: string;
+  lng: string;
   requests: number;
 }
 
