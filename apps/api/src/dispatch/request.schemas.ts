@@ -98,6 +98,12 @@ export const AvailabilitySchema = z.object({
 export const PROVIDER_JOB_STATUSES = [
   "EN_ROUTE",
   "ARRIVED",
+  // LOADING is here because the state machine has it (ARRIVED → LOADING → DONE, and migration 007's
+  // `request_transitions` carries both rows) and because a tow truck needs a word for it: a truck
+  // that has winched a car aboard is neither "arrived" nor "working on it". Its absence was found
+  // building the provider app, which needs every step the machine allows — a vocabulary narrower than
+  // the machine it claims to mirror is a client bug waiting to be written.
+  "LOADING",
   "IN_PROGRESS",
   "DONE",
   "CANCELLED",

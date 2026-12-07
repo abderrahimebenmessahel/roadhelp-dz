@@ -232,6 +232,28 @@ describe("POST /v1/providers/me/jobs/:id/status", () => {
     expect(state.attempts).toHaveLength(0);
   });
 
+  it("accepts a LOADING step from an arrived job, which the state machine allows", async () => {
+    // A regression guard for the fix that came out of building the provider app: the route's own
+    // vocabulary claimed to be the state machine's and then left out LOADING, so a tow truck that had
+    // winched a car aboard had no word for it. The machine allows ARRIVED → LOADING and
+    // LOADING → DONE, and the route now accepts both — a vocabulary narrower than the machine it
+    // claims to mirror is a client bug waiting to be written.
+    const state = new FakeState("ARRIVED");
+    const { controller: built } = controller(
+      { providerId: PROVIDER_ROW, heldStatus: "ARRIVED" },
+      state,
+    );
+
+    const loaded = (await built.jobStatus(REQUEST, { status: "LOADING" }, PROVIDER_CALLER)) as {
+      status: string;
+      previousStatus: string | null;
+    };
+
+    expect(loaded.status).toBe("LOADING");
+    expect(loaded.previousStatus).toBe("ARRIVED");
+    expect(state.attempts).toEqual([{ to: "LOADING", reason: null }]);
+  });
+
   it("moves a held job forward and tells the customer's room", async () => {
     const state = new FakeState("ACCEPTED");
     const {
