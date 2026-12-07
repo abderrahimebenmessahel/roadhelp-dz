@@ -923,6 +923,41 @@ paths:
         "429":
           $ref: "#/components/responses/ProblemDetails"
 
+  /providers/me/availability:
+    patch:
+      tags: [providers]
+      summary: Go on duty, or off it
+      description: |
+        Going offline removes the provider from every candidate search immediately; going online
+        makes them available to the next dispatch round. Only a VERIFIED provider may come online:
+        dispatch never considers anyone else, and a toggle that lied would strand a customer's
+        expectation (docs/API-DESIGN.md §2).
+
+        The server's answer carries the state it stored, so the app shows the platform's truth rather
+        than its own optimistic guess.
+      operationId: setProviderAvailability
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProviderAvailability"
+      responses:
+        "200":
+          description: The state the platform stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoredProviderAvailability"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
   /providers/me/jobs/{requestId}/status:
     post:
       tags: [providers]
@@ -1344,6 +1379,22 @@ components:
                   offer that gets declined for the wrong reason (ADR-0010).
               pickup: { $ref: "#/components/schemas/GeoPoint" }
 
+    ProviderAvailability:
+      type: object
+      description: The provider's duty state.
+      required: [isOnline]
+      additionalProperties: false
+      properties:
+        isOnline: { type: boolean }
+
+    StoredProviderAvailability:
+      type: object
+      description: The state the platform stored, not the state the client asked for.
+      required: [providerId, isOnline]
+      properties:
+        providerId: { type: string, format: uuid }
+        isOnline: { type: boolean }
+
     ProviderLocation:
       type: object
       description: A provider's position, in Algeria's extent (lat 18.9-37.2, lng -8.7..11.9).
@@ -1377,11 +1428,13 @@ components:
       type: object
       description: |
         The status a provider moves a held job into, from the state machine's own vocabulary.
+        `LOADING` is a real step (ARRIVED → LOADING → DONE): a tow truck that has winched a car
+        aboard is neither "arrived" nor "working on it".
       required: [status]
       properties:
         status:
           type: string
-          enum: [EN_ROUTE, ARRIVED, IN_PROGRESS, DONE, CANCELLED]
+          enum: [EN_ROUTE, ARRIVED, LOADING, IN_PROGRESS, DONE, CANCELLED]
         reason: { type: [string, "null"], maxLength: 500 }
 
     UpdatedProviderJobStatus:
@@ -1936,7 +1989,14 @@ components:
       properties:
         status: { $ref: "#/components/schemas/RequestStatus" }
         providerName: { type: [string, "null"] }
-        providerClass: { $ref: "#/components/schemas/ProviderClass" }
+        providerClass:
+          oneOf:
+            - $ref: "#/components/schemas/ProviderClass"
+            - type: "null"
+          description: |
+            Null when no provider is currently attached — before an offer is accepted, and again once
+            the trip has ended. A finished trip keeps its last accepted offer for the audit trail; the
+            public page does not keep showing that provider's name or class.
         pickup: { $ref: "#/components/schemas/GeoPoint" }
         providerPosition:
           oneOf:

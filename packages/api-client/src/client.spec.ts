@@ -180,6 +180,9 @@ describe("RoadHelpApiClient", () => {
   });
 
   it("sends a bearer token when one is configured", async () => {
+    // An AUTHENTICATED route, not `healthLive`: a public endpoint that carried the caller's token is
+    // the behaviour this suite used to bless, and it is wrong for the same reason `readTripLive`
+    // sends none (the transport now attaches the token only when the call asks for auth).
     const seen: Record<string, string> = {};
     const client = new RoadHelpApiClient({
       baseUrl: BASE,
@@ -190,10 +193,10 @@ describe("RoadHelpApiClient", () => {
         )) {
           seen[key] = value;
         }
-        return jsonResponse({ status: "live" });
+        return jsonResponse({ offers: [] });
       }) as unknown as typeof fetch,
     });
-    await client.healthLive();
+    await client.listProviderOffers();
     expect(seen["Authorization"]).toBe("Bearer tok");
   });
 
@@ -510,5 +513,54 @@ describe("the Phase 3 request surface (docs/API-DESIGN.md §3)", () => {
 
     expect(numbers.items[0]?.telUrl).toBe("tel:14");
     expect(authorization).toBeNull();
+  });
+});
+
+describe("the public trip read (docs/API-DESIGN.md §5)", () => {
+  it("sends no Authorization header even when the client holds a token", async () => {
+    // A shared link is opened by a family member, often in a browser that IS signed in as someone
+    // else. `readTripLive` promises no token on that read; the transport used to attach one
+    // whenever the client had it, which put a customer's credential on a public route.
+    const seen: (string | null)[] = [];
+    const client = new RoadHelpApiClient({
+      baseUrl: BASE,
+      accessToken: "access-1",
+      fetchImpl: ((_url: string, init?: RequestInit) => {
+        seen.push(new Headers(init?.headers).get("authorization"));
+        return jsonResponse({
+          status: "EN_ROUTE",
+          providerName: "Remorquage Sétif",
+          providerClass: "TOW_TRUCK",
+          pickup: { lat: 36.753, lng: 3.059 },
+          providerPosition: null,
+          etaSeconds: null,
+        });
+      }) as unknown as typeof fetch,
+    });
+
+    await client.readTripLive("ab".repeat(16));
+
+    expect(seen).toEqual([null]);
+  });
+
+  it("throws ApiError 404 for the server's single not-found answer", async () => {
+    const client = clientWith(() =>
+      jsonResponse(
+        {
+          type: "about:blank",
+          title: "Not found",
+          status: 404,
+          code: "not_found",
+          detail: "this trip link is not valid",
+          requestId: "req-1",
+        },
+        { status: 404 },
+      ),
+    );
+
+    // ApiError carries the RFC 7807 document as `problem`; the status and code live there.
+    await expect(client.readTripLive("ab".repeat(16))).rejects.toMatchObject({
+      problem: { status: 404, code: "not_found" },
+    });
   });
 });

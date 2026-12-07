@@ -504,6 +504,22 @@ export interface ProviderOffers {
   readonly offers: readonly ProviderOffer[];
 }
 
+/**
+ * `PATCH /v1/providers/me/availability` body.
+ *
+ * The server answers with the state it STORED, so the app never shows an optimistic guess as if it
+ * were the platform's truth.
+ */
+export interface ProviderAvailability {
+  readonly isOnline: boolean;
+}
+
+/** The state the platform stored, not the state the client asked for. */
+export interface StoredProviderAvailability {
+  readonly providerId: string;
+  readonly isOnline: boolean;
+}
+
 /** `POST /v1/providers/me/location` body. */
 export interface ProviderLocation {
   readonly lat: number;
@@ -524,8 +540,19 @@ export interface StoredProviderLocation {
   readonly broadcastingTo: string | null;
 }
 
-/** The statuses a provider may drive a held job into: the state machine's own vocabulary. */
-export type ProviderJobStatus = "EN_ROUTE" | "ARRIVED" | "IN_PROGRESS" | "DONE" | "CANCELLED";
+/**
+ * The statuses a provider may drive a held job into: the state machine's own vocabulary.
+ *
+ * `LOADING` is a real step (ARRIVED → LOADING → DONE) and a tow truck needs a word for it: a truck
+ * that has winched a car aboard is neither "arrived" nor "working on it".
+ */
+export type ProviderJobStatus =
+  | "EN_ROUTE"
+  | "ARRIVED"
+  | "LOADING"
+  | "IN_PROGRESS"
+  | "DONE"
+  | "CANCELLED";
 
 /** `POST /v1/providers/me/jobs/{requestId}/status` body. */
 export interface ProviderJobStatusUpdate {

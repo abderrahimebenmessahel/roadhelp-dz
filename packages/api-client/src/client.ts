@@ -36,6 +36,7 @@ import {
   type OtpRequestResult,
   type OtpVerify,
   type ProblemDetails,
+  type ProviderAvailability,
   type ProviderDocument,
   type ProviderEarnings,
   type ProviderJobStatusUpdate,
@@ -47,6 +48,7 @@ import {
   type RequestDetail,
   type SharedRequest,
   type StagingSuggestions,
+  type StoredProviderAvailability,
   type StoredProviderLocation,
   type SubmitProviderDocument,
   type TripLive,
@@ -351,6 +353,17 @@ export class RoadHelpApiClient {
   }
 
   /**
+   * Go on duty, or off it.
+   *
+   * Offline removes the provider from every candidate search immediately. Only a VERIFIED provider
+   * may come online; the answer carries the state the server stored, so the app shows that rather
+   * than its own optimistic guess.
+   */
+  async setProviderAvailability(body: ProviderAvailability): Promise<StoredProviderAvailability> {
+    return this.patch<StoredProviderAvailability>("/providers/me/availability", body, true);
+  }
+
+  /**
    * A position update.
    *
    * Throttled to one per provider per five seconds, on top of the per-minute budget: a phone that
@@ -417,7 +430,10 @@ export class RoadHelpApiClient {
     requiresAuth: boolean,
     extraHeaders: Readonly<Record<string, string>> = {},
   ): Promise<Response> {
-    const token = this.options.accessToken;
+    // The token is read ONLY for an authenticated call. `readTripLive` runs in a browser that may be
+    // signed in, and its doc promises no token on a shared link: attaching one "because it exists"
+    // would put the customer's credential on a recipient's link read.
+    const token = requiresAuth ? this.options.accessToken : undefined;
     if (requiresAuth && (token === undefined || token === null || token.length === 0)) {
       throw new ApiError({
         type: "about:blank",
@@ -446,6 +462,15 @@ export class RoadHelpApiClient {
     const response = await this.request(
       path,
       { method: "POST", body: JSON.stringify(body) },
+      requiresAuth,
+    );
+    return this.parse<T>(response);
+  }
+
+  private async patch<T>(path: string, body: unknown, requiresAuth: boolean): Promise<T> {
+    const response = await this.request(
+      path,
+      { method: "PATCH", body: JSON.stringify(body) },
       requiresAuth,
     );
     return this.parse<T>(response);

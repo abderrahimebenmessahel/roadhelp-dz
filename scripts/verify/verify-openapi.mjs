@@ -87,6 +87,7 @@ const REQUIRED_PATHS = [
   "/offers/{offerId}/accept",
   "/offers/{offerId}/decline",
   "/providers/me/offers",
+  "/providers/me/availability",
   "/providers/me/location",
   "/providers/me/jobs/{requestId}/status",
   "/trips/{shareToken}/live",
