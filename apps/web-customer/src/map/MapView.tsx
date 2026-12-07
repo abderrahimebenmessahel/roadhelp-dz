@@ -5,9 +5,10 @@
  * bbox-clipped extract as the OSRM graph, and served by the `tileserver` compose service. The public
  * OSM tile servers are development-only and are never contacted from here (AGENTS.md §4).
  *
- * The style is defined in this file rather than fetched: it describes THIS archive — the layers
- * `build-pmtiles.mjs` writes, published through the archive's own metadata. A style that references a
- * layer the archive does not have fails to render, so the two are kept together.
+ * The style is defined in this file rather than fetched: it describes THIS archive — the
+ * OpenMapTiles layers Planetiler writes (`scripts/maps/build-planetiler.sh`), published through the
+ * archive's own metadata. A style that references a layer the archive does not have fails to
+ * render, so the two are kept together.
  *
  * WHAT THIS MUST NOT DO: show a position it does not have. When the provider's position has not
  * arrived, the marker is absent rather than drawn at (0, 0) — a pin in the Gulf of Guinea is worse
@@ -88,48 +89,81 @@ function buildStyle(): maplibre.StyleSpecification {
         type: "vector",
         // The PMTiles protocol resolves the archive's own directory and metadata over HTTP ranges.
         url: `pmtiles://${TILES_URL}`,
-        attribution: "© OpenStreetMap contributors, ODbL",
+        attribution: "© OpenMapTiles © OpenStreetMap contributors",
       },
       ...markerSources(),
     },
     layers: [
       { id: "background", type: "background", paint: { "background-color": "#e8e2d9" } },
+      /*
+        The schema is OpenMapTiles, written by Planetiler (scripts/maps/build-planetiler.sh). That
+        is a standard schema, so the style reads standard layer names: `water` polygons,
+        `waterway` lines, `transportation` roads (with `class` and a zoom's worth of generalization
+        already applied) and `place` labels. The hand-written archive this replaced had one `roads`
+        layer whose vocabulary missed whole classes, which is how motorway ramps were invisible.
+
+        Water first, then roads, then labels: painter's order, and the same order a driver reads.
+      */
+      {
+        id: "water",
+        type: "fill",
+        source: "region",
+        "source-layer": "water",
+        paint: { "fill-color": "#a9cbe3" },
+      },
+      {
+        id: "waterway",
+        type: "line",
+        source: "region",
+        "source-layer": "waterway",
+        minzoom: 12,
+        paint: {
+          "line-color": "#a9cbe3",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 12, 1, 15, 3],
+        },
+      },
       {
         id: "roads-minor",
         type: "line",
         source: "region",
-        "source-layer": "roads",
+        "source-layer": "transportation",
         minzoom: 11,
+        // `class` is the OpenMapTiles vocabulary: residential, unclassified and living-street all
+        // become `minor`; tertiary and service are their own classes. Links keep their parent's
+        // class and carry `ramp=1`, so a motorway ramp is drawn by the major layer, not dropped.
+        filter: ["match", ["get", "class"], ["tertiary", "minor", "service"], true, false],
         paint: {
           "line-color": "#ffffff",
           "line-width": ["interpolate", ["linear"], ["zoom"], 11, 1, 15, 5],
         },
       },
       {
+        id: "roads-track",
+        type: "line",
+        source: "region",
+        "source-layer": "transportation",
+        minzoom: 13,
+        filter: ["match", ["get", "class"], ["track", "path"], true, false],
+        paint: {
+          "line-color": "#ffffff",
+          "line-width": ["interpolate", ["linear"], ["zoom"], 13, 0.6, 16, 2],
+        },
+      },
+      {
         id: "roads-major",
         type: "line",
         source: "region",
-        "source-layer": "roads",
-        // `match` with the property READ, not named as a literal: `["in", "highway", "motorway", …]`
-        // compares the STRING "highway" against the list, so it never looks at the feature's own
-        // value — the layer below renders nothing it does not have to, and this one is what actually
-        // shows the road a driver is on.
+        "source-layer": "transportation",
+        // `match` with the property READ, not named as a literal: `["in", "class", "motorway", …]`
+        // compares the STRING "class" against the list, so it never looks at the feature's own value.
         //
-        // The list is the archive's MAJOR set (scripts/maps/build-pmtiles.mjs, MAJOR_ROADS):
-        // motorway, trunk, primary, secondary. Leaving `secondary` out of it drew a map with whole
-        // wilaya roads missing, which is the kind of map that looks empty rather than wrong.
+        // The list is the schema's major set. Leaving `secondary` out of it drew a map with whole
+        // wilaya roads missing; the ramps are not listed separately because OpenMapTiles gives them
+        // their parent's class and sets `ramp=1`.
         filter: [
           "match",
-          ["get", "highway"],
-          [
-            "motorway",
-            "motorway_link",
-            "trunk",
-            "trunk_link",
-            "primary",
-            "primary_link",
-            "secondary",
-          ],
+          ["get", "class"],
+          ["motorway", "trunk", "primary", "secondary"],
           true,
           false,
         ],
@@ -139,8 +173,8 @@ function buildStyle(): maplibre.StyleSpecification {
         },
       },
       // The place names. The Arabic name the product is built around is preferred, and the Latin
-      // name OSM carries is the fallback for a place that has no `name_ar` — one field, one font,
-      // one label, because two overlapping labels would be worse than none.
+      // transliteration the schema carries is the fallback for a place that has no `name:ar` — one
+      // field, one font, one label, because two overlapping labels would be worse than none.
       //
       // This layer was off for a while and the reason is worth remembering: a symbol layer with no
       // glyphs renders NOTHING, so the choice was between generating the glyphs or showing no
@@ -151,9 +185,16 @@ function buildStyle(): maplibre.StyleSpecification {
         id: "places-label",
         type: "symbol",
         source: "region",
-        "source-layer": "places",
+        "source-layer": "place",
+        filter: [
+          "match",
+          ["get", "class"],
+          ["city", "town", "village", "hamlet", "suburb", "neighbourhood", "isolated_dwelling"],
+          true,
+          false,
+        ],
         layout: {
-          "text-field": ["coalesce", ["get", "name_ar"], ["get", "name"]],
+          "text-field": ["coalesce", ["get", "name:ar"], ["get", "name:latin"], ["get", "name"]],
           "text-font": ["NotoNaskhArabic"],
           "text-size": ["interpolate", ["linear"], ["zoom"], 10, 10, 14, 13],
           // Wrapped onto a second line rather than dropped: an Algerian place name is long, and a
@@ -341,6 +382,19 @@ export function MapView(props: MapViewProps): React.ReactElement {
     map.on("click", (event) => {
       onMapClickRef.current?.({ lng: event.lngLat.lng, lat: event.lngLat.lat });
     });
+
+    /**
+     * A handle for the map's own tests, and ONLY when the e2e suite asked for it.
+     *
+     * The route-continuity test has to call `map.queryRenderedFeatures` — the one API that answers
+     * "is a ROAD drawn at this pixel", as opposed to "is the canvas non-blank" — and there is no way
+     * to reach a MapLibre instance from Playwright without exposing it. The flag is set by the suite
+     * through an init script; an ordinary visitor's window has no `__roadhelpMap`, so this is a test
+     * seam rather than a debugging surface every page carries.
+     */
+    if ((window as { __ROADHELP_MAP_E2E__?: boolean }).__ROADHELP_MAP_E2E__ === true) {
+      (window as { __roadhelpMap?: maplibre.Map }).__roadhelpMap = map;
+    }
 
     // A second effect, keyed on the marks rather than on the map's lifetime: the map is created once,
     // and this is what keeps its marks current as the provider moves and the driver places a pin.
