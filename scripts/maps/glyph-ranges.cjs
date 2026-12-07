@@ -50,6 +50,18 @@ const FONTSTACKS = [
 const RANGES = [
   [0, 255], // ASCII and Latin-1 (French spellings with accents)
   [256, 511], // Latin Extended A and B
+  // The OpenMapTiles labels are transliterations as well as local names: a name with a modifier
+  // letter (U+02BC-style apostrophes, IPA characters) asks for this block, and a range that was not
+  // generated is a 404 on the first tile that carries one — which the e2e caught when the style
+  // moved from the hand-built `places` layer to OpenMapTiles' `place`.
+  [512, 767], // Latin Extended-B, IPA extensions, spacing modifier letters
+  [768, 1023], // Combining diacritical marks and Greek
+  [8192, 8447], // General punctuation: en/em dashes, curly quotes, ellipses in names
+  // The North-African transcription letters the archive's labels actually use: ḥ ṭ ṛ ẓ and the
+  // dotted capitals are Latin Extended Additional, and Tifinagh is the Berber script OSM carries
+  // alongside the Arabic name. Both were found by scanning the archive's labels, not guessed.
+  [7680, 7935], // Latin Extended Additional (ḥ ṭ ṛ ẓ Ḥ …)
+  [11520, 11775], // Tifinagh (the Berber name some places carry in `name`)
   [1536, 1791], // The Arabic block, including Arabic-Indic digits
   [1792, 2047], // Arabic Supplement
   [64256, 64511], // Arabic Presentation Forms A (initial/medial/final ligatures)

@@ -1,17 +1,22 @@
 /**
  * Read a PMTiles archive back with the same library a browser uses, and prove it decodes.
  *
- * WHY: `scripts/maps/build-pmtiles.mjs` writes the archive by hand — no writer is published to the
- * registry, and building tilemaker from source stopped twice on missing C++ dependencies. A
- * hand-written container format is only trustworthy if something OTHER than its author can read it,
- * so this opens the archive with `pmtiles`' own `PMTiles` + `FileSource` (the API `maplibre-gl`
- * calls through its PMTiles protocol) and decodes a tile with `@mapbox/vector-tile`.
+ * WHY: the region's tiles are produced by Planetiler (an external, proven generator — see
+ * scripts/maps/build-planetiler.sh), but "Planetiler wrote a file" is not the same claim as "the
+ * PWA can read it". This opens the archive with `pmtiles`' own `PMTiles` + `FileSource` (the API
+ * `maplibre-gl` calls through its PMTiles protocol) and decodes a tile with `@mapbox/vector-tile`.
+ *
+ * It checks the things the map depends on in the OpenMapTiles schema the style now reads:
+ *   - the header describes the launch region, and the archive covers z13 (street zoom);
+ *   - a z13 tile at Sétif decodes and carries `transportation` (roads) and `water` features;
+ *   - a place label exists and carries an Arabic name, which is what the RTL labels need;
+ *   - the metadata credits OpenMapTiles and OpenStreetMap (both are required by their licences).
  *
  * It can also check the archive OVER HTTP, because the PWA loads the file over range requests: an
  * archive that reads from a File but not over the wire works in a test and fails in the app.
  *
  * Usage:
- *   node scripts/maps/verify-pmtiles.mjs [archive] [--url http://127.0.0.1:8081/region.pmtiles]
+ *   node scripts/maps/verify-pmtiles.mjs [archive] [--url http://127.0.0.1:8081/tiles/region.pmtiles]
  */
 
 import { readFileSync } from "node:fs";
@@ -19,12 +24,22 @@ import { resolve } from "node:path";
 import { VectorTile } from "@mapbox/vector-tile";
 import Pbf from "pbf";
 import { FileSource, PMTiles, bytesToHeader } from "pmtiles";
-import { tileForPoint } from "./tile-geometry.mjs";
 
 const args = process.argv.slice(2);
 const archive = resolve(args[0] ?? "data/maps/tiles/region.pmtiles");
 const urlIndex = args.indexOf("--url");
 const url = urlIndex === -1 ? null : args[urlIndex + 1];
+
+/** The tile a point belongs to in Web Mercator. */
+function tileForPoint(lat, lng, z) {
+  const n = 2 ** z;
+  const latRad = (Math.max(-85.05112878, Math.min(85.05112878, lat)) * Math.PI) / 180;
+  const fraction = Math.log(Math.tan(Math.PI / 4 + latRad / 2)) / Math.PI;
+  return {
+    x: Math.min(n - 1, Math.max(0, Math.floor(((lng + 180) / 360) * n))),
+    y: Math.min(n - 1, Math.max(0, Math.floor(((1 - fraction) / 2) * n))),
+  };
+}
 
 let failures = 0;
 const check = (ok, label, detail) => {
@@ -42,8 +57,8 @@ const header = bytesToHeader(
 check(header.specVersion === 3, "header declares PMTiles v3", `specVersion=${header.specVersion}`);
 check(header.tileType === 1, "tile type is MVT", `tileType=${header.tileType}`);
 check(
-  header.maxZoom >= header.minZoom && header.minZoom >= 0,
-  "zoom range is sane",
+  header.maxZoom >= 13 && header.minZoom <= 4,
+  "zoom range covers the launch region's map",
   `z${header.minZoom}-z${header.maxZoom}`,
 );
 check(
@@ -52,7 +67,7 @@ check(
   `${header.minLon},${header.minLat} -> ${header.maxLon},${header.maxLat}`,
 );
 // The launch region's derived box: the archive must cover all of it, or the map has a hole where
-// the two wilayas are.
+// the two wilayas meet.
 check(
   header.minLon <= 3.733793 &&
     header.maxLon >= 6.356484 &&
@@ -75,16 +90,14 @@ await archiveReader.getHeader();
 const z = 13;
 const { x: tileX, y: tileY } = tileForPoint(36.19, 5.41, z);
 
-// The reader's primary method is `getZxy`; `getTile` is the maplibre protocol wrapper.
 const tile = await archiveReader.getZxy(z, tileX, tileY);
 // A RangeResponse's `data` is an ArrayBuffer over the wire (byteLength) and a Buffer in memory
-// (length): reading `.length` alone reports an archive that works as empty, which is how this
-// verifier's first run failed on an archive that was fine.
+// (length): reading `.length` alone reports an archive that works as empty.
 const tileBytes = tile === undefined ? 0 : (tile.data.byteLength ?? tile.data.length ?? 0);
 check(
   tile !== undefined && tileBytes > 0,
-  "a tile exists at z" + z,
-  tile === undefined ? "null" : `${tileBytes} bytes`,
+  "a tile exists at z" + String(z),
+  tile === undefined ? "null" : `${String(tileBytes)} bytes`,
 );
 
 if (tile !== undefined && tileBytes > 0) {
@@ -92,30 +105,47 @@ if (tile !== undefined && tileBytes > 0) {
   const layers = Object.keys(decoded.layers);
   check(layers.length > 0, "the tile decodes to at least one layer", layers.join(", "));
 
-  const roads = decoded.layers.roads;
-  if (roads === undefined) {
-    check(false, "a roads layer exists at z" + z, layers.join(", "));
+  const transportation = decoded.layers.transportation;
+  if (transportation === undefined) {
+    check(false, "the OpenMapTiles transportation layer exists at z" + String(z));
   } else {
-    const features = [];
-    for (let index = 0; index < roads.length; index += 1) features.push(roads.feature(index));
-    check(features.length > 0, "the roads layer has features", `${features.length} features`);
-    const named = features.filter((feature) => typeof feature.properties.name === "string");
-    check(named.length > 0, "road features carry a name", `${named.length} named`);
-    const withArabic = features.filter((feature) => typeof feature.properties.name_ar === "string");
     check(
-      withArabic.length > 0,
-      "roads carry the Arabic name",
-      `${withArabic.length} with name_ar`,
+      transportation.length > 0,
+      "the transportation layer has road features",
+      `${String(transportation.length)} features`,
+    );
+    const classes = new Set();
+    for (let index = 0; index < transportation.length; index += 1) {
+      const value = transportation.feature(index).properties["class"];
+      if (typeof value === "string") classes.add(value);
+    }
+    check(
+      classes.size > 0,
+      "road features carry a class the style can filter on",
+      [...classes].sort().join(", "),
     );
   }
 
-  const places = decoded.layers.places;
+  const water = decoded.layers.water;
+  check(water !== undefined, "the water layer exists at z" + String(z));
+
+  const places = decoded.layers.place;
   if (places === undefined) {
-    check(false, "a places layer exists at z" + z, layers.join(", "));
+    check(false, "the place layer exists at z" + String(z));
   } else {
-    const features = [];
-    for (let index = 0; index < places.length; index += 1) features.push(places.feature(index));
-    check(features.length > 0, "the places layer has labels", `${features.length} features`);
+    let named = 0;
+    let arabic = 0;
+    for (let index = 0; index < places.length; index += 1) {
+      const properties = places.feature(index).properties;
+      if (typeof properties["name"] === "string") named += 1;
+      if (typeof properties["name:ar"] === "string") arabic += 1;
+    }
+    check(named > 0, "place labels carry a name", `${String(named)} named`);
+    check(
+      arabic > 0,
+      "place labels carry an Arabic name, which the RTL label needs",
+      `${String(arabic)} with name:ar`,
+    );
   }
 }
 
@@ -126,10 +156,11 @@ check(
   "metadata lists vector_layers",
   (metadata.vector_layers ?? []).map((layer) => layer.id).join(", "),
 );
+const attribution = typeof metadata.attribution === "string" ? metadata.attribution : "";
 check(
-  typeof metadata.attribution === "string" && metadata.attribution.includes("OpenStreetMap"),
-  "attribution is present (ODbL)",
-  metadata.attribution,
+  attribution.includes("OpenMapTiles") && attribution.includes("OpenStreetMap"),
+  "attribution credits OpenMapTiles and OpenStreetMap (both licences require it)",
+  attribution.replace(/<[^>]+>/g, "").trim(),
 );
 
 // Over HTTP, the way the PWA loads it: a range request must answer with the tile bytes.
@@ -138,12 +169,12 @@ if (url !== null) {
   check(
     httpTile !== null,
     "the same tile is served over HTTP range requests",
-    httpTile === null ? "fetch failed" : `${httpTile.length} bytes`,
+    httpTile === null ? "fetch failed" : `${String(httpTile.length)} bytes`,
   );
 }
 
 process.stdout.write(
-  `\n${failures === 0 ? "pmtiles-verify: PASS" : `pmtiles-verify: FAILED (${failures})`}\n`,
+  `\n${failures === 0 ? "pmtiles-verify: PASS" : `pmtiles-verify: FAILED (${String(failures)})`}\n`,
 );
 process.exitCode = failures === 0 ? 0 : 1;
 
@@ -159,10 +190,10 @@ async function fetchTile(baseUrl, tileZ, tileTx, tileTy) {
       }
       async getBytes(offset, length) {
         const response = await fetch(baseUrl, {
-          headers: { Range: `bytes=${offset}-${offset + length - 1}` },
+          headers: { Range: `bytes=${String(offset)}-${String(offset + length - 1)}` },
         });
         if (!response.ok && response.status !== 206) {
-          throw new Error(`HTTP ${response.status}`);
+          throw new Error(`HTTP ${String(response.status)}`);
         }
         return { data: await response.arrayBuffer() };
       }
@@ -172,7 +203,7 @@ async function fetchTile(baseUrl, tileZ, tileTx, tileTy) {
     await httpSource.getHeader();
     const result = await httpSource.getZxy(tileZ, tileTx, tileTy);
     if (result === undefined) return null;
-    return new Uint8Array(result.data.byteLength !== undefined ? result.data : result.data);
+    return new Uint8Array(result.data);
   } catch (error) {
     process.stdout.write(
       `      (http fetch: ${error instanceof Error ? error.message : String(error)})\n`,

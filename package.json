@@ -37,7 +37,7 @@
     "simulate": "pnpm --filter @roadhelp/worker run simulate",
     "maps:download": "bash scripts/maps/download-region.sh",
     "maps:osrm": "bash scripts/maps/build-osrm-graph.sh",
-    "maps:tiles": "bash scripts/maps/export-tile-layers.sh && node scripts/maps/build-pmtiles.mjs",
+    "maps:tiles": "bash scripts/maps/build-planetiler.sh",
     "maps:tiles:verify": "node scripts/maps/verify-pmtiles.mjs data/maps/tiles/region.pmtiles --url http://127.0.0.1:8081/tiles/region.pmtiles",
     "maps:glyphs": "bash scripts/maps/build-glyphs.sh",
     "openapi:generate": "pnpm --filter @roadhelp/api run openapi:generate",
