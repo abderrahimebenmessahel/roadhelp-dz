@@ -144,8 +144,15 @@ describe("buildConfig", () => {
       ).toThrow(/NODE_ENV=production must set DOCUMENT_STORAGE=minio/);
     });
 
-    it("accepts production with the MinIO adapter configured", () => {
-      const config = buildConfig({ ...VALID, ...MINIO_ENV, NODE_ENV: "production" });
+    it("accepts production with the MinIO adapter configured and a real app origin", () => {
+      // A production deployment must also NAME the origin its share links resolve at; the loopback
+      // default is refused there (see the CUSTOMER_APP_URL tests).
+      const config = buildConfig({
+        ...VALID,
+        ...MINIO_ENV,
+        NODE_ENV: "production",
+        CUSTOMER_APP_URL: "https://app.roadhelp.dz",
+      });
       expect(config.DOCUMENT_STORAGE).toBe("minio");
     });
   });
@@ -208,5 +215,70 @@ describe("auth configuration (ADR-0007)", () => {
     expect(() => buildConfig({ ...VALID, TOKEN_VERSION: 0 })).toThrow();
     expect(() => buildConfig({ ...VALID, OTP_MAX_ATTEMPTS: 0 })).toThrow();
     expect(() => buildConfig({ ...VALID, OTP_TTL_SECONDS: -1 })).toThrow();
+  });
+});
+
+describe("CUSTOMER_APP_URL — where a share link resolves", () => {
+  it("defaults to the dev server, so an existing .env keeps booting", () => {
+    expect(buildConfig(VALID).CUSTOMER_APP_URL).toBe("http://localhost:5173");
+  });
+
+  it("is reduced to its origin, so a stray path cannot leak into a minted link", () => {
+    const env = buildConfig({
+      ...VALID,
+      CUSTOMER_APP_URL: "https://app.roadhelp.dz/some/page?x=1#y",
+    });
+    expect(env.CUSTOMER_APP_URL).toBe("https://app.roadhelp.dz");
+  });
+
+  it("refuses a value with no scheme, which would mint a link no browser can open", () => {
+    expect(() => buildConfig({ ...VALID, CUSTOMER_APP_URL: "app.roadhelp.dz" })).toThrow(
+      /CUSTOMER_APP_URL/,
+    );
+  });
+
+  it("refuses a loopback origin in production, where it would silently mint dead links", () => {
+    expect(() =>
+      buildConfig({
+        ...VALID,
+        NODE_ENV: "production",
+        DOCUMENT_STORAGE: "minio",
+        S3_ENDPOINT: "http://minio:9000",
+        S3_REGION: "us-east-1",
+        S3_BUCKET: "documents",
+        S3_ACCESS_KEY: "key",
+        S3_SECRET_KEY: "secret",
+        CUSTOMER_APP_URL: "http://localhost:5173",
+      }),
+    ).toThrow(/CUSTOMER_APP_URL/);
+  });
+
+  it("accepts the deployed HTTPS origin in production", () => {
+    const env = buildConfig({
+      ...VALID,
+      NODE_ENV: "production",
+      DOCUMENT_STORAGE: "minio",
+      S3_ENDPOINT: "http://minio:9000",
+      S3_REGION: "us-east-1",
+      S3_BUCKET: "documents",
+      S3_ACCESS_KEY: "key",
+      S3_SECRET_KEY: "secret",
+      CUSTOMER_APP_URL: "https://app.roadhelp.dz",
+    });
+    expect(env.CUSTOMER_APP_URL).toBe("https://app.roadhelp.dz");
+  });
+});
+
+describe("TRUST_PROXY — whose X-Forwarded-For is believed", () => {
+  it("defaults to trusting NO proxy, because the compose stack exposes the API directly", () => {
+    expect(buildConfig(VALID).TRUST_PROXY).toBe(0);
+  });
+
+  it("takes the hop count an operator sets", () => {
+    expect(buildConfig({ ...VALID, TRUST_PROXY: "1" }).TRUST_PROXY).toBe(1);
+  });
+
+  it("refuses a hop count that cannot be meant", () => {
+    expect(() => buildConfig({ ...VALID, TRUST_PROXY: "-1" })).toThrow(/TRUST_PROXY/);
   });
 });

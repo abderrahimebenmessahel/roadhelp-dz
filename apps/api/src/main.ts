@@ -39,10 +39,12 @@ async function bootstrap(): Promise<void> {
   // perfectly good 404. One registration, one place, in the module.
   app.use(requestIdLogger());
 
-  // The API never trusts a proxy-supplied protocol header unless the operator set one.
-  app.set("trust proxy", 1);
-
+  // Read the configuration BEFORE the proxy policy: how many hops may be trusted is a deployment
+  // fact, and hard-coding 1 let any direct client choose its own `req.ip` with a forged
+  // X-Forwarded-For — which is the key of the public trip route's per-address budget. Defaults to 0;
+  // a deployment behind one nginx sets TRUST_PROXY=1.
   const env = readConfig(app);
+  app.set("trust proxy", env.TRUST_PROXY);
 
   // The same allowlist for HTTP and for the socket gateway (docs/SECURITY.md §3, CORS): a second copy
   // of this rule is how one surface ends up reflecting an origin the other refuses.

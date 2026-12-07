@@ -56,10 +56,25 @@ export const envSchema = z.object({
    * recipient a page of JSON with no way to follow the trip, which is the bug this replaces: the link
    * must resolve in a browser a family member waiting at home is holding.
    *
-   * Validated as a URL and with no trailing slash, because a slash there produces a double one in
-   * the minted path.
+   * Validated as an absolute URL, then reduced to its ORIGIN: a configured path, query or fragment
+   * would end up inside a share link that is appended to, and a value without a scheme (`app.roadhelp
+   * .dz`) would mint a link no browser can open. `assertCustomerAppUrl` refuses a loopback or
+   * non-HTTPS origin in production, where a defaulted value would silently mint dead links.
    */
-  CUSTOMER_APP_URL: z.string().min(1).default("http://localhost:5173"),
+  CUSTOMER_APP_URL: z
+    .string()
+    .url("CUSTOMER_APP_URL must be an absolute URL, for example https://app.roadhelp.dz")
+    .transform((value) => new URL(value).origin)
+    .default("http://localhost:5173"),
+  /**
+   * How many reverse-proxy hops in front of this API may be trusted for `X-Forwarded-For`.
+   *
+   * 0 — the default — means NONE: the compose stack publishes the API directly on loopback, and a
+   * direct client must not be able to choose its own `req.ip` by sending a forged header, because
+   * the public trip route's 60/minute budget is keyed per address. A deployment behind one nginx
+   * sets 1; a second proxy makes it 2. Express's own rule, made explicit here instead of hard-coded.
+   */
+  TRUST_PROXY: z.coerce.number().int().min(0).max(10).default(0),
   DEFAULT_LOCALE: z.enum(["ar", "fr"]).default("ar"),
   // The catalogue ships two locales; a deployment adding a third must extend this and packages/shared.
   SUPPORTED_LOCALES: z
@@ -211,6 +226,7 @@ export function buildConfig(raw: Record<string, unknown>): Env {
   // place that decides "this configuration is deployable" (the same discipline the per-field schema
   // follows).
   assertStorageConfiguration(env);
+  assertCustomerAppUrl(env);
   return {
     ...env,
     EMERGENCY_NUMBERS: env.EMERGENCY_NUMBERS,
@@ -253,3 +269,23 @@ function assertStorageConfiguration(env: Env): void {
 
 /** Parse only the emergency-number list, for a unit test that does not need a whole environment. */
 export const parseEmergencyNumbersFrom = parseEmergencyNumbers;
+
+/**
+ * A production deployment must mint share links at its real, HTTPS origin.
+ *
+ * The failure this prevents is silent: a forgotten CUSTOMER_APP_URL defaults to loopback, the share
+ * route happily mints `http://localhost:5173/trips/...`, and the customer sends their family a link
+ * that resolves on nobody's phone. Loopback and plain HTTP are refused at boot instead; development
+ * and test may use either.
+ */
+function assertCustomerAppUrl(env: Env): void {
+  if (env.NODE_ENV !== "production") return;
+  const url = new URL(env.CUSTOMER_APP_URL);
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" || loopback) {
+    throw new Error(
+      `Refusing to start: CUSTOMER_APP_URL is "${env.CUSTOMER_APP_URL}" in production. ` +
+        "Share links hand this origin to customers and the family members they forward them to; it must be the deployed app's HTTPS origin.",
+    );
+  }
+}

@@ -92,7 +92,7 @@ export class RequestsController {
     @Inject(ROUTING_PORT) private readonly routing: RoutingPort,
     @Inject(PG_POOL) private readonly pool: pg.Pool,
     @Inject("ENV")
-    private readonly env: { readonly API_PUBLIC_URL: string; readonly CUSTOMER_APP_URL: string },
+    private readonly env: { readonly CUSTOMER_APP_URL: string },
   ) {}
 
   /**
