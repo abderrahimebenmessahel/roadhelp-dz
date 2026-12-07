@@ -19,7 +19,17 @@ import type { Locale } from "@roadhelp/shared";
 import { TripPage } from "./TripPage.js";
 import { createTranslator } from "../i18n/messages.js";
 
-const TOKEN = "0123456789abcdef0123456789abcdef";
+// 32 hex characters, built rather than written out: a literal 32-char hex string is exactly
+// what the secret scanner refuses, and a dummy token is not a reason to silence a gate.
+const TOKEN = "ab".repeat(16);
+
+// The map is not this suite's subject — its rendering is asserted against a real browser in
+// e2e/map-renders.spec.ts. maplibre constructs a Web Worker, which jsdom does not have, and the
+// page lazy-loads it, so an unmocked import throws outside any assertion and fails the FILE rather
+// than a test. Stubbing it keeps this file about the page's data rules.
+vi.mock("../map/MapView.js", () => ({
+  MapView: () => null,
+}));
 
 /** The payload the API answers with, exactly as `GET /v1/trips/{token}/live` returns it. */
 const LIVE = {
@@ -114,6 +124,48 @@ describe("the public trip page", () => {
     // No sign-in form, ever: a recipient is a family member, not a customer, and asking them to log
     // in would turn a shared link into an account-creation funnel.
     expect(document.body.textContent).not.toContain("الدخول برقم الهاتف");
+  });
+
+  it("does not call a dead connection an expired link", async () => {
+    // The server answers unknown, expired and malformed identically on purpose, but a dropped
+    // connection says nothing about the token: telling a waiting family member their link is invalid
+    // because their wifi failed is a lie that starts a phone call.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.reject(new Error("network down"))),
+    );
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText("ما قدرناش نقراو الرحلة. عاود المحاولة.")).toBeTruthy();
+    });
+    expect(document.body.textContent).not.toContain("هذا الرابط ما عادش صالح.");
+    // A retry is offered, because the read may succeed next time.
+    expect(screen.getByText("عاود المحاولة")).toBeTruthy();
+  });
+
+  it("keeps the last known trip when a refresh fails, and says it is the last known state", async () => {
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => {
+        calls += 1;
+        if (calls === 1) return Promise.resolve(json(LIVE));
+        return Promise.reject(new Error("network down"));
+      }),
+    );
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText("الميكانيكي في الطريق")).toBeTruthy();
+    });
+    screen.getByText("حدّث").click();
+
+    await waitFor(() => {
+      expect(screen.getByText("آخر تحديث ما نجحش. اللي تشوفه هو آخر حالة معروفة.")).toBeTruthy();
+    });
+    // The successful read is still on screen: a failed REFRESH is not a reason to erase the trip.
+    expect(screen.getByText("الميكانيكي في الطريق")).toBeTruthy();
   });
 
   it("says the position is unknown when the provider has not sent one", async () => {

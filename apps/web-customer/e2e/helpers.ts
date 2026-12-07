@@ -86,17 +86,17 @@ export async function loginWithPhone(
 }
 
 /**
- * The one customer login the whole run uses.
+ * A customer login for ONE test.
  *
- * Module state is safe here because the config pins `fullyParallel: false` and `workers: 1`: one
- * test at a time, in one process, in file order.
+ * NOT cached across tests, deliberately. The refresh token rotates on every use (ADR-0007): the
+ * moment the first page boots it exchanges the token it was handed, and that value is dead. A second
+ * test that reused the same cached pair would present a rotated-away token and be signed out — which
+ * is the rotation working, not a flaky login. A fresh phone per test costs one OTP request, and the
+ * budgets below are cleared first because the suite shares one egress IP.
  */
-let customerToken: AuthSession | undefined;
-
 export async function login(request: APIRequestContext): Promise<AuthSession> {
-  if (customerToken !== undefined) return customerToken;
-  customerToken = await loginWithPhone(request, freshPhone());
-  return customerToken;
+  resetBudgets();
+  return loginWithPhone(request, freshPhone());
 }
 
 /**
@@ -271,7 +271,13 @@ export async function releaseStaleJobs(request: APIRequestContext, phone: string
  */
 export async function signIn(page: Page, session: AuthSession): Promise<void> {
   await page.addInitScript((value) => {
-    window.sessionStorage.setItem("roadhelp.refreshToken", value);
+    // ONLY when absent. An init script runs before EVERY navigation, and the app rotates the refresh
+    // token on boot and stores the new one: overwriting it on the next reload with the original (now
+    // consumed) token would sign the page out mid-test. Seeding the first load is the point; the
+    // app owns the key afterwards.
+    if (window.sessionStorage.getItem("roadhelp.refreshToken") === null) {
+      window.sessionStorage.setItem("roadhelp.refreshToken", value);
+    }
   }, session.refreshToken);
 }
 

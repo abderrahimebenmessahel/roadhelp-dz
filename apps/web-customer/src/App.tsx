@@ -126,17 +126,30 @@ export function App({ locale, onLocaleChange }: AppProps): ReactElement {
   const [queue, setQueue] = useState<readonly QueuedRequest[]>(() => loadQueue());
   const [rating, setRating] = useState(0);
 
-  // The queue is flushed whenever the browser says the network is back, and once on mount: an item
-  // queued on a previous visit is still there (localStorage), and this is what sends it.
+  // The queue is flushed whenever the browser says the network is back, and once a SESSION exists:
+  // an item queued on a previous visit is still there (localStorage), and this is what sends it.
+  //
+  // The session is a dependency, not a detail. On boot the tab holds only a refresh token, and the
+  // access token arrives after an async exchange; a flush that ran first sent an unauthenticated
+  // create, which the API refuses (correctly) and the queue then keeps forever. Gating on the
+  // session makes the mount flush happen when there is a token to send it with, and the `online`
+  // listener still covers the reconnect case.
   const flush = useCallback(async (): Promise<void> => {
     setQueue(await flushQueue());
   }, []);
 
   useEffect(() => {
+    // A queued request is created on the server WITH the customer's token: flushing while the session
+    // is still restoring sent an unauthenticated create, which the API rightly refused and the queue
+    // then kept forever. A late sign-in flips the status, which re-runs this effect.
+    if (session.status !== "signedIn") return;
     void flush();
-    window.addEventListener("online", () => void flush());
-    return () => window.removeEventListener("online", () => void flush());
-  }, [flush]);
+    const onOnline = (): void => {
+      void flush();
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [flush, session.status]);
 
   // The tracking subscription exists only once a request does.
   const tracking = useTracking(request?.id ?? null, {
@@ -337,7 +350,10 @@ export function App({ locale, onLocaleChange }: AppProps): ReactElement {
     return (
       <div className="app">
         <header className="app__header">
-          <h1 className="app__title">{t("app.title")}</h1>
+          {/* The BRAND is not the page's heading on this route: the trip page owns the only `h1`.
+              Two level-1 headings on one page is an accessibility defect, and Playwright's strict
+              locator refused it — which is how a duplicated heading gets found rather than shipped. */}
+          <span className="app__title">{t("app.title")}</span>
           <LanguageSwitcher locale={locale} onLocaleChange={onLocaleChange} />
         </header>
         <TripPage token={route.token} locale={locale} t={t} />

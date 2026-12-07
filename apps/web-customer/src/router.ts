@@ -35,8 +35,9 @@ export function useRoute(): Route {
   const [route, setRoute] = useState<Route>(readRoute);
 
   useEffect(() => {
-    // `popstate` is what a back button fires; `pushState` does NOT fire it, which is why the app's own
-    // navigation goes through `navigate()` below rather than changing the URL directly.
+    // `popstate` is what a back button fires. There is no in-app navigation to mirror: the flow has
+    // no URLs of its own, and the trip page's token is fixed by the link. A `pushState` helper with
+    // no caller was removed rather than left as an unused export.
     const onPop = (): void => {
       setRoute(readRoute());
     };
@@ -47,12 +48,4 @@ export function useRoute(): Route {
   }, []);
 
   return route;
-}
-
-/** Move the app without a reload, keeping the back button honest. */
-export function navigate(route: Route): void {
-  const path = route.kind === "flow" ? "/" : `/trips/${route.token}`;
-  if (window.location.pathname !== path) {
-    window.history.pushState(route, "", path);
-  }
 }

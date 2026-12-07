@@ -17,7 +17,7 @@
 
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import type { Locale } from "@roadhelp/shared";
-import { readTripLive, type TripLive } from "../api/client.js";
+import { ApiError, readTripLive, type TripLive } from "../api/client.js";
 
 /**
  * The same map the customer's flow uses, loaded on demand for the same reason (App.tsx): ~1 MB of
@@ -34,12 +34,22 @@ export interface TripPageProps {
   readonly t: (key: string, params?: Record<string, string>) => string;
 }
 
-/** What the page is doing, which decides whether a refresh button is offered. */
-type Phase = "loading" | "live" | "expired";
+/**
+ * What the page is doing.
+ *
+ * `failed` is NOT `expired`: a dead connection or a 5xx says nothing about the token, and telling a
+ * waiting family member that their link is invalid because their wifi dropped is a lie that starts a
+ * phone call. Only the API's own 404 (which covers unknown, expired AND malformed, identically on
+ * purpose) is `expired`. A failed refresh over a trip that is already on screen keeps the trip and
+ * shows a "last known state" line (`stale`).
+ */
+type Phase = "loading" | "live" | "expired" | "failed";
 
 export function TripPage({ token, locale, t }: TripPageProps): ReactElement {
   const [phase, setPhase] = useState<Phase>("loading");
   const [trip, setTrip] = useState<TripLive | null>(null);
+  /** True when the last refresh failed but a previous trip is still on screen. */
+  const [stale, setStale] = useState(false);
 
   /**
    * A counter for the latest load, so a slow response from an earlier token cannot overwrite a newer
@@ -47,22 +57,45 @@ export function TripPage({ token, locale, t }: TripPageProps): ReactElement {
    * see the first trip's provider on the second trip's page.
    */
   const latest = useRef(0);
+  /**
+   * The trip currently on screen, read through a REF by `load`.
+   *
+   * `load` must not depend on the rendered `trip`: a successful load changes it, which would change
+   * the callback, re-run the mount effect and start an endless refresh loop. The ref answers the one
+   * question the loader has ("is there something to keep showing if this read fails?") without making
+   * the callback depend on render state.
+   */
+  const shown = useRef<TripLive | null>(null);
 
   const load = useCallback(async (): Promise<void> => {
     const mine = (latest.current += 1);
-    setPhase("loading");
+    // A refresh over a visible trip keeps the trip visible while it runs: flashing the status away
+    // and back is worse than a slightly old one, and the number on screen is still the server's.
+    if (shown.current === null) setPhase("loading");
+    setStale(false);
     try {
       const next = await readTripLive(token);
       if (mine !== latest.current) return;
+      shown.current = next;
       setTrip(next);
       setPhase("live");
-    } catch {
+    } catch (cause) {
       if (mine !== latest.current) return;
-      // Unknown, expired and malformed are the SAME case here, exactly as the server answers them: a
-      // page that said "this link expired" for one and "no such link" for the other would be telling
-      // a token-walker which of their guesses landed.
-      setTrip(null);
-      setPhase("expired");
+      // ONLY the API's own not_found is an expired link. Unknown, expired and malformed tokens are
+      // the SAME case there, exactly as the server answers them: a page that said "this link
+      // expired" for one and "no such link" for the other would tell a token-walker which guess
+      // landed. Anything else — offline, a 5xx, a parse failure — is a failed READ, and it says so.
+      if (cause instanceof ApiError && cause.status === 404) {
+        shown.current = null;
+        setTrip(null);
+        setPhase("expired");
+        return;
+      }
+      if (shown.current === null) {
+        setPhase("failed");
+      } else {
+        setStale(true);
+      }
     }
   }, [token]);
 
@@ -85,8 +118,18 @@ export function TripPage({ token, locale, t }: TripPageProps): ReactElement {
         </section>
       ) : null}
 
+      {phase === "failed" ? (
+        <section className="trip__expired" role="alert">
+          <p>{t("trip.failed")}</p>
+          <button type="button" className="trip__refresh" onClick={() => void load()}>
+            {t("trip.retry")}
+          </button>
+        </section>
+      ) : null}
+
       {phase === "live" && trip !== null ? (
         <section className="trip__live">
+          {stale ? <p className="trip__noPosition">{t("trip.stale")}</p> : null}
           <p className="trip__status" aria-live="polite" data-testid="trip-status">
             {t(`status.${trip.status}`)}
           </p>
@@ -94,7 +137,11 @@ export function TripPage({ token, locale, t }: TripPageProps): ReactElement {
             <dt>{t("trip.provider")}</dt>
             <dd>{trip.providerName ?? t("trip.providerUnknown")}</dd>
             <dt>{t("trip.vehicle")}</dt>
-            <dd>{trip.providerClass === null ? "—" : t(`providerClass.${trip.providerClass}`)}</dd>
+            <dd>
+              {trip.providerClass === null
+                ? t("trip.vehicleUnknown")
+                : t(`providerClass.${trip.providerClass}`)}
+            </dd>
             <dt>{t("trip.eta")}</dt>
             <dd>
               {trip.etaSeconds === null

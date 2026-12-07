@@ -129,7 +129,14 @@ test.describe("the public trip page", () => {
     await page.goto("/trips/not-a-token");
     await expect(page.getByText("هذا الرابط ما عادش صالح.")).toBeVisible();
 
-    expect(watch.consoleErrors, `console errors: ${watch.consoleErrors.join(" | ")}`).toEqual([]);
+    // The browser itself logs "Failed to load resource: … 404" for each refused fetch, and this test
+    // ASKED for two of them. What must be absent is every OTHER error: a CSP refusal, a thrown
+    // exception, a failed asset. Filtering the expected 404s keeps that assertion honest instead of
+    // deleting it.
+    const unexpected = watch.consoleErrors.filter(
+      (line) => !line.startsWith("Failed to load resource: the server responded with a status of 404"),
+    );
+    expect(unexpected, `unexpected console errors: ${unexpected.join(" | ")}`).toEqual([]);
     expect(await cspViolations(page)).toEqual([]);
   });
 
