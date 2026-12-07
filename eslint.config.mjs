@@ -14,7 +14,6 @@ export default tseslint.config(
       "**/build/**",
       "**/coverage/**",
       "**/.expo/**",
-      "apps/mobile-provider/**",
       "openapi.yaml",
       "pnpm-lock.yaml",
       // Third-party build artifacts committed on purpose, with their licence recorded beside them:
@@ -55,7 +54,10 @@ export default tseslint.config(
       "no-console": ["error", { allow: ["warn", "error"] }],
       "object-shorthand": ["error", "always"],
       "prefer-const": "error",
-      "import-x/no-cycle": ["error", { maxDepth: Infinity }],
+      // `ignoreExternal` keeps the rule from parsing dependencies: react-native publishes Flow-typed
+      // source, and a cycle check inside node_modules is neither our cycle nor a file this repo can
+      // parse. The error it prints is about the parser, never about our code.
+      "import-x/no-cycle": ["error", { maxDepth: Infinity, ignoreExternal: true }],
       "import-x/no-default-export": "off",
     },
   },

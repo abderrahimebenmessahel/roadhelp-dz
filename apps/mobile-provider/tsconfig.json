@@ -1,0 +1,32 @@
+{
+  // The app's own program.
+  //
+  // `expo/tsconfig.base` is extended DIRECTLY rather than through
+  // `@roadhelp/config/tsconfig.react-native.json`, because the preset's `extends` is resolved
+  // relative to the PRESET's location — and the config package has no `expo` in its own
+  // node_modules, so the chain dies with TS6053 "File 'expo/tsconfig.base.json' not found". Two
+  // paths that both work would be a second thing to keep in step; this one is the one that does.
+  //
+  // The strictness below is copied from `@roadhelp/config/tsconfig.react-native.json`, which is the
+  // repo's standard (AGENTS.md §2.6: strict, noUncheckedIndexedAccess, exactOptionalPropertyTypes,
+  // verbatimModuleSyntax). The copy is deliberate and documented, not a fork: Metro's own resolver
+  // needs `moduleResolution: node`, which expo's base sets and the repo's base presets do not.
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "exactOptionalPropertyTypes": true,
+    "verbatimModuleSyntax": true,
+    "jsx": "react-jsx",
+    "noEmit": true,
+    // `session.test.ts` re-imports the module under test with `vi.resetModules()`, which vitest does
+    // through a dynamic import. Expo's base sets `moduleResolution: node`, which forbids them, so the
+    // pair is raised to what a modern bundler reads. Metro still resolves the app itself the way Expo
+    // documents; this affects only what `tsc` accepts in the test file.
+    "module": "ESNext",
+    "moduleResolution": "bundler"
+  },
+  "include": ["src", "index.js"],
+  "exclude": ["node_modules", ".expo", "dist"]
+}

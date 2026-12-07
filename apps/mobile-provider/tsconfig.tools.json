@@ -1,0 +1,13 @@
+{
+  // The config files this package runs, kept in their own program so the type-aware lint rules can
+  // parse them: they are not part of the compiled app (`tsconfig.json` excludes them), and a file
+  // outside the program is a file ESLint's project service reports as "was not found".
+  // See the `roadhelp/tooling-configs` block in the repo's eslint.config.mjs.
+  "extends": "@roadhelp/config/tsconfig.base.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"]
+  },
+  "include": ["vitest.config.ts"]
+}

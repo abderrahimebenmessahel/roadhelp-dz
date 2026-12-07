@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "RoadHelp DZ — مزوّد الخدمة",
+    "slug": "roadhelp-provider",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "roadhelp-provider",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "dz.roadhelp.provider",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "نستعملو موقعك باش نلقاو الطلبات القريبة منك ونورّي الزبون وين وصلت.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "التتبع في الخلفية يخدم فقط وقت ما تكون في خدمة: الزبون يشوف الميكانيكي يجي، والمنصة تسجّل المسار باش تحلّ أي نزاع.",
+        "UIBackgroundModes": ["location"]
+      }
+    },
+    "android": {
+      "package": "dz.roadhelp.provider",
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "التتبع في الخلفية يخدم فقط وقت ما تكون في خدمة.",
+          "locationWhenInUsePermission": "نستعملو موقعك باش نلقاو الطلبات القريبة منك.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      "expo-secure-store"
+    ]
+  }
+}
