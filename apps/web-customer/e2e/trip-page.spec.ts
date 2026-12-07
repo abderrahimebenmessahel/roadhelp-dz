@@ -134,7 +134,8 @@ test.describe("the public trip page", () => {
     // exception, a failed asset. Filtering the expected 404s keeps that assertion honest instead of
     // deleting it.
     const unexpected = watch.consoleErrors.filter(
-      (line) => !line.startsWith("Failed to load resource: the server responded with a status of 404"),
+      (line) =>
+        !line.startsWith("Failed to load resource: the server responded with a status of 404"),
     );
     expect(unexpected, `unexpected console errors: ${unexpected.join(" | ")}`).toEqual([]);
     expect(await cspViolations(page)).toEqual([]);
