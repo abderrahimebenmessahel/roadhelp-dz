@@ -29,3 +29,28 @@ policies forbid heavy production use of their free tiers.
   operational cost. It is scripted in `scripts/maps/` and documented in `compose/README.md`.
 - Tile freshness depends on extract refresh; a refresh runbook exists in Phase 7.
 - Offline map area is bounded by a region cache, not the whole country, for storage reasons.
+
+## Revision 2026-12-08 — the tiles are built by Planetiler
+
+The decision above is unchanged (MapLibre, PMTiles, self-hosted, never a public tile server). What
+changed is HOW the PMTiles are produced, because the hand-written builder was producing a map whose
+roads were fragments in a real browser while every test was green.
+
+- **Generator**: Planetiler (Apache-2.0), run in Docker, pinned by image digest
+  `ghcr.io/onthegomap/planetiler@sha256:7a3ca3…`, producing the **OpenMapTiles** schema. The style
+  now reads standard layers (`transportation`, `place`, `water`, `waterway`).
+- **Why the hand-written builder was replaced, with the measurements**: a road segment crossing a
+  tile edge was projected to `[NaN, NaN]` at the outside vertex and dropped from both tiles it
+  crossed; and the road vocabulary omitted the `*_link` ramp classes while the style named them. On
+  the old archive, 63.6 % (z12) / 73.9 % (z13) of points sampled every 500 m along the real OSRM
+  route Sétif → Bordj Bou Arreridj had a road within 4 tile pixels; on the Planetiler archive the
+  objective e2e test measures ≥ 95 % at ±6 px in a browser with `queryRenderedFeatures`.
+- **Cost**: no licence fee and no runtime service. The build downloads 48 MB of standard auxiliary
+  data once (water polygons, lake centerlines, Natural Earth) into `data/maps/sources/`, then rebuilds
+  in 43 s on this machine. Output: 57 MB, z0–z14, 13,355 tiles.
+- **Licences**: OSM data ODbL; OpenMapTiles schema CC-BY 4.0; Natural Earth public domain; water
+  polygons/lake centerlines ODbL; glyphs OFL 1.1. The map credits
+  `© OpenMapTiles © OpenStreetMap contributors`, carried in the archive metadata and the style.
+- **Operational note**: the archive and its source cache are generated artifacts and stay out of git
+  (`data/maps/*` is ignored except the fonts). A fresh checkout runs `pnpm maps:download` then
+  `pnpm maps:tiles`; full details, commands and measurements are in `docs/MAP-PIPELINE.md`.

@@ -276,6 +276,11 @@ flowchart LR
 Ports, volumes and healthchecks are in `compose/docker-compose.yml`. Nothing here requires a paid
 account or network egress beyond pulling images and the Geofabrik extract.
 
+The region's vector tiles are a BUILD artifact, not a service: Planetiler produces
+`data/maps/tiles/region.pmtiles` (OpenMapTiles schema, z0–z14), the `tileserver` nginx serves it and
+the glyph ranges from the same origin. The commands, measurements and every asset's licence are in
+`docs/MAP-PIPELINE.md`.
+
 ---
 
 ## 10. Environments
