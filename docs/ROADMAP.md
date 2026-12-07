@@ -106,6 +106,14 @@ hand-off, job state transitions, informational earnings history, staging suggest
 identically to the web path; background location is verified on a real device **or** recorded in
 `docs/KNOWN-LIMITS.md` as unverified; `code-reviewer` findings fixed.
 
+**Status 2026-12-07: implementation complete, reviewed and gated; device acceptance OUTSTANDING.** The
+app is in the workspace and its typecheck, lint and 47 unit tests run inside `pnpm verify:quick`. The
+accept/decline race is the same server route the web path uses (the guarded UPDATE, ADR-0015), and
+the provider-portal routes it calls have 10 integration tests against real PostGIS. What the roadmap
+asks for first — "runs on a real Android device or emulator" — has NOT happened: no device or
+emulator exists in this environment, and the untested native behaviours are enumerated in KL-41.
+Phase 4 is not claimed complete until that run exists.
+
 ### Phase 5 — Admin dashboard and trust & safety
 
 Verification queue with document viewer, live map, tariff management, disputes and reports,

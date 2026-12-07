@@ -300,3 +300,32 @@ These belong to the owner. The register records the absence of an answer on purp
   script set one file already covers. The generator prints the coverage table on every run, so this
   is a measurement rather than a hope. _If wrong_: a place name appears as boxes, and the coverage
   table names the range to add; the second font is a generator edit, not a redesign.
+- **A42 — `CUSTOMER_APP_URL` is the address a share link must resolve at, and it defaults to the
+  dev server.** The minted link used to be `API_PUBLIC_URL + /trips/{token}/live`, which opened JSON
+  in a browser; it is now `CUSTOMER_APP_URL + /trips/{token}`, and the PWA reads the token from its
+  own path. The variable is required-with-a-default (`http://localhost:5173`) rather than required
+  without one, so an existing `.env` keeps booting; a deployment must set it to the app's real
+  origin. _If wrong_: a production deployment ships links pointing at localhost, which the share
+  button's own SMS makes visible immediately.
+- **A43 — The provider app's token pair lives in the DEVICE KEYSTORE, and a locked keystore costs a
+  cold start, not a session.** `expo-secure-store` persists the pair (access + rotating refresh) in
+  iOS's Keychain / Android's Keystore; the app keeps the access token in memory as well, so a
+  keystore that refuses a write only loses the session at the NEXT launch. This is the opposite
+  trade-off from the PWA, deliberately: a phone has a hardware-backed store a browser does not.
+  _If wrong_: a provider is signed out after a restart, and the fix is a Keychain accessibility
+  option, not a different scheme.
+- **A44 — Everything with a decision in the provider app lives outside its components.** The offer
+  deadline, the next job step, the tracking policy, the month arithmetic, the navigation URLs and
+  the keystore use are plain TypeScript in `src/api/*`, tested with vitest in node; the screens only
+  render. That is why 44 unit tests exist while no screen is rendered (KL-42) — the separation is a
+  deliberate answer to "no device here", not an accident.
+- **A45 — `LOADING` is part of the provider's job-status vocabulary because the state machine has
+  it.** Migration 007's `request_transitions` carries ARRIVED → LOADING and LOADING → DONE, and a tow
+  truck needs a word for "the car is aboard"; the HTTP route's enum had omitted it. Adding it to the
+  route (and to the api-client type and the openapi schema) makes the route's vocabulary match the
+  machine it claims to mirror. _If wrong_: a client sends LOADING and the database's trigger refuses
+  the UPDATE — the failure is loud, which is the design.
+- **A46 — The provider app's default API address is `http://10.0.2.2:4000/v1`, the Android
+  emulator's alias for the host's localhost.** It is overridable with `EXPO_PUBLIC_API_URL` and it
+  is UNTESTED on a device (KL-41): no emulator or phone exists here, so the default is reasoned from
+  the emulator's documented network layout rather than observed.
