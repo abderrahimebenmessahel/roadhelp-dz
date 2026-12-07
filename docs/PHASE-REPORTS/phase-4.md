@@ -318,6 +318,10 @@ beyond the stated residuals.
 
 This is the section the phase exists to make honest.
 
+- **The shell the gate ran in.** `pnpm verify:full` was run from Git Bash in this harness, not from
+  PowerShell; the same script runs in both, and the exit code above is from that run. The owner's
+  PowerShell environment is the one the constitution names (A29), and this line exists so the
+  difference is recorded rather than glossed.
 - **The app on a device.** No phone, no emulator, no Metro client. `expo start` has nothing to talk
   to. So: background location behaviour, the runtime permission prompts, the accuracy the OS actually
   delivers, push (not built), and whether a device resolves `google.navigation:` / `geo:` are all
