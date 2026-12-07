@@ -29,6 +29,7 @@ import {
   signOut,
   verifyCode,
 } from "./session.js";
+import { readTripLive } from "./client.js";
 
 /** A minted pair, exactly as `POST /auth/otp/verify` answers. */
 function tokens(overrides: { accessToken?: string; refreshToken?: string } = {}) {
@@ -70,35 +71,75 @@ function jsonResponse(body: unknown, ok = true, status = 200): Response {
   } as unknown as Response;
 }
 
+/**
+ * A Web Storage implementation the suite OWNS.
+ *
+ * The tests assert what is and is not written to each store, so the store cannot be whatever the
+ * runner happens to provide: under Node 26's jsdom environment `window.localStorage` is absent (the
+ * Node global exposes `sessionStorage` but not `localStorage`), which turned every assertion here
+ * into "the property is undefined". Installing a known implementation makes the assertions mean what
+ * they say — the app writes to THIS object, or it does not.
+ */
+function memoryStorage(): Storage {
+  const values = new Map<string, string>();
+  return {
+    get length(): number {
+      return values.size;
+    },
+    clear: () => {
+      values.clear();
+    },
+    getItem: (key: string) => values.get(key) ?? null,
+    key: (index: number) => [...values.keys()][index] ?? null,
+    removeItem: (key: string) => {
+      values.delete(key);
+    },
+    setItem: (key: string, value: string) => {
+      values.set(key, value);
+    },
+  };
+}
+
+let local: Storage;
+let session: Storage;
+
+/** Point `window` — whatever it is — at the two stores the app is about to use. */
+function installStores(): void {
+  local = memoryStorage();
+  session = memoryStorage();
+  vi.stubGlobal("localStorage", local);
+  vi.stubGlobal("sessionStorage", session);
+  Object.defineProperty(window, "localStorage", { value: local, configurable: true });
+  Object.defineProperty(window, "sessionStorage", { value: session, configurable: true });
+}
+
 beforeEach(() => {
-  window.sessionStorage.clear();
-  window.localStorage.clear();
+  installStores();
   lastRequest = null;
 });
 
 afterEach(() => {
-  vi.unstubAllGlobals();
   // The store is module state: a sign-out between tests is what keeps one suite's session from
   // leaking into the next one's assertion.
   void signOut();
-  window.sessionStorage.clear();
-  window.localStorage.clear();
+  vi.unstubAllGlobals();
 });
 
 describe("the session store", () => {
   it("keeps the access token in memory and writes it NOWHERE", async () => {
-    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    const writeLocal = vi.spyOn(local, "setItem");
+    const writeSession = vi.spyOn(session, "setItem");
     stubFetch(() => jsonResponse(tokens()));
 
     await verifyCode("+213555000000", "123456");
 
     expect(accessToken()).toBe("access-1");
-    // Every key the store could write, named: a regression that added one fails here.
-    for (const call of setItem.mock.calls) {
-      expect(["roadhelp.refreshToken"]).toContain(call[0]);
-    }
-    expect(setItem).toHaveBeenCalledTimes(1);
-    expect(setItem).toHaveBeenCalledWith("roadhelp.refreshToken", "refresh-1");
+    // The access token is written to NO storage at all: a regression that started persisting it
+    // fails on the first assertion, whichever store it chose.
+    expect(writeLocal).not.toHaveBeenCalled();
+    // The one write there is, is the REFRESH token, to the tab-scoped store.
+    expect(writeSession).toHaveBeenCalledTimes(1);
+    expect(writeSession).toHaveBeenCalledWith("roadhelp.refreshToken", "refresh-1");
   });
 
   it("keeps the refresh token in sessionStorage, never in localStorage", async () => {
@@ -178,7 +219,15 @@ describe("the session store", () => {
     // Now a real sign-in, and the same helper carries the session's token.
     stubFetch(() => jsonResponse(tokens()));
     await verifyCode("+213555000000", "123456");
+
+    // A SIGNED-IN tab must still send nothing on the public route. This calls the SAME function the
+    // trip page calls (`readTripLive`), not the authenticated wrapper: the likely regression is a
+    // page that starts going through `apiRequest` for convenience and quietly attaches the customer's
+    // bearer token to a link's read.
     stubFetch(() => jsonResponse({ status: "SEARCHING" }));
+    await readTripLive("a".repeat(32));
+    expect(lastRequest?.headers.has("authorization")).toBe(false);
+
     await apiRequest("/requests");
     expect(lastRequest?.headers.get("authorization")).toBe("Bearer access-1");
   });
@@ -237,13 +286,31 @@ describe("the session store", () => {
     expect(await requestCode("+213555000000")).toBe(false);
   });
 
-  it("tells the caller to refresh a token that is about to expire", async () => {
-    stubFetch(() => jsonResponse(tokens()));
-    await verifyCode("+213555000000", "123456");
+  it("tells the caller to refresh a token that is about to expire, not one that is still valid", async () => {
+    // The clock is pinned so the assertion can FAIL: a needsRefresh() that always answered false
+    // would pass the "fresh token" half alone, and a token that is never refreshed is a request that
+    // fails an hour in. The 15-second grace is the app's own (session.ts): a token that expires in
+    // one second is not a valid token.
+    vi.useFakeTimers();
+    try {
+      const start = new Date("2026-12-07T10:00:00Z");
+      vi.setSystemTime(start);
+      stubFetch(() => jsonResponse(tokens()));
+      await verifyCode("+213555000000", "123456");
 
-    // 15 minutes with 15 seconds of grace: a token that expires in one second is not a valid token.
-    expect(needsRefresh()).toBe(false);
-    await signOut();
+      expect(needsRefresh()).toBe(false);
+
+      // Ten minutes in: still valid, still no refresh.
+      vi.setSystemTime(new Date(start.getTime() + 10 * 60 * 1000));
+      expect(needsRefresh()).toBe(false);
+
+      // 14m50s in — inside the 15-second grace window, so the token is ALREADY treated as stale.
+      vi.setSystemTime(new Date(start.getTime() + 890 * 1000));
+      expect(needsRefresh()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      await signOut();
+    }
   });
 
   it("signs out through the API, then drops the local session even if the call fails", async () => {

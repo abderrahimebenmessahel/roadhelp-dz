@@ -56,6 +56,15 @@ const REFRESH_KEY = "roadhelp.refreshToken";
  */
 let session: Session | null = null;
 
+/**
+ * Bumped by every sign-out, captured by every refresh.
+ *
+ * A refresh can be in flight when the driver signs out; its answer arrives after the local session is
+ * gone. Without this counter the late response would write the new refresh token back and announce a
+ * session on a browser the driver had just signed out of (the Phase 4 security audit's F4).
+ */
+let generation = 0;
+
 /** The listeners React subscribes to, so a sign-in or a forced sign-out re-renders the app. */
 const listeners = new Set<(session: Session | null) => void>();
 
@@ -203,6 +212,7 @@ export async function refreshSession(): Promise<Session | null> {
   const token = session?.refreshToken ?? readRefreshToken();
   if (token === null) return null;
 
+  const startedAt = generation;
   refreshing = (async () => {
     try {
       const response = await postJson("/auth/refresh", { refreshToken: token });
@@ -213,10 +223,14 @@ export async function refreshSession(): Promise<Session | null> {
         return null;
       }
       const next = toSession((await response.json()) as Parameters<typeof toSession>[0]);
+      // The driver signed out while this was in flight: the rotated pair must NOT be written back.
+      if (generation !== startedAt) return null;
       writeRefreshToken(next.refreshToken);
       announce(next);
       return next;
     } catch {
+      // A transport failure is the network, not a refusal: the session survives and the next call
+      // retries, because signing a driver out for a dead cell tower is not fail-closed, it is broken.
       return null;
     } finally {
       refreshing = null;
@@ -245,6 +259,7 @@ export function restoreSession(): Promise<Session | null> {
 
 /** Drop the session locally, without the network call. */
 function signOutLocally(): void {
+  generation += 1;
   clearRefreshToken();
   announce(null);
 }
@@ -261,11 +276,17 @@ export async function signOut(): Promise<void> {
   const token = session?.refreshToken ?? readRefreshToken();
   signOutLocally();
   if (token === null) return;
-  try {
-    await postJson("/auth/logout", { refreshToken: token });
-  } catch {
-    // The revocation is server-side and will be retried by the token's own expiry; a failed call
-    // must still leave this tab signed out.
+  // One retry, and the comment says exactly what it is: a revocation that never reaches the server
+  // leaves the family alive until its own TTL, so a single failure on a flaky connection must not
+  // be the whole attempt. There is no queue beyond this tab — a second failure is recorded as such.
+  for (const attempt of [1, 2] as const) {
+    try {
+      const response = await postJson("/auth/logout", { refreshToken: token });
+      if (response.ok) return;
+    } catch {
+      // fall through to the retry
+    }
+    if (attempt === 1) await new Promise((resolve) => setTimeout(resolve, 1_500));
   }
 }
 

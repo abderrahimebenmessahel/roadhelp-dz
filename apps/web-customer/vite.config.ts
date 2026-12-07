@@ -125,6 +125,12 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    /**
+     * A REAL origin, not jsdom's default opaque one. `localStorage` exists only on a non-opaque
+     * origin — on `about:blank` jsdom throws on the getter, and the session tests assert what is and
+     * is not written there. The app is served at 5173, so the tests run at 5173.
+     */
+    environmentOptions: { jsdom: { url: "http://localhost:5173/" } },
     globals: false,
     // Unit tests only. The `e2e/` directory holds Playwright specs, whose `test.beforeAll` and
     // `test.describe` come from @playwright/test and throw when vitest loads them — "Playwright
