@@ -21,7 +21,7 @@
  * counts colours but ignores the console would have been green.
  */
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { login, signIn } from "./helpers.js";
 
 /** What the browser did during the flow. */
@@ -30,6 +30,14 @@ interface BrowserWatch {
   readonly cspViolations: string[];
   readonly tileUrls: string[];
   readonly tileStatuses: number[];
+  /**
+   * Every /tiles/ range response and its byte length, asynchronously.
+   *
+   * The PMTiles protocol does not fetch one URL per tile: it fetches BYTE RANGES of the archive, and
+   * a range that answers 206 with zero bytes is a "successful" request that carries no tile. The
+   * objective's "none is empty" is this field.
+   */
+  readonly tileResponses: { url: string; status: number; bytes: number }[];
   readonly glyphUrls: string[];
   readonly glyphStatuses: number[];
 }
@@ -47,6 +55,7 @@ async function watchBrowser(page: Page): Promise<BrowserWatch> {
     cspViolations: string[];
     tileUrls: string[];
     tileStatuses: number[];
+    tileResponses: { url: string; status: number; bytes: number }[];
     glyphUrls: string[];
     glyphStatuses: number[];
   } = {
@@ -54,6 +63,7 @@ async function watchBrowser(page: Page): Promise<BrowserWatch> {
     cspViolations: [],
     tileUrls: [],
     tileStatuses: [],
+    tileResponses: [],
     glyphUrls: [],
     glyphStatuses: [],
   };
@@ -76,6 +86,15 @@ async function watchBrowser(page: Page): Promise<BrowserWatch> {
     }
     watch.tileUrls.push(url);
     watch.tileStatuses.push(response.status());
+    const status = response.status();
+    void response
+      .body()
+      .then((body) => {
+        watch.tileResponses.push({ url, status, bytes: body.length });
+      })
+      .catch(() => {
+        watch.tileResponses.push({ url, status, bytes: -1 });
+      });
   });
 
   await page.addInitScript(() => {
@@ -142,6 +161,189 @@ async function distinctCanvasColours(page: Page): Promise<number> {
       );
     }
     return colours.size;
+  }, base64);
+}
+
+/** A point on the route, lng/lat. */
+interface RouteSample {
+  readonly lng: number;
+  readonly lat: number;
+}
+
+/** The real OSRM route Setif -> Bordj Bou Arreridj, from the stack's own routing engine. */
+async function osrmRouteCoordinates(request: APIRequestContext): Promise<readonly RouteSample[]> {
+  const response = await request.get(
+    "http://127.0.0.1:5000/route/v1/driving/5.4137,36.1911;5.0567,36.0731" +
+      "?geometries=geojson&overview=full&alternatives=false",
+  );
+  expect(response.ok(), `OSRM answered ${String(response.status())}`).toBe(true);
+  const body = (await response.json()) as {
+    routes?: { geometry?: { coordinates?: [number, number][] } }[];
+  };
+  const coordinates = body.routes?.[0]?.geometry?.coordinates ?? [];
+  expect(coordinates.length, "the OSRM route has no geometry").toBeGreaterThan(100);
+  const samples: RouteSample[] = [];
+  for (const [lng, lat] of coordinates) samples.push({ lng, lat });
+  return samples;
+}
+
+/** The same points, one every ~500 m along the polyline. */
+function sampleEvery500m(coordinates: readonly RouteSample[]): readonly RouteSample[] {
+  const R = 6371000;
+  const distance = (a: RouteSample, b: RouteSample): number => {
+    const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+    const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+    const lat1 = (a.lat * Math.PI) / 180;
+    const lat2 = (b.lat * Math.PI) / 180;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  };
+  const samples: RouteSample[] = [];
+  const first = coordinates[0];
+  if (first === undefined) return [];
+  samples.push(first);
+  let carry = 0;
+  for (let index = 1; index < coordinates.length; index += 1) {
+    const from = coordinates[index - 1];
+    const to = coordinates[index];
+    if (from === undefined || to === undefined) continue;
+    const length = distance(from, to);
+    if (length === 0) continue;
+    let travelled = 500 - carry;
+    while (travelled <= length) {
+      const t = travelled / length;
+      samples.push({
+        lng: from.lng + (to.lng - from.lng) * t,
+        lat: from.lat + (to.lat - from.lat) * t,
+      });
+      travelled += 500;
+    }
+    carry = length - (travelled - 500);
+  }
+  return samples;
+}
+
+interface CoverageResult {
+  readonly covered: number;
+  readonly total: number;
+  readonly misses: { lng: number; lat: number }[];
+}
+
+/**
+ * Ask the MAP, at z12 and z13, whether a road is rendered under each sampled point.
+ *
+ * This is the assertion the grey-map and fragmented-road bugs both needed and did not have: a
+ * canvas with pixels can still be a map with holes. `queryRenderedFeatures` answers about the
+ * rendered road layers at a screen rectangle, so a +/-6 px box is "a road within a few pixels" and
+ * a road that a tile builder dropped (a ramp class missing from its vocabulary, or a segment
+ * dropped because it crossed a tile edge) answers NO here even though the pixels elsewhere are
+ * colourful.
+ *
+ * The map is jumped to each sample, not fitted to the route: at z12 the 44 km route is far wider
+ * than any viewport, and a pixel is only meaningful at the scale it was queried at.
+ */
+async function measureRouteCoverage(
+  page: Page,
+  samples: readonly RouteSample[],
+): Promise<Record<"12" | "13", CoverageResult>> {
+  return page.evaluate(
+    async ({ points, tolerance }) => {
+      const map = (
+        window as {
+          __roadhelpMap?: {
+            jumpTo: (options: { center: [number, number]; zoom: number }) => void;
+            once: (event: string, listener: () => void) => void;
+            off: (event: string, listener: () => void) => void;
+            project: (lngLat: [number, number]) => { x: number; y: number };
+            queryRenderedFeatures: (
+              box: [[number, number], [number, number]],
+              options: { layers: string[] },
+            ) => unknown[];
+            areTilesLoaded: () => boolean;
+          };
+        }
+      ).__roadhelpMap;
+      if (map === undefined) throw new Error("the map handle is missing");
+
+      const nextFrame = (): Promise<void> =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => {
+            resolve();
+          });
+        });
+      const idle = (): Promise<void> =>
+        new Promise((resolve) => {
+          let settled = false;
+          const done = (): void => {
+            if (settled) return;
+            settled = true;
+            map.off("idle", done);
+            resolve();
+          };
+          map.once("idle", done);
+          setTimeout(done, 4000);
+        });
+
+      const result: Record<string, { covered: number; total: number; misses: unknown[] }> = {};
+      for (const zoom of [12, 13] as const) {
+        let covered = 0;
+        const misses: { lng: number; lat: number }[] = [];
+        for (const point of points) {
+          map.jumpTo({ center: [point.lng, point.lat], zoom });
+          if (!map.areTilesLoaded()) await idle();
+          await nextFrame();
+          const screen = map.project([point.lng, point.lat]);
+          const hits = map.queryRenderedFeatures(
+            [
+              [screen.x - tolerance, screen.y - tolerance],
+              [screen.x + tolerance, screen.y + tolerance],
+            ],
+            { layers: ["roads-minor", "roads-major"] },
+          );
+          if (hits.length > 0) covered += 1;
+          else misses.push(point);
+        }
+        result[String(zoom)] = { covered, total: points.length, misses };
+      }
+      return result as Record<"12" | "13", CoverageResult>;
+    },
+    { points: samples, tolerance: 6 },
+  );
+}
+
+/**
+ * How many pixels of the screenshot are the major-road colour (#f5b942).
+ *
+ * The canvas is captured by Playwright (a real WebGL presentation, because MapLibre sets
+ * `preserveDrawingBuffer: false`) and decoded back inside the page, so no Node image dependency is
+ * added. The tolerance covers antialiasing; the background (#e8e2d9) and the white minor roads are
+ * far from this colour, so a count above zero means the YELLOW road actually painted.
+ */
+async function countMajorRoadPixels(page: Page): Promise<number> {
+  const shot = await page.locator(".map canvas").screenshot();
+  const base64 = shot.toString("base64");
+  return page.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d");
+    if (context === null) return 0;
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    let count = 0;
+    for (let index = 0; index < pixels.length; index += 4) {
+      const r = pixels[index];
+      const g = pixels[index + 1];
+      const b = pixels[index + 2];
+      if (r === undefined || g === undefined || b === undefined) continue;
+      if (Math.abs(r - 245) <= 28 && Math.abs(g - 185) <= 28 && Math.abs(b - 66) <= 32) {
+        count += 1;
+      }
+    }
+    return count;
   }, base64);
 }
 
@@ -216,6 +418,90 @@ for (const locale of ["ar", "fr"] as const) {
 
       // The map is not showing an error instead of itself: a constructor failure renders the
       // "unavailable" explanation, which would pass a screenshot check and is exactly the grey box.
+      await expect(page.locator(".map--unavailable")).toHaveCount(0);
+    });
+
+    test("the main road is CONTINUOUS along the real Setif -> Bordj Bou Arreridj route", async ({
+      page,
+      request,
+    }) => {
+      // The assertion the fragmented-road bug needed: "the canvas has pixels" was true while roads
+      // were missing at every tile edge and every motorway ramp. A road is now asked for, pixel by
+      // pixel, at the two zooms a navigating driver uses.
+      test.setTimeout(240_000);
+      const watch = await watchBrowser(page);
+      const token = await login(request);
+      await signIn(page, token);
+
+      // The handle the suite uses to call the map's own query API; absent for ordinary visitors.
+      await page.addInitScript(() => {
+        (window as { __ROADHELP_MAP_E2E__?: boolean }).__ROADHELP_MAP_E2E__ = true;
+      });
+      await openLocationStep(page, locale);
+      await page.waitForFunction(() =>
+        Boolean((window as { __roadhelpMap?: unknown }).__roadhelpMap),
+      );
+
+      const route = await osrmRouteCoordinates(request);
+      const samples = sampleEvery500m(route);
+      expect(samples.length, "the route produced no 500 m samples").toBeGreaterThan(50);
+
+      // (a) a rendered road within +/-6 px of every sample, at z12 and z13, for at least 95%.
+      const coverage = await measureRouteCoverage(page, samples);
+      for (const zoom of ["12", "13"] as const) {
+        const measured = coverage[zoom];
+        expect(measured.total).toBe(samples.length);
+        const ratio = measured.covered / measured.total;
+        expect(
+          ratio,
+          `z${zoom}: ${String(measured.covered)}/${String(measured.total)} sampled points have a road; ` +
+            `first misses: ${JSON.stringify(measured.misses.slice(0, 5))}`,
+        ).toBeGreaterThanOrEqual(0.95);
+      }
+
+      // (b) every range request the panning caused answered 200/206 with BYTES. A 206 with an empty
+      // body is a "successful" request that carries no tile, which is what this rules out. Responses
+      // whose body was cut by the next jump (`bytes === -1`) are aborts, not empty tiles.
+      const completed = watch.tileResponses.filter((response) => response.bytes >= 0);
+      expect(completed.length, "panning along the route fetched no tiles").toBeGreaterThan(10);
+      for (const response of completed) {
+        expect([200, 206], `${response.url} answered ${String(response.status)}`).toContain(
+          response.status,
+        );
+        expect(
+          response.bytes,
+          `${response.url} answered ${String(response.status)} with an empty body`,
+        ).toBeGreaterThan(0);
+      }
+
+      // (c) the major-road colour actually painted, at the middle of the route (the A2).
+      const middle = samples[Math.floor(samples.length / 2)];
+      if (middle === undefined) throw new Error("the route has no midpoint sample");
+      await page.evaluate(
+        ({ lng, lat }) => {
+          const map = (
+            window as {
+              __roadhelpMap?: {
+                jumpTo: (options: { center: [number, number]; zoom: number }) => void;
+              };
+            }
+          ).__roadhelpMap;
+          if (map === undefined) throw new Error("the map handle is missing");
+          map.jumpTo({ center: [lng, lat], zoom: 13 });
+        },
+        { lng: middle.lng, lat: middle.lat },
+      );
+      // Let the tile for the new centre arrive and the frame present it.
+      await page.waitForTimeout(2500);
+      const yellow = await countMajorRoadPixels(page);
+      expect(yellow, "no major-road pixels were painted at the route midpoint").toBeGreaterThan(
+        100,
+      );
+
+      // (d) nothing was refused, and nothing threw, the assertions that make the rest durable.
+      const violations = await cspViolations(page);
+      expect(violations, "the CSP refused something during the route sweep").toEqual([]);
+      expect(watch.consoleErrors, "the browser logged an error during the route sweep").toEqual([]);
       await expect(page.locator(".map--unavailable")).toHaveCount(0);
     });
   });
