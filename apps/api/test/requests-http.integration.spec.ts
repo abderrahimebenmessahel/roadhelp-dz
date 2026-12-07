@@ -531,11 +531,10 @@ describe("the request routes against a real database", () => {
         .as(stack.customerId, "CUSTOMER")
         .post(`/v1/requests/${id}/share`)
         .send();
-      expect(minted.status).toBe(200);
+      // 201: the call MINTED a share token, and the contract says so (openapi.yaml, shareRequest).
+      expect(minted.status).toBe(201);
       const url = bodyOf<{ url?: string }>(minted).url ?? "";
-      expect(url).toBe(
-        `http://localhost:5173/trips/${url.split("/").filter(Boolean).at(-1) ?? ""}`,
-      );
+      expect(url.startsWith("http://localhost:5173/trips/")).toBe(true);
       expect(url.endsWith("/live")).toBe(false);
 
       const stored = await stack.db.client.query<{ token: string; expires_at: Date }>(
@@ -544,6 +543,9 @@ describe("the request routes against a real database", () => {
       );
       const token = stored.rows[0]?.token ?? "";
       expect(token).toMatch(/^[0-9a-f]{32}$/);
+      // The URL carries exactly the token the row holds: the recipient's link and the route's key
+      // are the same value, so a working page is not a coincidence of two generators agreeing.
+      expect(url).toBe(`http://localhost:5173/trips/${token}`);
       // Four hours, not "some time later": a token that outlived the trip would be a permanent leak.
       const hours = (stored.rows[0]?.expires_at.getTime() ?? 0) - Date.now();
       expect(hours).toBeGreaterThan(3.5 * 60 * 60 * 1000);
@@ -555,7 +557,7 @@ describe("the request routes against a real database", () => {
         .as(stack.customerId, "CUSTOMER")
         .post(`/v1/requests/${id}/share`)
         .send();
-      expect(again.status).toBe(200);
+      expect(again.status).toBe(201);
       const rows = await stack.db.client.query<{ count: string }>(
         "SELECT count(*) FROM trip_share_tokens WHERE request_id = $1",
         [id],

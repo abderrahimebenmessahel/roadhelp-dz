@@ -21,6 +21,7 @@ import { Global, Module, type Type } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
+import type { RoutingPort } from "@roadhelp/dispatch";
 import { RedisContainer, type StartedRedisContainer } from "@testcontainers/redis";
 import { ProviderPortalModule } from "../src/provider-portal/provider-portal.module.js";
 import { TripsModule } from "../src/trips/trips.module.js";
@@ -128,7 +129,20 @@ const PATH_TO_STATUS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
- * One request, with the ACCEPTED offer that says which class served it.
+ * The routing engine these tests inject, in place of a live OSRM.
+ *
+ * The rule is that the ETA comes from the routing PORT, not that this machine runs a routing server.
+ * A fixed duration makes the number assertable and keeps the suite green with nothing but Docker.
+ */
+const ROUTE_SECONDS = 420;
+
+function fakeRouting(): RoutingPort {
+  return {
+    route: () => Promise.resolve({ distanceMeters: 1000, durationSeconds: ROUTE_SECONDS }),
+  } as unknown as RoutingPort;
+}
+
+/** One request, with the ACCEPTED offer that says which class served it.
  *
  * The row is created DRAFT and then WALKED through the legal transitions, because migration 007's
  * trigger refuses an INSERT that is not DRAFT and an UPDATE that is not a legal step — so a fixture
@@ -243,9 +257,8 @@ async function startStack(): Promise<Stack> {
   const env: Env = buildConfig({
     NODE_ENV: "test",
     API_PUBLIC_URL: "http://localhost:4000",
-    // The real routing engine, the same one the customer's map uses: the ETA on a shared link must
-    // come from it. The local graph is a thin fixture, so no duration is asserted here — only that
-    // the number is produced (and that none is produced when there is no position).
+    // The routing adapter is REPLACED below (`routing:`), so this URL is never dialled: an
+    // integration suite that needed a live OSRM would be red on a machine where only Docker runs.
     OSRM_BASE_URL: "http://localhost:5000",
     EMERGENCY_NUMBERS: "الحماية المدنية|Protection Civile|14",
     SEED_BASE_FARE_MINOR: 120000,
@@ -270,6 +283,7 @@ async function startStack(): Promise<Stack> {
     moduleClass: PortalUnderTest,
     connectionString: db.connectionString,
     env,
+    routing: fakeRouting(),
     extraModules: [globalProviders(env, pool)],
   });
 
@@ -329,6 +343,26 @@ describe("the provider portal against a real database", () => {
         totalMinor: 99000,
         completedAt: "2026-10-15T09:00:00Z",
       });
+      // ANOTHER provider, same customer, same month, same class: the total is the CALLER's own, so
+      // this row must not appear in it. The scope is read from the caller's provider row, not from
+      // anything the request carries — a customer cannot ask for someone else's earnings, and a
+      // provider's own completed job is the only thing that counts.
+      const otherUserId = await insertUser(stack.db.client, "PROVIDER", "00004444");
+      const otherProviderId = randomUUID();
+      await stack.db.client.query(
+        `INSERT INTO providers (id, user_id, provider_class, legal_name, status, accepted_terms_at)
+         VALUES ($1, $2, 'TOW_TRUCK', 'Remorquage Béjaïa', 'VERIFIED', now())`,
+        [otherProviderId, otherUserId],
+      );
+      await insertDispatchedRequest(stack.db.client, {
+        customerId: stack.fixture.customerId,
+        providerId: otherProviderId,
+        lat: 36.753291,
+        lng: 3.058741,
+        status: "DONE",
+        totalMinor: 50000,
+        completedAt: new Date().toISOString(),
+      });
 
       const response = await stack.app
         .as(stack.fixture.providerUserId, "PROVIDER")
@@ -347,6 +381,7 @@ describe("the provider portal against a real database", () => {
       expect(body.jobCount).toBe(2);
       expect(body.totalMinor).toBe(7500);
       expect(body.currency).toBe("DZD");
+      expect(body.items).toHaveLength(2);
       expect(body.items?.every((item) => item.currency === "DZD")).toBe(true);
       // The half-open window: 1 December's first hour belongs to December, and October's job is not
       // November's money.
@@ -555,7 +590,8 @@ describe("the provider portal against a real database", () => {
       expect(pickup).toEqual({ lat: 36.753, lng: 3.059 });
       expect(position).not.toBeNull();
       expect(String(position?.lat).split(".")[1]?.length ?? 0).toBeLessThanOrEqual(3);
-      expect(typeof body["etaSeconds"]).toBe("number");
+      // From the routing PORT, not invented here: the fake answers a known duration.
+      expect(body["etaSeconds"]).toBe(ROUTE_SECONDS);
 
       // And the six forbidden names, asserted on the body that actually came back: the phone number,
       // the customer's identity, the price, the exact address, the request id and the provider id.

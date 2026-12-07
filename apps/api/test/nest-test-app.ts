@@ -15,6 +15,7 @@
 import type { INestApplication, Type } from "@nestjs/common";
 import { Test, type TestingModuleBuilder } from "@nestjs/testing";
 import request from "supertest";
+import type { RoutingPort } from "@roadhelp/dispatch";
 import { ProblemDetailsFilter } from "../src/common/problem-details.filter.js";
 import { createDatabase, DATABASE } from "../src/db/database.js";
 import { buildConfig } from "../src/config/env.schema.js";
@@ -22,6 +23,7 @@ import type { Env } from "../src/config/env.schema.js";
 import { ENV_TOKEN } from "../src/app.tokens.js";
 import { DOCUMENT_STORAGE } from "../src/providers/document-storage.js";
 import { DISPATCH_QUEUE } from "../src/dispatch/tokens.js";
+import { ROUTING_PORT } from "../src/routing/tokens.js";
 import type { DocumentStorage } from "../src/providers/document-storage.js";
 
 export interface TestAppOptions {
@@ -33,6 +35,14 @@ export interface TestAppOptions {
   readonly env?: Env;
   /** A storage adapter the test wants to inspect (overrides the module's own provider). */
   readonly storage?: DocumentStorage;
+  /**
+   * A routing engine the test controls (overrides the OSRM adapter).
+   *
+   * An integration suite must not need a live OSRM to be green: the route's contract is "the ETA comes
+   * from the routing port", not "the host happens to be running a routing server". A fake makes the
+   * number assertable AND makes the suite runnable with nothing but Docker.
+   */
+  readonly routing?: RoutingPort;
   /**
    * Extra modules to import ALONGSIDE the module under test.
    *
@@ -111,6 +121,10 @@ export async function createApiTestApp(options: TestAppOptions): Promise<TestApp
 
   if (options.storage !== undefined) {
     builder = builder.overrideProvider(DOCUMENT_STORAGE).useValue(options.storage);
+  }
+
+  if (options.routing !== undefined) {
+    builder = builder.overrideProvider(ROUTING_PORT).useValue(options.routing);
   }
 
   const moduleRef = await builder.compile();
