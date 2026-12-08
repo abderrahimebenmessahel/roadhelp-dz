@@ -25,6 +25,7 @@ import * as Location from "expo-location";
 import type { GeoPoint, ProviderLocation, StoredProviderLocation } from "@roadhelp/api-client";
 import { apiRequest } from "../api/session";
 import { mayAttempt, policyFor, roundTo, trackingMode, type TrackingMode } from "../api/location";
+import { startBackgroundTracking, stopBackgroundTracking } from "./background";
 
 /**
  * The location API, injected so the tests can drive it without a device.
@@ -49,6 +50,10 @@ export interface LocationAdapter {
   getLastKnownPositionAsync(): Promise<{
     coords: { latitude: number; longitude: number; accuracy: number | null };
   } | null>;
+  /** Start the foreground service; false when this runtime has no background location. */
+  startBackgroundTracking(): Promise<boolean>;
+  /** Stop the service; a no-op when it is not running. */
+  stopBackgroundTracking(): Promise<void>;
 }
 
 const device: LocationAdapter = {
@@ -63,6 +68,8 @@ const device: LocationAdapter = {
     Location.getLastKnownPositionAsync() as unknown as ReturnType<
       LocationAdapter["getLastKnownPositionAsync"]
     >,
+  startBackgroundTracking: () => startBackgroundTracking(),
+  stopBackgroundTracking: () => stopBackgroundTracking(),
 };
 
 export interface UseTrackingOptions {
@@ -99,9 +106,13 @@ export function useTracking(options: UseTrackingOptions): TrackingState {
     setDenied(false);
 
     // The policy is null when the provider should not be tracked at all, and that is the one case
-    // where the subscription must not exist — not "exist and be ignored".
+    // where the subscription must not exist — not "exist and be ignored". The service is stopped too:
+    // a provider who went offline must not leave the OS notification (and the collection) behind.
     const policy = policyFor(next);
-    if (policy === null) return;
+    if (policy === null) {
+      void adapter.stopBackgroundTracking();
+      return;
+    }
 
     let subscription: { remove(): void } | null = null;
     // Read through a function rather than a bare `let`: the compiler narrows a `let` initialised to
@@ -121,10 +132,28 @@ export function useTracking(options: UseTrackingOptions): TrackingState {
       // The BACKGROUND permission is asked for only while a job is held: a customer watching a truck
       // arrive is the one case where the platform needs to keep hearing about it, and asking for a
       // background trail from an idle provider is a permission nobody would grant if it were explained.
+      let backgroundRunning = false;
       if (next === "active") {
         const background = await adapter.requestBackgroundPermissionsAsync();
         if (!background.granted) setDenied(true);
+        else if (!isCancelled()) backgroundRunning = await adapter.startBackgroundTracking();
+        // False means this runtime has no background service (Expo Go) or the OS refused to start
+        // it. To the provider that is the same fact as a refused permission: the customer cannot see
+        // them once the phone is in a pocket, so the warning must show rather than be swallowed.
+        if (!backgroundRunning) setDenied(true);
+        // The mode can change while the permission sheet is open. The cleanup already ran and
+        // stopped nothing (the service did not exist yet); a start that lands after that would leave
+        // the service collecting location for a provider who is no longer on the job.
+        if (isCancelled()) {
+          if (backgroundRunning) await adapter.stopBackgroundTracking();
+          return;
+        }
       }
+
+      // With the foreground service running, its task is the reporter: a second `watchPositionAsync`
+      // would double every write for no extra information. Without it, the coarse/fine foreground
+      // subscription is still the best available answer.
+      if (next === "active" && backgroundRunning) return;
 
       subscription = await adapter.watchPositionAsync(
         {
@@ -145,6 +174,7 @@ export function useTracking(options: UseTrackingOptions): TrackingState {
     return () => {
       cancelled = true;
       subscription?.remove();
+      void adapter.stopBackgroundTracking();
     };
     // The dependencies are the two facts the policy is a function of; `adapter` is stable in the app
     // and re-binding it on every render would tear the subscription down for nothing.

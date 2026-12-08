@@ -162,6 +162,8 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "job.customerPhone": "عيّط الزبون",
     "job.locationOff": "تتبّع الموقع موقوف",
     "job.locationHint": "التتبع يخدم وقت الخدمة، و ما يخزّنش المسار بعد ما تكمل.",
+    "job.trackingNotificationTitle": "تتبّع موقعك في الخدمة",
+    "job.trackingNotificationBody": "الزبون يشوف وين وصلت. التتبع يتوقّف كي تكمل الخدمة.",
 
     // ── the money ────────────────────────────────────────────────────────────────────────────────
     "money.title": "الأرباح",
@@ -315,6 +317,9 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "job.locationOff": "Suivi de position à l'arrêt",
     "job.locationHint":
       "Le suivi fonctionne pendant l'intervention et ne conserve pas le trajet après.",
+    "job.trackingNotificationTitle": "Suivi de position pendant l'intervention",
+    "job.trackingNotificationBody":
+      "Le client voit où vous êtes. Le suivi s'arrête avec l'intervention.",
 
     "money.title": "Revenus",
     "money.month": "Mois",
