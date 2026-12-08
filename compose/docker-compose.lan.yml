@@ -1,0 +1,18 @@
+# LAN exposure for the Android device test — an OVERRIDE, never the default stack.
+#
+# The base compose file binds the API to 127.0.0.1 on purpose: a development API on the LAN is not
+# something to leave running. This file exists only while `pnpm device:prepare` has applied it, and
+# `pnpm device:cleanup` recreates the API from the base file. It exposes the API and nothing else:
+# the provider app talks to `/v1` and does not render a map, so the tile server stays private.
+#
+# Used as:
+#   docker compose --project-directory . -f compose/docker-compose.yml -f compose/docker-compose.lan.yml up -d api
+#
+# `!override` is the Compose merge tag that REPLACES the base `ports` list; without it Compose appends
+# a second binding and Docker refuses the duplicate port. Docker Compose v2.24+ (this repo pins a
+# modern engine) supports it.
+
+services:
+  api:
+    ports: !override
+      - "4000:4000"

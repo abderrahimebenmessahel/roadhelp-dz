@@ -22,6 +22,9 @@ blob-report/
 !.env.example
 !.env.test
 
+# Written by pnpm device:scenario; records which seeded providers were temporarily offline.
+apps/mobile-provider/.device-scenario.json
+
 # Docker volumes / local state
 .docker-data/
 postgres-data/
