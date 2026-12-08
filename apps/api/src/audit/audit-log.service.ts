@@ -3,16 +3,19 @@
  *
  * The table itself is owned by migration 005 and is append-only in the DATABASE: a trigger refuses
  * UPDATE and DELETE, and the retention job has no path to it (docs/DATA-MODEL.md §11). This class is
- * therefore deliberately the opposite of rich: it has exactly one method, no update, no delete and
- * no read. An audit trail that can be modified by application code is not an audit trail.
+ * therefore deliberately the opposite of rich: append-only writes, no update, no delete and no read.
+ * `record` takes a Kysely executor; `recordUsing` takes a node-postgres client so a raw-SQL
+ * transaction (the Phase 5 admin decisions) commits the change and its audit row together.
  *
- * Every mutating request in the directory and providers modules writes a row here — including the
- * ones that fail, where the row records what the attempt tried to change.
+ * Successful mutations write a row here. A REJECTED action (an authorization refusal) does not write
+ * an audit row: nothing changed, and the refusal itself is in the request log. An audit trail that
+ * can be modified by application code is not an audit trail.
  */
 
 import { Inject, Injectable } from "@nestjs/common";
 import type { UserRole } from "@roadhelp/shared";
 import type { Kysely } from "kysely";
+import type { PoolClient } from "pg";
 import { DATABASE, type Database } from "../db/database.js";
 
 /** Who performed an action, as far as the server can prove it. */
@@ -53,6 +56,12 @@ export const AuditAction = {
   documentRequirementDeactivated: "document_requirement.deactivated",
   providerDocumentSubmitted: "provider_document.submitted",
   providerDocumentReviewed: "provider_document.reviewed",
+  providerDocumentDownloadUrlIssued: "provider_document.download_url_issued",
+  // Phase 5, trust and safety. The names are stable so an auditor's query is a query, not a LIKE.
+  providerStatusChanged: "provider.status_changed",
+  tariffVersionCreated: "tariff.version_created",
+  requestDisputed: "request.disputed",
+  requestResolved: "request.resolved",
 } as const;
 
 /**
@@ -90,5 +99,36 @@ export class AuditLogService implements AuditLogger {
         user_agent: entry.userAgent ?? null,
       })
       .execute();
+  }
+
+  /**
+   * Append one row inside a node-postgres transaction.
+   *
+   * WHY THIS EXISTS: the Phase 5 admin actions are raw-SQL transactions that must commit the business
+   * change and its audit row together — a suspension that committed without its audit row is the
+   * exact gap the trail exists to close. `record` takes a Kysely executor; a `pg.PoolClient` is not
+   * one, and opening a second connection to write the audit row would put it outside the
+   * transaction. The columns are the same table and the same contract; this is a second adapter for
+   * the same append-only port, not a second audit trail.
+   */
+  async recordUsing(client: PoolClient, entry: AuditEntry): Promise<void> {
+    await client.query(
+      `INSERT INTO audit_log
+         (actor_id, actor_role, action, entity_type, entity_id, before, after, ip, user_agent)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9)`,
+      [
+        entry.actorId ?? null,
+        entry.actorRole ?? null,
+        entry.action,
+        entry.entityType,
+        entry.entityId,
+        // `null` and `undefined` are both a MISSING side. JSON.stringify(null) is the JSONB value
+        // `null`, not SQL NULL, so writing it would make `WHERE before IS NULL` miss the row.
+        entry.before === undefined || entry.before === null ? null : JSON.stringify(entry.before),
+        entry.after === undefined || entry.after === null ? null : JSON.stringify(entry.after),
+        entry.ip ?? null,
+        entry.userAgent ?? null,
+      ],
+    );
   }
 }

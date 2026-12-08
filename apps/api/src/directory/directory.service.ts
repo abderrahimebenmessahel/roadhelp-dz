@@ -69,7 +69,7 @@ export interface DirectoryEntryView {
   /** Set when a moderator decided this row is a duplicate of `duplicateOfId`. */
   readonly duplicateOfId: string | null;
   /** The administrator who decided the status, if it has been decided. */
-  readonly verifiedBy: string | null;
+  readonly verifiedBy?: string | null;
   /** Distance from the search centre, in metres; absent when the query had no centre. */
   readonly distanceMeters?: number;
   readonly createdAt: Date;
@@ -91,7 +91,11 @@ export interface DirectoryReportView {
   readonly createdAt: Date;
 }
 
+// Moderators moderate CONTENT; the full phone number stays an administrator's view. The distinction
+// is the Phase 5 RBAC matrix (docs/SECURITY.md §3): a moderator may approve or reject an entry, but
+// `toView` still masks the number for them.
 const ADMIN_ROLES: readonly Caller["role"][] = ["ADMIN", "SUPER_ADMIN"];
+const MODERATION_ROLES: readonly Caller["role"][] = ["ADMIN", "SUPER_ADMIN", "MODERATOR"];
 
 /**
  * The directory entry's state machine (AGENTS.md §6: a machine with ONLY legal transitions, and an
@@ -457,7 +461,8 @@ export class DirectoryService {
   private isVisibleTo(entry: DirectoryEntryRecord, caller: Caller | null): boolean {
     if (entry.status === "APPROVED") return true;
     if (caller === null) return false;
-    return this.isAdmin(caller) || entry.addedBy === caller.userId;
+    // A moderator needs the pending entry's detail to moderate it; a plain user does not.
+    return MODERATION_ROLES.includes(caller.role) || entry.addedBy === caller.userId;
   }
 
   /**
@@ -473,10 +478,10 @@ export class DirectoryService {
    * only" rather than "entry not found".
    */
   private assertCanModerate(caller: Caller): void {
-    if (!this.isAdmin(caller)) {
+    if (!MODERATION_ROLES.includes(caller.role)) {
       throw new DomainError(
         "forbidden",
-        "directory moderation is limited to administrators; this request was recorded",
+        "directory moderation is limited to staff accounts; this request was recorded",
       );
     }
   }
@@ -508,14 +513,17 @@ export class DirectoryService {
       wilaya: record.wilaya,
       status: record.status,
       duplicateOfId: record.duplicateOfId,
-      verifiedBy: record.verifiedBy,
       createdAt: record.createdAt,
     };
+    const isStaff = caller !== null && MODERATION_ROLES.includes(caller.role);
     return {
       ...view,
       ...(distance === null ? {} : distance === undefined ? {} : { distanceMeters: distance }),
+      // The reviewer's user id is an internal identifier with no use in a public result; it is
+      // returned to staff only (AGENTS.md §2.8, docs/SECURITY.md §3).
+      ...(isStaff ? { verifiedBy: record.verifiedBy } : {}),
       ...(isPrivileged ? { phoneE164: record.phoneE164 } : {}),
-      ...(!isPrivileged && record.status === "APPROVED"
+      ...(!isPrivileged && (isStaff || record.status === "APPROVED")
         ? { phoneMasked: maskPhoneNumber(record.phoneE164) }
         : {}),
     };

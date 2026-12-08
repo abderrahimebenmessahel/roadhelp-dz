@@ -9,8 +9,9 @@
  *   POST   /v1/admin/documents/{id}/review            approve or reject, with a mandatory reason
  *   POST   /v1/admin/documents/{id}/download-url      a short-lived pre-signed read of the document
  *
- * Every route here is administrator-only and every one writes an audit row. The published
- * `openapi.yaml` deliberately excludes them (docs/SECURITY.md §3).
+ * Reads and document decisions are staff-only (ADMIN/SUPER_ADMIN/MODERATOR); configuring the
+ * requirements is an administrator's action, marked per route. Every mutation writes an audit row.
+ * The published `openapi.yaml` deliberately excludes them (docs/SECURITY.md §3).
  */
 
 import {
@@ -27,6 +28,7 @@ import {
 } from "@nestjs/common";
 import { DomainError } from "@roadhelp/shared";
 import { CurrentCaller, requireCaller } from "../audit/caller.decorator.js";
+import { Roles } from "../auth/auth.guard.js";
 import { assertResourceId } from "../audit/resource-ids.js";
 import type { Caller } from "../audit/audit-log.service.js";
 import { ProvidersService } from "./providers.service.js";
@@ -35,11 +37,12 @@ import {
   parseReviewProviderDocument,
   parseUpdateDocumentRequirement,
 } from "./providers.schemas.js";
-import type { ProviderClass } from "@roadhelp/shared";
+import { PROVIDER_CLASSES, type ProviderClass } from "@roadhelp/shared";
 
 const OK = HttpStatus.OK;
 
 @Controller("admin")
+@Roles("ADMIN", "SUPER_ADMIN", "MODERATOR")
 export class ProvidersAdminController {
   constructor(@Inject(ProvidersService) private readonly providers: ProvidersService) {}
 
@@ -50,6 +53,7 @@ export class ProvidersAdminController {
    * This is the list a lawyer's answer changes, so it is read at request time and cached nowhere.
    */
   @Get("document-requirements")
+  @Roles("ADMIN", "SUPER_ADMIN")
   async listRequirements(
     @Query("providerClass") providerClass: string | undefined,
     @CurrentCaller() caller: Caller | null,
@@ -61,6 +65,7 @@ export class ProvidersAdminController {
   }
 
   @Post("document-requirements")
+  @Roles("ADMIN", "SUPER_ADMIN")
   @HttpCode(OK)
   async createRequirement(
     @Body() body: unknown,
@@ -73,6 +78,7 @@ export class ProvidersAdminController {
   }
 
   @Patch("document-requirements/:id")
+  @Roles("ADMIN", "SUPER_ADMIN")
   async updateRequirement(
     @Param("id") requirementId: string,
     @Body() body: unknown,
@@ -87,6 +93,7 @@ export class ProvidersAdminController {
 
   // 200, not the POST default of 201: deactivating a row is not creating one.
   @Post("document-requirements/:id/deactivate")
+  @Roles("ADMIN", "SUPER_ADMIN")
   @HttpCode(HttpStatus.OK)
   async deactivateRequirement(
     @Param("id") requirementId: string,
@@ -139,14 +146,11 @@ export class ProvidersAdminController {
 /** `providerClass` is an optional filter; anything that is not one of the four classes is a 400. */
 function parseProviderClass(value: string | undefined): ProviderClass | undefined {
   if (value === undefined || value.length === 0) return undefined;
-  const classes: readonly string[] = [
-    "TOW_TRUCK",
-    "MOBILE_MECHANIC",
-    "VULCANISATEUR",
-    "FUEL_DELIVERY",
-  ];
-  if (!classes.includes(value)) {
-    throw new DomainError("invalid_input", `providerClass must be one of ${classes.join(", ")}`);
+  if (!(PROVIDER_CLASSES as readonly string[]).includes(value)) {
+    throw new DomainError(
+      "invalid_input",
+      `providerClass must be one of ${PROVIDER_CLASSES.join(", ")}`,
+    );
   }
   return value as ProviderClass;
 }

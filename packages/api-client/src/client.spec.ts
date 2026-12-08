@@ -215,7 +215,7 @@ describe("RoadHelpApiClient auth flow (ADR-0007)", () => {
     expiresIn: 900,
     user: {
       id: "0f4a6b1c-2d3e-4f50-8a9b-0c1d2e3f4a5b",
-      phoneMasked: "+213 555 … 3456",
+      phoneMasked: "+213 55 … 56",
       role: "CUSTOMER" as const,
       locale: "ar" as const,
       consentGiven: false,
@@ -254,7 +254,7 @@ describe("RoadHelpApiClient auth flow (ADR-0007)", () => {
     const session = await client.verifyOtp({ phone: "0555 12 34 56", code: "123456" });
 
     expect(session.refreshToken).toBe("opaque-rotating-token");
-    expect(session.user.phoneMasked).toBe("+213 555 … 3456");
+    expect(session.user.phoneMasked).toBe("+213 55 … 56");
     expect(session.user.consentGiven).toBe(false);
   });
 
@@ -314,7 +314,7 @@ describe("the directory and provider client methods", () => {
     id: "entry-1",
     type: "MECHANIC",
     name: "Garage Al Baraka",
-    phoneMasked: "+213 661 … 4567",
+    phoneMasked: "+213 66 … 67",
     location: { lat: 36.7538, lng: 3.0588 },
     address: "12 rue de la Libération",
     wilaya: "16",

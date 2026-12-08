@@ -56,6 +56,8 @@ import type { Env } from "../config/env.schema.js";
     },
     ProvidersService,
   ],
-  exports: [ProvidersService, PROVIDER_STORE],
+  // AuditLogService is exported for the admin module: the Phase 5 actions write to the SAME trail,
+  // through the SAME instance, rather than opening a second database handle to append one row.
+  exports: [ProvidersService, PROVIDER_STORE, AuditLogService],
 })
 export class ProvidersModule {}

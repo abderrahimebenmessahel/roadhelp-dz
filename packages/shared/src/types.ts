@@ -114,7 +114,19 @@ export const DESTINATION_OPTIONAL_SERVICES: ReadonlySet<ServiceType> = new Set<S
   "TOW_TO_DESTINATION",
 ]);
 
-export const USER_ROLES = ["CUSTOMER", "PROVIDER", "ADMIN", "PARTNER", "SUPER_ADMIN"] as const;
+/**
+ * Roles that can sign in. `MODERATOR` is staff with a narrower mandate than `ADMIN`: it moderates the
+ * community directory, reviews submitted documents, and resolves disputes, but cannot verify or
+ * suspend a provider or change the tariff (docs/SECURITY.md §3, Phase 5's RBAC matrix).
+ */
+export const USER_ROLES = [
+  "CUSTOMER",
+  "PROVIDER",
+  "ADMIN",
+  "MODERATOR",
+  "PARTNER",
+  "SUPER_ADMIN",
+] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
 export const DIRECTORY_ENTRY_TYPES = [

@@ -280,7 +280,7 @@ describe("the community directory against real PostGIS", () => {
         bodyOf<{ entry: { id: string } }>(near).entry.id,
         bodyOf<{ entry: { id: string } }>(far).entry.id,
       ]);
-      expect(items[0]?.phoneMasked).toBe("+213 661 … 4567");
+      expect(items[0]?.phoneMasked).toBe("+213 66 … 67");
       expect(items[0]).not.toHaveProperty("phoneE164");
       expect(items[0]?.distanceMeters).toBeLessThan(items[1]?.distanceMeters ?? 0);
       // The pending entry is nowhere in the result.

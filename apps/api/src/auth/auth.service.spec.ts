@@ -411,9 +411,9 @@ describe("AuthService.verifyOtp", () => {
     expect(session.expiresIn).toBe(h.env.ACCESS_TOKEN_TTL_SECONDS);
     expect(session.user).toEqual({
       id: expect.any(String),
-      // maskPhoneNumber("+213555123456"): only the first and last digits survive, so a response
-      // body carries a number nobody can dial (docs/SECURITY.md §3-I).
-      phoneMasked: "+213 555 … 3456",
+      // maskPhoneNumber("+213555123456"): only the operator prefix and the last two digits survive,
+      // so a response body carries a number nobody can reconstruct (docs/SECURITY.md §3-I).
+      phoneMasked: "+213 55 … 56",
       role: "CUSTOMER",
       locale: "ar",
       // A brand-new account has not consented: no consent, no service (docs/SECURITY.md §4).

@@ -75,6 +75,7 @@ function createService(): {
 
 const CUSTOMER: Caller = { userId: "user-customer", role: "CUSTOMER" };
 const ADMIN: Caller = { userId: "user-admin", role: "ADMIN" };
+const MODERATOR: Caller = { userId: "user-moderator", role: "MODERATOR" };
 
 const ALGER = { lat: 36.7538, lng: 3.0588 };
 
@@ -271,7 +272,7 @@ describe("search", () => {
     expect(results).toHaveLength(1);
     expect(results[0]?.id).toBe(approvedId);
     // A masked number, never the real one.
-    expect(results[0]?.phoneMasked).toBe("+213 661 … 4567");
+    expect(results[0]?.phoneMasked).toBe("+213 66 … 67");
     expect(results[0]).not.toHaveProperty("phoneE164");
   });
 
@@ -397,7 +398,7 @@ describe("moderation", () => {
     await service.createEntry(parseCreateDirectoryEntry(validCreate()), CUSTOMER);
 
     await expect(service.listPendingForModeration(CUSTOMER, 10)).rejects.toThrow(
-      /limited to administrators/,
+      /limited to staff accounts/,
     );
     const queue = await service.listPendingForModeration(ADMIN, 10);
     expect(queue).toHaveLength(1);
@@ -472,11 +473,25 @@ describe("moderation", () => {
 
     // A customer cannot approve their own entry: self-approval would be an elevation of privilege.
     await expect(service.approve(created.entry.id, CUSTOMER)).rejects.toThrow(
-      /forbidden|limited to administrators/,
+      /forbidden|limited to staff accounts/,
     );
     await expect(service.listPendingForModeration(CUSTOMER, 10)).rejects.toThrow(
-      /limited to administrators/,
+      /limited to staff accounts/,
     );
+  });
+
+  it("lets a moderator moderate, while the phone stays masked for them", async () => {
+    const { service, audit } = createService();
+    const created = await service.createEntry(parseCreateDirectoryEntry(validCreate()), CUSTOMER);
+
+    const queue = await service.listPendingForModeration(MODERATOR, 10);
+    expect(queue).toHaveLength(1);
+    // RBAC with a privacy edge: a moderator may decide the entry without seeing the full number.
+    expect(queue[0]?.phoneE164).not.toBe("+213555123456");
+
+    const approved = await service.approve(created.entry.id, MODERATOR);
+    expect(approved.status).toBe("APPROVED");
+    expect(audit.entries.at(-1)?.actorRole).toBe("MODERATOR");
   });
 
   it("uses 403 (forbidden), not 404, for a non-administrator on an entry that exists", async () => {

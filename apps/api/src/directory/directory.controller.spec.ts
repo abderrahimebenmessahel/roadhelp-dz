@@ -156,7 +156,7 @@ describe("GET /v1/directory/entries", () => {
     expect(response.items.map((entry) => entry.id)).toEqual([id]);
     expect(response.items[0]?.distanceMeters).toBeDefined();
     // Public search masks the phone.
-    expect(response.items[0]?.phoneMasked).toBe("+213 661 … 4567");
+    expect(response.items[0]?.phoneMasked).toBe("+213 66 … 67");
     expect(response.items[0]).not.toHaveProperty("phoneE164");
   });
 

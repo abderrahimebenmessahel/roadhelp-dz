@@ -26,6 +26,7 @@ import {
   Query,
 } from "@nestjs/common";
 import { CurrentCaller, requireCaller } from "../audit/caller.decorator.js";
+import { Roles } from "../auth/auth.guard.js";
 import { assertResourceId } from "../audit/resource-ids.js";
 import type { Caller } from "../audit/audit-log.service.js";
 import { DirectoryService } from "./directory.service.js";
@@ -95,13 +96,18 @@ export class DirectoryController {
 }
 
 /**
- * The moderation surface. Administrator-only, audited, and deliberately absent from the public spec.
+ * The moderation surface. Staff-only (ADMIN/SUPER_ADMIN/MODERATOR), audited, and deliberately
+ * absent from the public spec.
  */
 @Controller("admin/directory")
+@Roles("ADMIN", "SUPER_ADMIN", "MODERATOR")
 export class DirectoryAdminController {
   constructor(@Inject(DirectoryService) private readonly directory: DirectoryService) {}
 
-  /** The moderation queue. Returns unmasked phone numbers, because that is what verification needs. */
+  /**
+   * The moderation queue. An ADMIN sees full phone numbers; a MODERATOR sees the masked form —
+   * enough to identify the account, not enough to turn a shared desk machine into an address book.
+   */
   @Get("entries")
   async listPending(
     @Query() query: unknown,

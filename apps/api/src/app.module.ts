@@ -22,6 +22,7 @@ import { DispatchModule } from "./dispatch/dispatch.module.js";
 import { EmergencyModule } from "./emergency/emergency.module.js";
 import { TripsModule } from "./trips/trips.module.js";
 import { ProviderPortalModule } from "./provider-portal/provider-portal.module.js";
+import { AdminModule } from "./admin/admin.module.js";
 import { RealtimeModule } from "./realtime/realtime.module.js";
 import { AuthGuard } from "./auth/auth.guard.js";
 import { ConsoleOtpDelivery, NoDeliveryAdapter, OTP_DELIVERY } from "./auth/delivery.adapter.js";
@@ -56,6 +57,7 @@ export const TARIFF_STORE = "TARIFF_STORE";
     ProvidersModule,
     DispatchModule,
     ProviderPortalModule,
+    AdminModule,
     EmergencyModule,
     TripsModule,
     RealtimeModule,

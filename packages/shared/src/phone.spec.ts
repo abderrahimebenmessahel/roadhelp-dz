@@ -112,14 +112,15 @@ describe("formatAlgerianPhone", () => {
 });
 
 describe("maskPhoneNumber", () => {
-  it("keeps the middle digits hidden both ways", () => {
+  it("keeps five of the nine national digits hidden", () => {
     const masked = maskPhoneNumber("+213555123456");
-    expect(masked).toBe("+213 555 … 3456");
+    expect(masked).toBe("+213 55 … 56");
     expect(masked).not.toContain("51234");
+    expect(masked).not.toContain("5551");
   });
 
   it("hides a landline", () => {
-    expect(maskPhoneNumber("+21321234567")).toBe("+213 21 … 4567");
+    expect(maskPhoneNumber("+21321234567")).toBe("+213 21 … 67");
   });
 
   it("hides a malformed number completely", () => {

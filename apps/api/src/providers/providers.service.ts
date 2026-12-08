@@ -130,6 +130,14 @@ export interface ReviewedDocumentView extends ProviderDocumentView {
 }
 
 const ADMIN_ROLES: readonly Caller["role"][] = ["ADMIN", "SUPER_ADMIN"];
+/**
+ * Staff who may READ a provider's verification state and decide a DOCUMENT.
+ *
+ * A moderator reviews submitted documents and therefore has to see them; changing the provider's
+ * STATUS, the document requirements, or anything about money is an administrator's action (Phase 5's
+ * RBAC matrix). Keeping the two lists separate is what makes that a rule rather than a convention.
+ */
+const STAFF_ROLES: readonly Caller["role"][] = ["ADMIN", "SUPER_ADMIN", "MODERATOR"];
 
 @Injectable()
 export class ProvidersService {
@@ -399,12 +407,25 @@ export class ProvidersService {
    * copy of somebody's national ID, and access is a short-lived URL minted per request.
    */
   async createDownloadUrl(documentId: string, caller: Caller): Promise<DocumentDownloadTarget> {
-    this.assertAdmin(caller);
+    this.assertStaff(caller);
     const document = await this.store.findDocumentById(this.db, documentId);
     if (document === null) {
       throw new DomainError("not_found", `no provider document with id ${documentId}`);
     }
     const download = await this.storage.createPresignedDownload(document.storageKey);
+    // Who opened a national-ID copy, and when, belongs in the append-only trail beside the decision
+    // that approved it. The URL itself is NOT stored: it is a bearer credential with a short life
+    // (Phase 5 security audit, LOW).
+    await this.audit.record({
+      action: AuditAction.providerDocumentDownloadUrlIssued,
+      entityType: "provider_document",
+      entityId: documentId,
+      actorId: caller.userId,
+      actorRole: caller.role,
+      after: { providerId: document.providerId, requirementId: document.requirementId },
+      ip: caller.ip ?? null,
+      userAgent: caller.userAgent ?? null,
+    });
     this.logger.debug(
       `pre-signed download for document ${documentId} minted for administrator ${caller.userId}`,
     );
@@ -422,7 +443,7 @@ export class ProvidersService {
     input: ReviewProviderDocumentInput,
     caller: Caller,
   ): Promise<ReviewedDocumentView> {
-    this.assertAdmin(caller);
+    this.assertStaff(caller);
     const existing = await this.store.findDocumentById(this.db, documentId);
     if (existing === null) {
       throw new DomainError("not_found", `no provider document with id ${documentId}`);
@@ -554,7 +575,7 @@ export class ProvidersService {
     if (providerId === undefined) {
       return this.resolveOwnProvider(caller);
     }
-    this.assertAdmin(caller);
+    this.assertStaff(caller);
     const provider = await this.store.findProviderById(this.db, providerId);
     if (provider === null) {
       throw new DomainError("not_found", `no provider with id ${providerId}`);
@@ -579,6 +600,13 @@ export class ProvidersService {
         "forbidden",
         "provider document verification is an administrator action; this request was recorded",
       );
+    }
+  }
+
+  /** A moderator may see the queue and decide a document, but not change the provider's status. */
+  private assertStaff(caller: Caller): void {
+    if (!STAFF_ROLES.includes(caller.role)) {
+      throw new DomainError("forbidden", "this action is limited to staff accounts");
     }
   }
 }

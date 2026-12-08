@@ -96,11 +96,18 @@ export function toTelHref(e164: string): string {
   return `tel:${e164}`;
 }
 
-/** Mask a phone number for display to the other party: `+213 555 … 34 56`. */
+/**
+ * Mask a phone number for display to the other party.
+ *
+ * Only the operator prefix and the last two digits survive: the previous mask kept seven of the nine
+ * national digits, which is about a hundred candidates for a number and effectively a disclosure
+ * when the operator prefixes are known (Phase 5 security audit, LOW). Two plus two identifies a
+ * caller beside a name without enabling reconstruction.
+ */
 export function maskPhoneNumber(e164: string): string {
   const digits = e164.replace(/\D/g, "");
   const rest = digits.startsWith(ALGERIA_DIAL_CODE) ? digits.slice(ALGERIA_DIAL_CODE.length) : "";
-  if (rest.length === 9) return `+${ALGERIA_DIAL_CODE} ${rest.slice(0, 3)} … ${rest.slice(5)}`;
-  if (rest.length === 8) return `+${ALGERIA_DIAL_CODE} ${rest.slice(0, 2)} … ${rest.slice(4)}`;
+  if (rest.length === 9) return `+${ALGERIA_DIAL_CODE} ${rest.slice(0, 2)} … ${rest.slice(7)}`;
+  if (rest.length === 8) return `+${ALGERIA_DIAL_CODE} ${rest.slice(0, 2)} … ${rest.slice(6)}`;
   return `+${ALGERIA_DIAL_CODE} …`;
 }

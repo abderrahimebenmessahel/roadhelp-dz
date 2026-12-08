@@ -36,7 +36,7 @@ const SESSION: AuthSuccess = {
   expiresIn: 900,
   user: {
     id: "0f4a6b1c-2d3e-4f50-8a9b-0c1d2e3f4a5b",
-    phoneMasked: "+213 555 … 3456",
+    phoneMasked: "+213 55 … 56",
     role: "CUSTOMER",
     locale: "ar",
     consentGiven: false,

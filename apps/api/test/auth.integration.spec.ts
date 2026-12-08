@@ -345,7 +345,7 @@ describe("auth against real PostgreSQL and Redis", () => {
     expect(session.expiresIn).toBe(900);
     expect(session.user).toEqual({
       id: expect.any(String),
-      phoneMasked: "+213 770 … 0001",
+      phoneMasked: "+213 77 … 01",
       role: "CUSTOMER",
       locale: "ar",
       // A new account has no consent on file: no consent, no service (docs/SECURITY.md §4).
