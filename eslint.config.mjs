@@ -21,6 +21,7 @@ export default tseslint.config(
       // Linting a 207 KB minified bundle produces "was not found by the project service", which is a
       // message about eslint's own config rather than about any defect.
       "apps/web-customer/public/rtl/**",
+      "apps/web-admin/public/rtl/**",
       "data/maps/fonts/**",
     ],
   },
@@ -123,6 +124,19 @@ export default tseslint.config(
       parserOptions: {
         projectService: false,
         project: ["apps/web-customer/tsconfig.app.json", "apps/web-customer/tsconfig.node.json"],
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+  },
+  {
+    // The admin dashboard's Playwright suite is Node code outside the app program, exactly like the
+    // customer suite above: naming its project is what makes the type-aware rules parse it.
+    name: "roadhelp/web-admin-e2e",
+    files: ["apps/web-admin/playwright.config.ts", "apps/web-admin/e2e/**/*.ts"],
+    languageOptions: {
+      parserOptions: {
+        projectService: false,
+        project: ["apps/web-admin/tsconfig.e2e.json"],
         tsconfigRootDir: import.meta.dirname,
       },
     },

@@ -1,72 +1,169 @@
 /**
- * Admin dashboard shell.
+ * The admin dashboard shell.
  *
- * WHY this is a deliberate scaffold and not a stub: the verification queue, the live map, dispute
- * handling and the audit log are Phase 5 deliverables (docs/ROADMAP.md, §2 "Phase 5" and epics
- * B-16/B-17). Rendering a shell with labelled empty panels is the honest way to ship the app now —
- * every unbuilt surface says what it is, what phase it belongs to, and that no action is available
- * yet. Replacing this file with real screens in Phase 5 does not touch the shell around it.
+ * Three states, in order: no session -> the operator sign-in; a session whose role is not staff ->
+ * signed out with an explanation (the API refused it, the UI must not render around it); a staff
+ * session -> the tabs.
+ *
+ * The tabs are real screens over real routes. There is no placeholder panel left: the Phase 4
+ * scaffold named what was missing, and this phase replaces it with the verification queue, the live
+ * map, tariffs, disputes, the audit log, metrics and directory moderation (docs/ROADMAP.md Phase 5).
  */
 
-import type { ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 
 import { RtlProvider } from "@roadhelp/ui";
 import type { Locale } from "@roadhelp/shared";
 
-import { DEFAULT_LOCALE, useMessages } from "./i18n/messages";
+import {
+  currentSession,
+  restoreSession,
+  signOut,
+  STAFF_ROLES,
+  type Session,
+} from "./api/session.js";
+import { DEFAULT_LOCALE, useMessages } from "./i18n/messages.js";
+import { Login } from "./screens/Login.js";
+import { Queue } from "./screens/Queue.js";
+import { Live } from "./screens/Live.js";
+import { Tariffs } from "./screens/Tariffs.js";
+import { Disputes } from "./screens/Disputes.js";
+import { Audit } from "./screens/Audit.js";
+import { Metrics } from "./screens/Metrics.js";
+import { Directory } from "./screens/Directory.js";
 
-export interface AppProps {
-  readonly locale?: Locale;
-}
+type Tab = "queue" | "live" | "tariffs" | "disputes" | "audit" | "metrics" | "directory";
 
-/**
- * The dashboard surface.
- *
- * Rendered as a real component rather than as a JSX comment or a `TODO`, because a placeholder that
- * occupies the same place in the tree as the finished feature cannot be mistaken for one: it
- * produces visible, tested output that names itself.
- */
-function AdminDashboard(): ReactElement {
-  const t = useMessages(DEFAULT_LOCALE);
-  return (
-    <section className="admin-dashboard" aria-labelledby="admin-dashboard-heading">
-      <h2 className="admin-dashboard__heading" id="admin-dashboard-heading">
-        {t("admin.dashboard.heading")}
-      </h2>
+const TABS: readonly Tab[] = [
+  "queue",
+  "live",
+  "tariffs",
+  "disputes",
+  "audit",
+  "metrics",
+  "directory",
+];
 
-      {/* The notice is the load-bearing part of this scaffold: it is the only text that says, in the
-          operator's own language, that nothing here works yet. */}
-      <p className="admin-dashboard__notice" role="note">
-        {t("admin.dashboard.placeholder")}
-      </p>
-      <p className="admin-dashboard__phase-note">{t("admin.dashboard.phaseNote")}</p>
-
-      <ul className="admin-dashboard__planned">
-        <li>
-          <span className="admin-dashboard__badge">{t("admin.dashboard.planned")}</span>
-          {t("admin.dashboard.verificationQueue")}
-        </li>
-        <li>
-          <span className="admin-dashboard__badge">{t("admin.dashboard.planned")}</span>
-          {t("admin.dashboard.liveMap")}
-        </li>
-      </ul>
-
-      <p className="admin-dashboard__note">{t("admin.dashboard.noFakeControls")}</p>
-    </section>
-  );
-}
-
-export function App({ locale = DEFAULT_LOCALE }: AppProps = {}): ReactElement {
+export function App(): ReactElement {
+  const [locale, setLocale] = useState<Locale>(DEFAULT_LOCALE);
+  const [session, setSession] = useState<Session | null>(currentSession);
+  const [tab, setTab] = useState<Tab>("queue");
+  const [refused, setRefused] = useState(false);
   const t = useMessages(locale);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    document.documentElement.dir = locale === "ar" ? "rtl" : "ltr";
+  }, [locale]);
+
+  useEffect(() => {
+    void restoreSession().then((restored) => {
+      if (restored === null) return;
+      if (!STAFF_ROLES.includes(restored.user.role)) {
+        // A valid CUSTOMER refresh token on this origin is not an operator; drop it rather than
+        // render a dashboard whose every request would 403.
+        setRefused(true);
+        void signOut();
+        return;
+      }
+      setSession(restored);
+    });
+  }, []);
+
+  const isAdmin =
+    session !== null && (session.user.role === "ADMIN" || session.user.role === "SUPER_ADMIN");
+
   return (
     <RtlProvider locale={locale}>
       <div className="admin-shell">
         <header className="admin-shell__header">
           <h1 className="admin-shell__title">{t("admin.title")}</h1>
+          <div className="admin-shell__tools">
+            <div className="lang" role="group" aria-label={t("admin.title")}>
+              <button
+                type="button"
+                aria-pressed={locale === "fr"}
+                onClick={() => {
+                  setLocale("fr");
+                }}
+              >
+                Français
+              </button>
+              <button
+                type="button"
+                aria-pressed={locale === "ar"}
+                onClick={() => {
+                  setLocale("ar");
+                }}
+              >
+                العربية
+              </button>
+            </div>
+            {session !== null ? (
+              <>
+                <span className="admin-shell__who">
+                  {t("nav.signedInAs", {
+                    phone: session.user.phoneMasked ?? t("common.unknown"),
+                  })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSession(null);
+                    void signOut();
+                  }}
+                >
+                  {t("common.signOut")}
+                </button>
+              </>
+            ) : null}
+          </div>
         </header>
+
         <main className="admin-shell__main">
-          <AdminDashboard />
+          {session === null ? (
+            <>
+              {refused ? (
+                <p className="error" role="alert">
+                  {t("login.roleRefused")}
+                </p>
+              ) : null}
+              <Login
+                t={t}
+                onSignedIn={(next) => {
+                  setRefused(false);
+                  setSession(next);
+                }}
+              />
+            </>
+          ) : (
+            <>
+              <nav className="tabs" aria-label={t("admin.title")}>
+                {TABS.map((entry) => (
+                  <button
+                    key={entry}
+                    type="button"
+                    aria-current={tab === entry ? "page" : undefined}
+                    onClick={() => {
+                      setTab(entry);
+                    }}
+                  >
+                    {t(`nav.${entry}`)}
+                  </button>
+                ))}
+              </nav>
+
+              <div className="screen">
+                {tab === "queue" ? <Queue t={t} isAdmin={isAdmin} /> : null}
+                {tab === "live" ? <Live t={t} /> : null}
+                {tab === "tariffs" ? <Tariffs t={t} locale={locale} isAdmin={isAdmin} /> : null}
+                {tab === "disputes" ? <Disputes t={t} /> : null}
+                {tab === "audit" ? <Audit t={t} /> : null}
+                {tab === "metrics" ? <Metrics t={t} /> : null}
+                {tab === "directory" ? <Directory t={t} /> : null}
+              </div>
+            </>
+          )}
         </main>
       </div>
     </RtlProvider>

@@ -1,0 +1,11 @@
+{
+  // The Playwright suite: Node code (docker, fs) with the browser types Playwright brings.
+  "extends": "@roadhelp/config/tsconfig.node.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // Node for docker/child_process; DOM for the `page.evaluate` callbacks, which run IN the browser.
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node"]
+  },
+  "include": ["e2e/**/*.ts", "playwright.config.ts"]
+}

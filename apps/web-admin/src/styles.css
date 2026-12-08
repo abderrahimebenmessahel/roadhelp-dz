@@ -1,0 +1,349 @@
+/* Admin dashboard styles. One file, plain CSS: the app has no design-system dependency beyond the
+   RTL provider, and a dashboard is a table-and-form tool, not a brand surface. */
+
+:root {
+  --teal: #0b4f4a;
+  --teal-light: #0f766e;
+  --ink: #1c1b19;
+  --muted: #5c584f;
+  --paper: #f7f4ef;
+  --line: #d8d2c7;
+  --danger: #b42318;
+  --notice: #ecfdf3;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    "Noto Naskh Arabic",
+    sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+.admin-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-shell__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  background: var(--teal);
+  color: #ffffff;
+}
+
+.admin-shell__title {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.admin-shell__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.admin-shell__who {
+  font-size: 0.9rem;
+  color: #d9efec;
+}
+
+.lang {
+  display: flex;
+  gap: 4px;
+}
+
+.admin-shell__main {
+  flex: 1;
+  padding: 20px;
+  max-width: 1100px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tabs button {
+  border: 1px solid transparent;
+  border-bottom: none;
+  background: transparent;
+  padding: 8px 12px;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+}
+
+.tabs button[aria-current="page"] {
+  color: var(--teal);
+  font-weight: 700;
+  border-color: var(--line);
+  border-radius: 6px 6px 0 0;
+  background: #ffffff;
+}
+
+button {
+  font: inherit;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--teal-light);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+button[type="submit"] {
+  background: var(--teal-light);
+  color: #ffffff;
+  border-color: var(--teal-light);
+}
+
+input,
+select {
+  font: inherit;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--ink);
+  min-width: 10rem;
+}
+
+.error {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.notice {
+  background: var(--notice);
+  border: 1px solid #a7e8c5;
+  padding: 8px 12px;
+  border-radius: 6px;
+}
+
+.meta {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+  background: #ffffff;
+}
+
+.table th,
+.table td {
+  text-align: start;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.table thead th {
+  background: #efe9df;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.table input {
+  min-width: 8rem;
+  max-width: 12rem;
+}
+
+.panel {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  margin-top: 16px;
+}
+
+.panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 10px;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
+}
+
+.strong {
+  font-weight: 700;
+  color: var(--teal);
+}
+
+.cards {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
+}
+
+.card {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.card__value {
+  font-size: 1.6rem;
+  font-weight: 700;
+  color: var(--teal);
+}
+
+.card__label {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 20px;
+}
+
+.plain {
+  list-style: none;
+  padding: 0;
+}
+
+.plain li {
+  padding: 4px 0;
+}
+
+.login {
+  max-width: 420px;
+  margin: 40px auto;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 24px;
+}
+
+.admin-map {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #e8e2d9;
+}
+
+.admin-map__canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.admin-map__legend {
+  position: absolute;
+  inset-inline-start: 10px;
+  bottom: 10px;
+  z-index: 1;
+  margin: 0;
+  padding: 6px 10px;
+  list-style: none;
+  display: flex;
+  gap: 14px;
+  background: #ffffffcc;
+  border-radius: 6px;
+  font-size: 0.85rem;
+}
+
+.admin-map__dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-inline-end: 6px;
+}
+
+.admin-map__dot--request {
+  background: #0f766e;
+}
+
+.admin-map__dot--provider {
+  background: #b42318;
+}
+
+.admin-map__fallback {
+  padding: 20px;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}

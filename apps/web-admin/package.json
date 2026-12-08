@@ -8,17 +8,22 @@
     "dev": "vite --port 5174",
     "build": "tsc --noEmit -p tsconfig.app.json && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.e2e.json",
     "lint": "eslint . --max-warnings 0",
-    "test:unit": "vitest run"
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@roadhelp/shared": "workspace:*",
     "@roadhelp/ui": "workspace:*",
+    "maplibre-gl": "4.7.1",
+    "pmtiles": "3.0.4",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.10.1",
+    "@playwright/test": "1.49.1",
     "@roadhelp/config": "workspace:*",
     "@testing-library/react": "16.3.3",
     "@types/react": "18.3.31",

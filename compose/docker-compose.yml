@@ -332,6 +332,13 @@ services:
       # is the dev-stack answer: `pnpm --filter @roadhelp/api run build` then restart. The image
       # still carries the default (unmounted) build for anybody who runs it without the source tree.
       - ./apps/api/dist:/app/apps/api/dist:ro
+      # ...and the two workspace packages the API imports as COMPILED output. They are inside the
+      # image at /app/packages/*/dist, so rebuilding `apps/api` alone was enough only until shared
+      # changed: a role added to @roadhelp/shared was unknown to the running API although the host
+      # build had it, and the login refused a MODERATOR with "Unrecognised user role" (Phase 5's
+      # e2e found it). Mounting the host builds is the same dev-stack answer as the line above.
+      - ./packages/shared/dist:/app/packages/shared/dist:ro
+      - ./packages/dispatch/dist:/app/packages/dispatch/dist:ro
     healthcheck:
       test:
         [

@@ -17,13 +17,14 @@
     <!--
       The module entry. `type="module"` is what makes it deferred (it runs after the document is
       parsed, so #root exists) and what makes it a no-op where ES modules are unsupported — in that
-      case the <noscript> block above is the fallback an operator reads.
+      case the noscript block below is the fallback an operator reads.
     -->
     <script type="module" src="/src/main.tsx"></script>
     <noscript>
       <p style="font-family: system-ui, sans-serif">
-        Le tableau de bord RoadHelp DZ nécessite JavaScript. Il ne contient encore aucune action
-        critique : la vérification des prestataires et la carte en direct arrivent en Phase 5.
+        Le tableau de bord RoadHelp DZ nécessite JavaScript. Activez-le puis rechargez la page : la
+        vérification des prestataires, la carte en direct et les décisions d'audit passent par
+        l'API.
       </p>
     </noscript>
   </body>

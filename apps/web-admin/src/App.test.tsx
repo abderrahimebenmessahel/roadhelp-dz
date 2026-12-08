@@ -1,26 +1,67 @@
 /**
- * Admin shell tests.
+ * The admin shell, its catalog, and the sign-in gate.
  *
- * WHAT these assert is the honesty of the scaffold: the placeholder notice is rendered and visible,
- * the document is French LTR, and — most importantly — the shell does not pretend to be a finished
- * dashboard. A button or a link that did nothing would be exactly the silent stub AGENTS.md §2
- * forbids, so the test fails if one ever appears.
+ * WHAT is asserted here, and why each one is worth a test:
+ *
+ *  1. the two catalogs hold the SAME keys — a key that exists only in French is an Arabic operator
+ *     reading a thrown error, and `translate` throwing is correct but invisible until render;
+ *  2. every status / provider class / document state the screens interpolate has a label in both
+ *     languages, because the screens build those keys at runtime;
+ *  3. the app opens signed-out, in French LTR, on the operator sign-in — not on a dashboard that
+ *     every request would 403;
+ *  4. switching to Arabic flips the whole document (RTL), the same rule as the customer app.
  */
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { PROVIDER_CLASSES, PROVIDER_STATUSES, REQUEST_STATUSES } from "@roadhelp/shared";
 
-import { App } from "./App";
-import { DEFAULT_LOCALE, MESSAGES, useMessages } from "./i18n/messages";
+import { App } from "./App.js";
+import { DEFAULT_LOCALE, MESSAGES, useMessages } from "./i18n/messages.js";
+
+const LOCALES = ["fr", "ar"] as const;
 
 afterEach(() => {
-  // `globals: false` means Testing Library does not auto-register cleanup; without this the document
-  // element keeps the previous test's language.
   cleanup();
 });
 
-describe("web-admin shell", () => {
-  it("opens in French with the document in LTR", () => {
+describe("the admin catalog", () => {
+  it("holds the same keys in French and in Arabic", () => {
+    const french = Object.keys(MESSAGES.fr).sort();
+    const arabic = Object.keys(MESSAGES.ar).sort();
+    expect(arabic.filter((key) => !french.includes(key))).toEqual([]);
+    expect(french.filter((key) => !arabic.includes(key))).toEqual([]);
+  });
+
+  it("labels every runtime-built vocabulary key in both languages", () => {
+    const derived = [
+      ...REQUEST_STATUSES.map((status) => `status.${status}`),
+      ...PROVIDER_STATUSES.map((status) => `status.${status}`),
+      ...PROVIDER_CLASSES.map((providerClass) => `providerClass.${providerClass}`),
+      ...[
+        "MISSING",
+        "NOT_SUBMITTED",
+        "AWAITING_REVIEW",
+        "REJECTED",
+        "EXPIRY_MISSING",
+        "EXPIRED",
+        "SATISFIED",
+      ].map((state) => `state.${state}`),
+    ];
+    for (const locale of LOCALES) {
+      for (const key of derived) {
+        expect(MESSAGES[locale][key], `${key} is missing in ${locale}`).toBeTypeOf("string");
+      }
+    }
+  });
+
+  it("throws on a missing key rather than rendering it", () => {
+    expect(() => useMessages("fr")("no.such.key")).toThrow(/Unknown message key/);
+  });
+});
+
+describe("the admin shell", () => {
+  it("opens signed-out, in French LTR, on the operator sign-in", () => {
     render(<App />);
 
     expect(DEFAULT_LOCALE).toBe("fr");
@@ -29,38 +70,23 @@ describe("web-admin shell", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
       useMessages("fr")("admin.title"),
     );
-  });
-
-  it("renders the dashboard placeholder notice", () => {
-    render(<App />);
-
-    const notice = screen.getByRole("note");
-    expect(notice.textContent).toContain(useMessages("fr")("admin.dashboard.placeholder"));
-    // The notice must name the phase, not just say "coming soon".
+    // The sign-in form, not a dashboard: no tab is reachable before a staff session exists.
     expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
-      useMessages("fr")("admin.dashboard.heading"),
+      useMessages("fr")("login.title"),
     );
+    expect(screen.getByLabelText(useMessages("fr")("login.phone"))).toBeTruthy();
+    expect(screen.queryByRole("navigation")).toBeNull();
   });
 
-  it("does not present the dashboard as complete", () => {
+  it("flips the whole document to RTL when the operator switches to Arabic", () => {
     render(<App />);
 
-    // The Phase 5 features are listed as *planned text*, never as controls: no button, no link, no
-    // form. An inert control over an unbuilt feature is precisely the silent stub this scaffold
-    // refuses to ship.
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
-    expect(screen.queryAllByRole("link")).toHaveLength(0);
-    expect(screen.queryAllByRole("textbox")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "العربية" }));
 
-    const fr = useMessages("fr");
-    expect(screen.getByText(fr("admin.dashboard.verificationQueue"))).toBeTruthy();
-    expect(screen.getByText(fr("admin.dashboard.liveMap"))).toBeTruthy();
-    // Both sit under the "Phase 5" badge rather than under an action.
-    const planned = screen.getAllByText(fr("admin.dashboard.planned"));
-    expect(planned).toHaveLength(2);
-  });
-
-  it("keeps the French and Arabic catalogs aligned", () => {
-    expect(Object.keys(MESSAGES.fr).sort()).toEqual(Object.keys(MESSAGES.ar).sort());
+    expect(document.documentElement.lang).toBe("ar");
+    expect(document.documentElement.dir).toBe("rtl");
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
+      useMessages("ar")("login.title"),
+    );
   });
 });

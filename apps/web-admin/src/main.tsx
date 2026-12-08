@@ -10,6 +10,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
+import "./styles.css";
 
 // Fail loudly instead of rendering nothing: a missing #root means index.html was edited or the script
 // ran before the document existed, and an empty page is the worst way to find that out.
