@@ -317,7 +317,7 @@ These belong to the owner. The register records the absence of an answer on purp
 - **A44 — Everything with a decision in the provider app lives outside its components.** The offer
   deadline, the next job step, the tracking policy, the month arithmetic, the navigation URLs and
   the keystore use are plain TypeScript in `src/api/*`, tested with vitest in node; the screens only
-  render. That is why 44 unit tests exist while no screen is rendered (KL-42) — the separation is a
+  render. That is why 47 unit tests exist while no screen is rendered (KL-42) — the separation is a
   deliberate answer to "no device here", not an accident.
 - **A45 — `LOADING` is part of the provider's job-status vocabulary because the state machine has
   it.** Migration 007's `request_transitions` carries ARRIVED → LOADING and LOADING → DONE, and a tow
@@ -329,3 +329,18 @@ These belong to the owner. The register records the absence of an answer on purp
   emulator's alias for the host's localhost.** It is overridable with `EXPO_PUBLIC_API_URL` and it
   is UNTESTED on a device (KL-41): no emulator or phone exists here, so the default is reasoned from
   the emulator's documented network layout rather than observed.
+
+- **A47 — `MODERATOR` is a staff role with a narrower mandate than `ADMIN`.** Read the dashboard,
+  review submitted documents, moderate the directory, open and resolve disputes; not verify, suspend,
+  ban, create tariffs or configure requirements. The API enforces it (guard + service) and the UI does
+  not render controls the role cannot use (docs/SECURITY.md §3).
+- **A48 — A suspension cancels OPEN offers but leaves a HELD job in place.** The customer is already
+  mid-service with that provider; cancelling the job would strand them at the roadside. Dispatch
+  excludes the provider from every NEW round because its candidate query requires `VERIFIED`.
+- **A49 — The admin live map uses the platform's idle precision (three decimals, ~110 m).** An
+  operator runs a board; the exact pickup is in the request row and is not needed to see where the
+  fleet is. A screenshot of the dashboard is therefore no more precise than a customer's map.
+- **A50 — The admin e2e creates a `MODERATOR` account and its fixtures with plain SQL.** The
+  verification queue, an open offer and a finished dispute are STATES no customer/provider route can
+  produce on demand, and the actions under test are the admin ones that change them. The suite drives
+  the real OTP UI for authentication; only the starting state is seeded.

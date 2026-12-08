@@ -124,6 +124,15 @@ fake-request throttling, off-app-payment reporting, SOS escalation.
 of those actions appears in the audit log; the trust-and-safety signals are derived by a scheduled job,
 not hard-coded; `security-auditor` findings fixed (this phase is security-critical).
 
+**Status 2026-12-08: implementation complete and gated; device acceptance of the provider app is
+still owed (Phase 4's KL-41).** The dashboard has the verification queue over admin-configurable
+document requirements, the live map on the Phase 4 tile pipeline, tariff versioning with the hard
+cap, disputes and reports, ban/suspend (with the offer-cancellation integration test), the audit-log
+viewer, metrics, directory moderation, and RBAC between `ADMIN` and `MODERATOR`. KL-39 is closed: the
+socket and HTTP position paths now share one ingest that stores before it broadcasts. SOS escalation,
+repeated-cancellation detection, fake-request throttling and off-app-payment reporting are NOT built
+in this phase and are recorded as open scope in the register/report rather than faked.
+
 ### Phase 6 — Adapters, notifications, partner API and webhooks
 
 SMS/OTP + email fallback, FCM and Web Push, payment adapter behind the flag, partner keys with scopes

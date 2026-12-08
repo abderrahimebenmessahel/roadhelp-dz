@@ -185,23 +185,46 @@ POST /v1/directory/entries/{id}/reports  { "reason": "WRONG_DATA", "description"
 
 ## 7. Admin
 
+The internal dashboard (`apps/web-admin`) is the only caller. These routes are deliberately **not** in
+`openapi.yaml` (docs/SECURITY.md §3): the published contract is what third parties may call, and the
+dashboard is not a public API. Every route is behind the bearer guard; role checks happen in the
+service AND in the guard (`@Roles`), and every mutation writes an `audit_log` row in the same
+transaction as the change.
+
 ```http
-GET  /v1/admin/providers?status=PENDING
-POST /v1/admin/providers/{id}/verify    { "decision": "APPROVE" | "REJECT", "reason": "…" }
-POST /v1/admin/providers/{id}/suspend   { "reason": "…", "days": 30 }
-GET  /v1/admin/requests?status=…        # live map feed
-POST /v1/admin/tariffs                  { "…", "effectiveFrom": "2026-12-01" }
-POST /v1/admin/extra-charges/{id}/approve
-GET  /v1/admin/disputes?status=OPEN
-POST /v1/admin/disputes/{id}/resolve    { "resolution": "…" }
-GET  /v1/admin/audit-log?entityType=&entityId=&cursor=
-GET  /v1/admin/metrics                  # dispatch latency, acceptance, cancellations, cap hits
+GET  /v1/admin/queue?status=PENDING&limit=50       the verification queue, oldest first
+GET  /v1/admin/providers/{id}/verification         requirement states + documents for one provider
+POST /v1/admin/providers/{id}/status               { "status": "VERIFIED" | "SUSPENDED" | "BANNED", "reason"?: "…" }
+GET  /v1/admin/audit?entityType=&entityId=&action=&limit=&offset=
+GET  /v1/admin/metrics                             counts for the board
+GET  /v1/admin/live                                active requests + online providers, COARSE positions
+GET  /v1/admin/tariffs                             the version in force + recent versions
+POST /v1/admin/tariffs                             a NEW version (never an edit), cap enforced
+GET  /v1/admin/disputes                            DISPUTED requests + ratings that carry a report
+POST /v1/admin/requests/{id}/dispute               DONE -> DISPUTED, reason required
+POST /v1/admin/requests/{id}/resolve               DISPUTED -> RESOLVED, reason required
 ```
 
-Every admin write adds an `audit_log` row and, for money or bans, an entry in
-`docs/KNOWN-LIMITS.md` only if it needed an exception.
+Existing provider-document routes also serve the queue: `GET/POST/PATCH /v1/admin/document-requirements`,
+`POST /v1/admin/documents/{id}/review`, `POST /v1/admin/documents/{id}/download-url`; the directory's
+moderation routes live under `/v1/admin/directory/entries`.
 
----
+Rules the routes enforce:
+
+- **Verify requires documents.** `VERIFIED` is refused with `409 conflict` while any required, active
+  requirement is not satisfied (missing, pending, rejected, expired or expiry-less).
+- **Suspend/ban cancels offers.** The status change, the cancellation of every `OFFERED` offer and the
+  audit row commit together; `is_online` becomes false and dispatch's candidate query (which requires
+  `VERIFIED`) excludes the provider. A job already HELD is left in place: the customer is mid-service,
+  and re-dispatch is not a reason to strand them.
+- **Tariffs are versions.** Creating one closes the previous version at `now()` and inserts the next
+  `version`; a request's frozen snapshot still points at the version it was priced with (ADR-0010).
+  The vehicle-class multipliers are COPIED from the predecessor in the same transaction: a version
+  without them cannot price anything, so it is refused rather than activated.
+- **Disputes use the state machine.** `DONE -> DISPUTED -> RESOLVED` through `@roadhelp/dispatch`'s
+  persisted machine, with the history row; an illegal source status is `409`, not a silent no-op.
+- **Live positions are coarse.** Three decimals (~110 m), the platform's idle precision, so a
+  dashboard screenshot is no more precise than a customer's map.
 
 ## 8. Partner API (`/v1`) and webhooks
 

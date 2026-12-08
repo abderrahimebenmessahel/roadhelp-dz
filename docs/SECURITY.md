@@ -96,17 +96,17 @@ flowchart TB
 
 ### I — Information disclosure
 
-| Threat                                                 | Mitigation                                                                                                                      |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| Another customer reads my request                      | Object-level authorization on every id: ownership is checked in SQL `WHERE` clauses, not only in a guard                        |
-| Another provider sees a competitor's position          | Provider positions are shared only with the customer of the active request and admins                                           |
-| Exact pickup address exposed via share-trip            | Share links show a **coarse** position, vehicle class and ETA only — never the phone number or address                          |
-| Error messages leaking internals                       | RFC 7807 with a stable `code`; stack traces, SQL and internal ids never leave the process                                       |
-| Documents (ID, licence) exposed                        | MinIO objects are private; access is via short-lived pre-signed URLs bound to the admin who requested them                      |
-| Enumeration of phone numbers                           | OTP endpoints respond identically whether or not the number exists                                                              |
-| Geocoding/ routing provider learning our users' habits | Self-hosted Nominatim and OSRM for production; public endpoints are development-only                                            |
-| Logs containing location or tokens                     | Structured logging with an explicit field allow-list; location payloads are logged at debug level only, and never in production |
-| OpenAPI spec leaking internal endpoints                | The published spec excludes admin routes and internal diagnostics                                                               |
+| Threat                                                 | Mitigation                                                                                                                                                                               |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Another customer reads my request                      | Object-level authorization on every id: ownership is checked in SQL `WHERE` clauses, not only in a guard                                                                                 |
+| Another provider sees a competitor's position          | Provider positions go only to the customer of the active request and admins; a provider's room membership is evicted when the job ends or the account is suspended (Phase 5 audit, HIGH) |
+| Exact pickup address exposed via share-trip            | Share links show a **coarse** position, vehicle class and ETA only — never the phone number or address                                                                                   |
+| Error messages leaking internals                       | RFC 7807 with a stable `code`; stack traces, SQL and internal ids never leave the process                                                                                                |
+| Documents (ID, licence) exposed                        | MinIO objects are private; access is via short-lived pre-signed URLs bound to the admin who requested them                                                                               |
+| Enumeration of phone numbers                           | OTP endpoints respond identically whether or not the number exists                                                                                                                       |
+| Geocoding/ routing provider learning our users' habits | Self-hosted Nominatim and OSRM for production; public endpoints are development-only                                                                                                     |
+| Logs containing location or tokens                     | Structured logging with an explicit field allow-list; location payloads are logged at debug level only, and never in production                                                          |
+| OpenAPI spec leaking internal endpoints                | The published spec excludes admin routes and internal diagnostics                                                                                                                        |
 
 ### D — Denial of service
 
@@ -121,13 +121,31 @@ flowchart TB
 
 ### E — Elevation of privilege
 
-| Threat                                    | Mitigation                                                                                                                  |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| A customer reaching admin routes          | RBAC guards on every module; `ADMIN` and `SUPER_ADMIN` are separate roles and route groups                                  |
-| A provider reading another provider's job | Ownership checked in the query; a provider can only read the job it holds the accepted offer for                            |
-| A suspended provider continuing to work   | Suspension forces `is_online = false`, cancels open offers, and the job route re-checks provider status on every transition |
-| A partner key escalating scope            | Scopes are enforced server-side on the key's own scope list; a key cannot be widened by a request body                      |
-| Token key compromise                      | `tokenVersion` per deployment; bumping it invalidates every access token immediately; the signing key is env-only           |
+**RBAC matrix (Phase 5).** `ADMIN` and `SUPER_ADMIN` may do everything. `MODERATOR` is a staff role
+added in migration 011 with a deliberately narrower mandate — it can read every dashboard, review
+submitted documents, moderate the directory and open/resolve disputes, but it cannot verify,
+suspend or ban a provider, create a tariff version, or configure document requirements. The UI does
+not render the controls it may not use, the guard refuses the route, and the service re-checks; the
+tests assert both the allowed and the refused path.
+
+| Action                                              | ADMIN / SUPER_ADMIN | MODERATOR   |
+| --------------------------------------------------- | ------------------- | ----------- |
+| Read queue, live, metrics, audit, tariffs, disputes | yes                 | yes         |
+| Review a submitted document                         | yes                 | yes         |
+| Approve / reject a directory entry                  | yes                 | yes         |
+| Open or resolve a dispute                           | yes                 | yes         |
+| Verify / suspend / ban a provider                   | yes                 | **no**      |
+| Create a tariff version                             | yes                 | **no**      |
+| Create / edit document requirements                 | yes                 | **no**      |
+| See an unmasked directory phone                     | yes                 | no (masked) |
+
+| Threat                                    | Mitigation                                                                                                                                             |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A customer reaching admin routes          | RBAC on every route: a global bearer guard, `@Roles` metadata, and a service check; `ADMIN`, `SUPER_ADMIN` and `MODERATOR` are distinct (matrix above) |
+| A provider reading another provider's job | Ownership checked in the query; a provider can only read the job it holds the accepted offer for                                                       |
+| A suspended provider continuing to work   | Suspension forces `is_online = false`, cancels open offers, and the job route re-checks provider status on every transition                            |
+| A partner key escalating scope            | Scopes are enforced server-side on the key's own scope list; a key cannot be widened by a request body                                                 |
+| Token key compromise                      | `tokenVersion` per deployment; bumping it invalidates every access token immediately; the signing key is env-only                                      |
 
 ---
 
