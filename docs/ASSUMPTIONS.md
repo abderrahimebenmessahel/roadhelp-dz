@@ -344,3 +344,21 @@ These belong to the owner. The register records the absence of an answer on purp
   verification queue, an open offer and a finished dispute are STATES no customer/provider route can
   produce on demand, and the actions under test are the admin ones that change them. The suite drives
   the real OTP UI for authentication; only the starting state is seeded.
+- **A51 — The Android test route is an EAS development build, not Expo Go.** Expo Go in Play Store is
+  SDK 58 and this app is SDK 52, and Expo's own documentation states that `TaskManager` / foreground
+  and background services are not available in Expo Go on Android. A development APK is the only route
+  that can really test background location. The SDK was NOT upgraded: it would be a large, risky
+  migration and still would not enable background services in Expo Go. Evidence and quotes are in
+  `docs/DEVICE-ACCEPTANCE.md` §0.
+- **A52 — `device:scenario` is a fixture, not a product rule.** It takes other seeded providers
+  offline and re-centres the chosen provider's ~2 km coverage polygon on the coordinates passed, so a
+  request from the owner's actual location can reach the phone. `device:cleanup` restores the previous
+  online flags and the original polygon from `apps/mobile-provider/.device-scenario.json`.
+- **A53 — LAN exposure is an override file, never the default stack.** `compose/docker-compose.lan.yml`
+  replaces the API's `127.0.0.1` binding with a LAN binding, and only for the duration of the test;
+  the base compose file is untouched. The Windows firewall rule is printed as a copy-paste elevated
+  command, never applied silently. Cleartext HTTP is enabled only in the `development` EAS profile.
+- **A54 — `pnpm device:otp` requests a fresh code before reading it.** The API stores OTPs hashed and
+  a code is single-use, so merely reading the last logged line can print an expired or consumed code.
+  The script calls the real OTP request endpoint, then reads the console adapter's line; the console
+  adapter remains development-only and is refused in production by its own guard.

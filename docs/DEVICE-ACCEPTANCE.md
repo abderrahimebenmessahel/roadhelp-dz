@@ -1,174 +1,170 @@
-# Device acceptance — the provider app on your own Android phone
+# قبول الجهاز — تطبيق المزوّد على هاتف Android الخاص بك
 
-This is the checklist the Phase 4 report owes: the provider app has never run on a phone in this
-development environment (KL-41). Follow it on your own Android device; each step says what to do,
-what a PASS looks like, and where the evidence lives. Do not mark a step PASS from memory — write the
-observed result.
+هذه هي قائمة Phase 4 التي بقيت مفتوحة (KL-41). الهدف: أن تختبر أنت التطبيق على هاتف حقيقي، لا أن
+يثبت حاسوب الاختبارات أنه يعمل. كل خطوة تقول ما تفعله، وما هو النجاح، وأين تسجّل الدليل. لا تسجّل
+PASS من الذاكرة: اكتب ما رأيته.
 
-The app talks to **your PC's** API and map, not to the internet. That is the point: no public service
-is involved. A phone cannot reach your PC's `127.0.0.1`, so one of the two connection methods below is
-required.
+- **تاريخ**: 2026-12-08
+- **التطبيق**: `apps/mobile-provider` — Expo SDK 52، `expo-location` 18.0.10،
+  `expo-task-manager` 12.0.6، React Native 0.76.9.
+- **الهدف**: الهاتف يتصل بـ API على حاسوبك عبر الشبكة المحلية. لا خدمة عامة، لا خادم بلاطات عام.
 
-## 0. Before you start
+## 0. الخلاصة أولاً: الطريق المختار، ولماذا
 
-- A PC with this repository checked out and Docker Desktop running.
-- `pnpm install` has been run; `pnpm infra:up` (or `docker compose up -d`) is up and healthy:
-  `docker ps` shows `roadhelp-api`, `roadhelp-postgres`, `roadhelp-redis`, `roadhelp-tileserver`.
-- Seed data exists: `pnpm seed` (or `pnpm infra:seed`). It creates the customer, the admin, and the
-  providers the app signs in as.
-- Expo Go installed on the phone (Play Store), same major SDK as the app (Expo SDK 52).
-- The phone and the PC on the same Wi-Fi network.
+**الطريق: development build (APK) من EAS + Metro على شبكتك. ليس Expo Go.**
 
-### Choose how the phone reaches the API
+الأدلة، لا التخمين:
 
-**A. USB cable (recommended; no firewall or IP changes).** Connect the phone with USB debugging on
-and run:
+1. **Expo Go في Play Store يتبع أحدث SDK.** صفحة <https://expo.dev/go> تعرض الآن **SDK 58
+   (latest)** فقط، ولا تعرض SDK 52. تطبيقك على SDK 52، لذلك Expo Go الحالي لا يفتحه.
+2. **حتى لو وجدت APK قديماً لـ Expo Go من SDK 52، لن يفيد في اختبار الموقع في الخلفية.** توثيق
+   Expo الرسمي لـ `TaskManager` يقول حرفياً:
+   > "With Expo Go, `TaskManager` is not available on Android, and does not support background
+   > execution on iOS."
+   > وتوثيق `expo-location` يقول:
+   > "Foreground and background services are not available in Expo Go for Android. Instead, we
+   > recommend using a development build to avoid limitations."
+   > المصدر: <https://docs.expo.dev/versions/latest/sdk/task-manager/> و
+   > <https://docs.expo.dev/versions/latest/sdk/location/>.
+3. **التطبيق نفسه يحتاج `TaskManager`.** `watchPositionAsync` لا يسلّم موقعاً والتطبيق في الخلفية.
+   لذلك أُضيف `src/tracking/background.ts` يستعمل `TaskManager.defineTask` +
+   `startLocationUpdatesAsync` مع foreground service، ولا يعمل هذا في Expo Go على Android.
+4. **لماذا لا نرقّي التطبيق إلى SDK 58؟** الترقية تعني قفزة SDK وReact Native وكل تبعيات Expo،
+   وتبقى مشكلة الخلفية قائمة لأن Expo Go لا يشغّل background services على Android. الترقية مخاطرة
+   كبيرة بلا مكسب لهذا الاختبار، فلم تُنفّذ. هذا قرار واعٍ لا سهو.
 
-```bash
-adb reverse tcp:4000 tcp:4000
-```
+**النتيجة العملية**: تثبّت APK واحداً (development build) على الهاتف. ليس Expo Go.
 
-Then start the app with the device-local address:
-
-```bash
-cd apps/mobile-provider
-EXPO_PUBLIC_API_URL=http://127.0.0.1:4000/v1 pnpm start
-```
-
-(`adb reverse` makes the PHONE's 4000 port reach the PC's 4000. Metro's own port is forwarded by
-Expo automatically.)
-
-**B. Same Wi-Fi (no cable).** The compose stack binds the API to `127.0.0.1` only, so first expose it
-on the LAN for the duration of this test — edit `compose/docker-compose.yml`'s `api` ports to
-`"4000:4000"`, then `pnpm infra:up` again — and find your PC's LAN address (`ipconfig`, the IPv4 of
-the Wi-Fi adapter). Start the app with:
+### بناء APK مرة واحدة
 
 ```bash
-cd apps/mobile-provider
-EXPO_PUBLIC_API_URL=http://192.168.1.23:4000/v1 pnpm start   # your IP, not this one
+pnpm device:build
 ```
 
-Allow inbound TCP 4000 and 8081 in Windows Firewall when prompted. **Put the port binding back to
-`127.0.0.1:4000:4000` when the test is over** — a development API on the LAN is not something to
-leave running.
+- يحتاج حساب Expo مجاني. أول مرة يسألك `eas` عن تسجيل الدخول ثم عن إنشاء مشروع EAS؛ وافق.
+- البناء السحابي مجاني في الخطة المجانية (طابور أطول). الملف الناتج **APK** لأن
+  `apps/mobile-provider/eas.json` يضع `developmentClient: true` و`distribution: "internal"` و
+  `android.buildType: "apk"`.
+- عند انتهاء البناء، افتح الرابط/QR الذي يطبعه EAS على الهاتف وثبّت التطبيق. اسمه
+  «RoadHelp DZ — مزوّد الخدمة»، وليس Expo Go.
+- HTTP مسموح فقط في هذا البناء التجريبي: `app.config.js` يضيف `usesCleartextTraffic` عندما
+  يضع بروفايل `development` المتغير `ROADHELP_DEV_CLEARTEXT=1`. بروفايل الإنتاج لا يضعه.
 
-Scan the QR code with Expo Go. The app opens on the sign-in screen.
+## 1. الطريق الأقصر (أمران بعد تثبيت الـ APK)
 
-## 1. Sign in (OTP)
+افتح **PowerShell** في جذر المشروع.
 
-| Do                                                                        | Expected PASS                                                                                 | Note                                                    |
-| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| Enter a seeded provider phone, e.g. `+213555000101`, and tap "أرسل الرمز" | the code field appears; the API container log shows `[otp:console] code for +213555000101`    | read the code with `docker logs --tail 50 roadhelp-api` |
-| Enter that code and tap "تحقّق"                                           | the five tabs appear (status, offers, job, money, waiting) and the header says "مزوّد الخدمة" |                                                         |
-| Open the app switcher and return                                          | still signed in (the keystore held the pair)                                                  |                                                         |
-| Sign out, sign in again                                                   | the OTP flow works a second time; the previous session does not linger                        |                                                         |
+```bash
+pnpm device:prepare
+```
 
-FAIL notes to capture: the exact error text, whether the code field appeared, and the last 30 lines of
-`docker logs roadhelp-api`.
+- يفحص Docker والحاويات، يفتح API على الشبكة المحلية عبر
+  `compose/docker-compose.lan.yml` (ملف override؛ `compose/docker-compose.yml` لا يُعدّل)،
+  يكتشف IPv4 لحاسوبك، يكتب `apps/mobile-provider/.env.local`، ويطبع أمر جدار الحماية ثم يشغّل
+  Metro ويعرض QR.
+- إذا طبع أمر جدار الحماية، شغّله مرة واحدة في PowerShell **كمسؤول** (Run as administrator):
 
-## 2. Verification status and documents
+```powershell
+New-NetFirewallRule -DisplayName "RoadHelp device test (API 4000, Metro 8082)" -Direction Inbound -Protocol TCP -LocalPort 4000,8082 -Action Allow -Profile Private
+```
 
-| Do                                                        | Expected PASS                                                                                                                                                                                                                                                                                             |
-| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Open the status tab                                       | the provider's status is shown in Arabic: "متحقّق، تخدم" for the seeded VERIFIED providers, "التحقق ما تمّش" for a PENDING one                                                                                                                                                                            |
-| For a PENDING provider, tap "حمّل وثيقة" and pick any PDF | either the upload completes and the requirement becomes "قيد المراجعة", or the app says storage is unavailable. MinIO is not running in this environment (KL-43): the API uses the in-memory adapter, and with `DOCUMENT_STORAGE=memory` the pre-signed PUT has nowhere real to go. Record which happened |
-| Approve a document as admin and reopen the tab            | the requirement state changes without reinstalling the app                                                                                                                                                                                                                                                |
+- امسح QR من داخل تطبيق RoadHelp المثبّت (أو من الكاميرا؛ الرابط `exp+roadhelp-provider://...`
+  يفتح التطبيق). لا تمسحه بـ Expo Go.
 
-The sentence "المنصة تسجّل اللي راجعته الإدارة…" must be visible: the platform records a review, it
-does not claim a licence is valid (docs/LEGAL-CHECKLIST.md §3).
+ثم، في نافذة PowerShell ثانية:
 
-## 3. Online/offline and location permissions
+```bash
+pnpm device:otp +213555000101
+```
 
-| Do                                                       | Expected PASS                                                                                 |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Tap the availability switch                              | the header switches to "متصل"; the API has `is_online = true` for this provider               |
-| Tap it again                                             | "غير متصل"; the API has `is_online = false`                                                   |
-| Tap the switch with location permission denied           | Android asks for location; refusing it must show a warning and must NOT claim tracking works  |
-| Grant foreground location, stay online, wait 2–3 minutes | a coarse position is written: `SELECT last_position_at FROM providers WHERE id = …` is recent |
+يطبع رمزاً جديداً من سجل API. أدخله في التطبيق. إن لم يظهر رمز، اضغط «أرسل الرمز» في التطبيق ثم
+أعد الأمر.
 
-## 4. Offers: accept, decline, timeout, lost race
+## 2. الفحص الكامل، خطوة بخطوة
 
-The seeded providers do not have live requests in front of them by default. Create one against the
-same region from the customer flow or with the simulator (`pnpm simulate`), or accept the test data
-from a previous simulator run.
+قبل البدء: إن لم تكن البيانات موجودة، شغّل `pnpm seed` مرة. المزوّد الافتراضي في هذا الدليل هو
+`+213555000101` (شاحنة سحب). السيناريو يختار نوع الطلب من قدرات المزوّد الحقيقية.
 
-| Do                                                    | Expected PASS                                                                           |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| When an offer arrives, read the countdown             | it counts down from the SERVER's `expiresAt`, not from when the screen opened           |
-| Tap "قبول"                                            | the job tab opens with the request; the customer's tracking screen shows this provider  |
-| On a second offer, tap "رفض"                          | the offer disappears and the provider is free for the next round                        |
-| Let an offer expire without tapping                   | the card shows "انتهى الوقت" and the accept button is disabled (the server refuses too) |
-| Tap accept on an offer another phone already accepted | "خداه ميكانيكي آخر" — a lost race, not a generic error                                  |
+| #   | افعل                                                                                                                      | النجاح المتوقع                                                                                                           | سجّل |
+| --- | ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---- |
+| 1   | `pnpm device:prepare`، ثم امسح QR من التطبيق المثبّت                                                                      | التطبيق يفتح على شاشة الدخول؛ لا رسالة «project is incompatible with this version of Expo Go»                            |      |
+| 2   | `pnpm device:otp +213555000101` ثم أدخل الرمز                                                                             | تظهر التبويبات الخمسة، والترويسة تقول «مزوّد الخدمة»                                                                     |      |
+| 3   | أغلق التطبيق من قائمة التطبيقات وافتحه                                                                                    | ما زلت مسجّلاً (الرموز في Keystore)                                                                                      |      |
+| 4   | فعّل «متصل» في تبويب الحالة                                                                                               | الترويسة «متصل»؛ وفي قاعدة البيانات `is_online = true`                                                                   |      |
+| 5   | `pnpm device:scenario --lat <lat> --lng <lng>` بإحداثياتك (داخل سطيف/برج بوعريريج)                                        | يطبع Request وOffer؛ يظهر عرض في تبويب العروض بعد ثوان                                                                   |      |
+| 6   | اقبل العرض                                                                                                                | يفتح تبويب الخدمة، والطلب ينتقل إلى «في الطريق»                                                                          |      |
+| 7   | اضغط «افتح الملاحة»                                                                                                       | Google Maps (أو تطبيق الخرائط) يفتح على الإحداثيات، بدوران تلقائي، بلا طلب تأكيد                                         |      |
+| 8   | قدّم الخدمة: «نطلعت للطريق» → «وصلت» → «حمّلت العربية» → «كملت»                                                           | كل ضغطة تنقل حالة قانونية واحدة؛ شاشة الزبون تتبع                                                                        |      |
+| 9   | في خدمة سحب، اسمح بالموقع «While using the app» أولاً، ثم «Allow all the time» عند طلب الخلفية، واسمح بالإشعارات إن سُئلت | يظهر إشعار دائم «تتبّع موقعك في الخدمة»؛ دون إذن الخلفية يظهر تحذير «تتبّع الموقع موقوف» ولا تدّعي المنصة أن التتبع يعمل |      |
+| 10  | والعرض مقبول، أطفئ الشاشة أو ضع الهاتف في جيبك 5 دقائق                                                                    | `last_position_at` يتحدّث كل ~5 ثوانٍ (الدقة 5 أرقام عشرية)                                                              |      |
+| 11  | أوقف الاتصال (تبويب الحالة)                                                                                               | يتوقف التتبع ويختفي إشعار الخدمة؛ لا تحديثات جديدة                                                                       |      |
+| 12  | جرّب رفض عرض، ثم دع عرضاً ينتهي بلا ضغط، ثم ارفع وثيقة                                                                    | الرفض يحرّر المزوّد؛ المنتهي يعطّل زر القبول؛ رفع الوثيقة يقول صراحة إن التخزين غير متاح أو يكمل حسب `DOCUMENT_STORAGE`  |      |
+| 13  | `pnpm device:cleanup`                                                                                                     | يعيد API إلى `127.0.0.1` فقط، يحذف `.env.local`، يعيد تغطية المزوّد وحالة الاتصال، ويطبع أمر حذف قاعدة الجدار            |      |
 
-## 5. Navigation hand-off
-
-| Do                                               | Expected PASS                                                                                       |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| On a held job in "في الطريق", tap "افتح الملاحة" | Google Maps (or the device's maps app) opens TURN-BY-TURN at the pickup coordinates, with no prompt |
-| On a device with no maps app                     | the app says "ما كاينش تطبيق ملاحة على الجهاز" and the coordinates remain readable on screen        |
-
-Check the URL that leaves the app: it must carry coordinates only — no request id, no customer name
-(docs/SECURITY.md §3-I).
-
-## 6. Job states, including LOADING
-
-| Do                                                                                              | Expected PASS                                                            |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| Move the job: "نطلعت للطريق" → "وصلت" → for a tow truck "حمّلت العربية" → "كملت"                | each tap advances exactly one legal state; the customer's screen follows |
-| For a vulcanisateur/mobile mechanic, after "وصلت" the next button is "بديت الخدمة" (no LOADING) | the class decides the step, not a hard-coded sequence                    |
-| Tap "نطلق الخدمة" on a held job                                                                 | the request returns to the search and the customer is re-matched         |
-
-## 7. Background location (the step a desk cannot verify)
-
-| Do                                                                                        | Expected PASS                                                                               |
-| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| With a job held, grant "Allow all the time" and disable battery optimisation for Expo Go  | the permission prompt appears exactly as Android words it; you must SEE it                  |
-| Put the phone in your pocket / turn the screen off for 5 minutes while driving or walking | `providers.last_position_at` keeps updating (active cadence: one every ~5 s, five decimals) |
-| While idle and online, wait 5 minutes                                                     | updates arrive every ~2 minutes at three decimals                                           |
-| Go offline                                                                                | updates stop; the subscription is torn down                                                 |
-
-Query the evidence on the PC:
+### دليل الخطوة 10 (الموقع في الخلفية)
 
 ```bash
 docker exec roadhelp-postgres psql -U roadhelp -d roadhelp -c \
-  "SELECT last_position_at, round(ST_Y(last_position::geometry)::numeric, 5) lat,
-          round(ST_X(last_position::geometry)::numeric, 5) lng
-     FROM providers ORDER BY last_position_at DESC NULLS LAST LIMIT 3;"
+  "SELECT p.last_position_at,
+          round(ST_Y(p.last_position::geometry)::numeric, 5) AS lat,
+          round(ST_X(p.last_position::geometry)::numeric, 5) AS lng
+     FROM providers p JOIN users u ON u.id = p.user_id
+    WHERE u.phone_e164 = '+213555000101';"
 ```
 
-PASS requires timestamps moving while the app is backgrounded. If Android suspends the app, record
-the model, Android version and what you saw; that is the value of this checklist.
+PASS: الطابع الزمني يتغيّر وأنت في الخلفية. FAIL: يتوقف عند إطفاء الشاشة. سجّل طراز الهاتف وإصدار
+Android وما رأيته بالضبط.
 
-## 8. Earnings and waiting points
+## 3. تسجيل النتيجة
 
-| Do                         | Expected PASS                                                                                                      |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Open the money tab         | the month's completed jobs and their sum, from the API; "هاذا الرقم إعلامي…" is visible (no commission, no payout) |
-| Move to the previous month | the previous month's total, or the empty-month sentence                                                            |
-| Open the waiting tab       | up to eight cells with request counts; no other provider's position is shown, only aggregated demand               |
+| #   | الخطوة                           | PASS / FAIL / BLOCKED | الدليل (لقطة، سطر سجل، صف SQL) |
+| --- | -------------------------------- | --------------------- | ------------------------------ |
+| 1   | فتح التطبيق من QR                |                       |                                |
+| 2   | الدخول برمز OTP                  |                       |                                |
+| 3   | البقاء مسجّلاً بعد إغلاق التطبيق |                       |                                |
+| 4   | متصل/غير متصل                    |                       |                                |
+| 5   | وصول العرض                       |                       |                                |
+| 6   | قبول العرض                       |                       |                                |
+| 7   | تسليم الملاحة                    |                       |                                |
+| 8   | حالات الخدمة بما فيها LOADING    |                       |                                |
+| 9   | أذونات الموقع والخلفية والإشعار  |                       |                                |
+| 10  | تحديث الموقع والشاشة مطفأة       |                       |                                |
+| 11  | التوقف عند قطع الاتصال           |                       |                                |
+| 12  | رفض/انتهاء عرض، رفع وثيقة        |                       |                                |
+| 13  | `pnpm device:cleanup`            |                       |                                |
 
-## 9. Push notifications
+عندما يمتلئ الجدول بالأدلة، أغلق KL-41 في `docs/KNOWN-LIMITS.md` واذكر طراز الهاتف وإصدار Android.
 
-**Not built in Phase 4.** The app has no push registration. A PASS here is "not applicable — no push
-surface exists", and the checklist item is closed when Phase 6 adds it.
+## 4. الأعطال المتوقعة
 
-## 10. What to record
+| العَرَض                                                   | السبب المرجّح                                                   | الحل                                                                                                                                                               |
+| --------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| الهاتف لا يفتح API                                        | جدار الحماية، أو شبكة «Public»، أو IP تغيّر                     | شغّل أمر `New-NetFirewallRule` أعلاه كمسؤول؛ اجعل شبكة Wi-Fi «Private»؛ أعد `pnpm device:prepare` ليكتب IP الجديد                                                  |
+| QR لا يفتح التطبيق                                        | ممسوح بـ Expo Go، أو APK غير مثبّت                              | امسح من داخل تطبيق RoadHelp المثبّت؛ ثبّت APK من رابط EAS                                                                                                          |
+| Metro لا يبدأ أو «port in use»                            | 8081 محجوز لخادم البلاطات في هذا المخزون                        | السكربت يستعمل 8082 عمداً؛ أوقف أي Metro قديم على 8082 ثم أعد `pnpm device:prepare`                                                                                |
+| «Project is incompatible with this version of Expo Go»    | فتحت المشروع في Expo Go                                         | هذا متوقع: المشروع SDK 52 وExpo Go الحالي SDK 58. استعمل development build                                                                                         |
+| «Unable to resolve module expo-task-manager» أو بناء قديم | الـ APK بُني قبل إضافة المكتبة                                  | أعد `pnpm device:build` وثبّت الـ APK الجديد                                                                                                                       |
+| رمز OTP لا يظهر                                           | لم تُطلب رسالة، أو `OTP_DELIVERER` ليس `console`، أو السجل قديم | اضغط «أرسل الرمز» في التطبيق ثم `pnpm device:otp <phone>`؛ تحقق `docker exec roadhelp-api printenv OTP_DELIVERER`                                                  |
+| إذن الموقع لا يعرض «Allow all the time»                   | Android 11+ يطلب الخلفية في شاشة إعدادات منفصلة                 | من التطبيق اسمح بالموقع ثم اختر «While using the app»؛ عند طلب الخلفية اختر «Allow all the time»؛ إن لم يظهر، افتح إعدادات التطبيق → Location → Allow all the time |
+| الإشعار الدائم لا يظهر                                    | إذن الإشعارات مرفوض (Android 13+)                               | اسمح بالإشعارات من إعدادات التطبيق؛ الخدمة قد تعمل دون إشعار ظاهر لكن التتبع في الخلفية مقيّد                                                                      |
+| السيناريو يقول «outside the launch region»                | إحداثيات خارج سطيف/برج بوعريريج                                 | استعمل إحداثيات داخل الصندوق: lat 35.39–36.88، lng 3.73–6.36                                                                                                       |
+| السيناريو لا يجد مزوّداً                                  | لم تشغّل `pnpm seed`، أو الهاتف/الحاسوب على شبكتين مختلفتين     | `pnpm seed` ثم أعد؛ تحقق أن الهاتف والحاسوب على نفس Wi-Fi                                                                                                          |
+| «No offer … worker healthy?»                              | عامل الإرسال متوقف أو الحاوية أُعيد تشغيلها بلا worker          | `docker ps --filter name=roadhelp-worker`؛ ثم `pnpm device:prepare` (يشغّل worker إن لزم)                                                                          |
 
-Copy this table into the phase report or an issue and fill it with what you OBSERVED:
+## 5. ما لم يُتحقق منه في هذه البيئة
 
-| #   | Step                                           | Pass / Fail / Blocked | Evidence (screenshot, log line, SQL row) |
-| --- | ---------------------------------------------- | --------------------- | ---------------------------------------- |
-| 1   | OTP sign-in and restore                        |                       |                                          |
-| 2   | Document upload or storage-unavailable message |                       |                                          |
-| 3   | Online/offline and permission prompt           |                       |                                          |
-| 4   | Offer accept / decline / expiry / lost race    |                       |                                          |
-| 5   | Navigation hand-off                            |                       |                                          |
-| 6   | Job states incl. LOADING vs IN_PROGRESS        |                       |                                          |
-| 7   | Background location while screen off           |                       |                                          |
-| 8   | Earnings and waiting points                    |                       |                                          |
-| 9   | Push (N/A)                                     |                       |                                          |
-| 10  | Arabic RTL layout on a real screen             |                       |                                          |
+- **الهاتف نفسه**: لا هاتف ولا محاكي هنا. كل ما سبق أعلاه مُختبَر على الحاسوب (السكربتات، الـ API،
+  الإرسال، قاعدة البيانات)، إلا الخطوات التي تحتاج إصبعك: الأذونات، إشعار الخدمة، الشاشة المطفأة،
+  الملاحة، ورفع وثيقة حقيقي.
+- **بناء EAS**: يحتاج حساب Expo وتسجيل دخول؛ لم يُنفّذ هنا. أُعدّ `eas.json` والتبعيات، ولم يُبنَ
+  APK في هذه الجلسة.
+- **Push**: غير مبني أصلاً (Phase 6)؛ لا توجد خطوة PASS له.
+- **MinIO**: غير متاح (KL-43)، فرفع الوثيقة قد يقول «التخزين غير متاح»؛ سجّل الذي حدث.
 
-When every row has evidence, close KL-41 in `docs/KNOWN-LIMITS.md` and record the device model and
-Android version beside the result. Until then the app's device behaviour stays **unverified**, no
-matter how many tests are green.
+## 6. تنظيف
+
+```bash
+pnpm device:cleanup
+```
+
+ثم أوقف Metro بـ Ctrl+C، واحذف قاعدة الجدار إن كنت أضفتها (الأمر يطبعه cleanup).
