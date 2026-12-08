@@ -41,34 +41,44 @@ interface FakeRows {
 }
 
 function fakePool(rows: FakeRows): pg.Pool {
+  const query = (text: string) => {
+    if (text.includes("FROM providers WHERE user_id")) {
+      // VERIFIED unless the test says otherwise: every other suite builds a provider that may
+      // reach the job surface, which is the case the route's own verification check must allow.
+      return Promise.resolve({
+        rowCount: rows.providerId === undefined ? 0 : 1,
+        rows:
+          rows.providerId === undefined
+            ? []
+            : [{ id: rows.providerId, status: rows.providerStatus ?? "VERIFIED" }],
+      });
+    }
+    if (text.includes("SELECT o.request_id FROM offers o")) {
+      return Promise.resolve({
+        rowCount: rows.heldStatus === undefined ? 0 : 1,
+        rows: rows.heldStatus === undefined ? [] : [{ request_id: REQUEST }],
+      });
+    }
+    if (text.includes("SELECT r.status")) {
+      return Promise.resolve({
+        rowCount: rows.heldStatus === undefined ? 0 : 1,
+        rows: rows.heldStatus === undefined ? [] : [{ status: rows.heldStatus }],
+      });
+    }
+    // The rounds this request has already spent, which decides the round a release enqueues.
+    if (text.includes("SELECT dispatch_attempts")) {
+      return Promise.resolve({
+        rowCount: rows.attempts === undefined ? 0 : 1,
+        rows: rows.attempts === undefined ? [] : [{ dispatch_attempts: rows.attempts }],
+      });
+    }
+    return Promise.resolve({ rowCount: 0, rows: [] });
+  };
+  // A release runs its request transition and offer close in one transaction, so the fake pool must
+  // hand out a client that runs the same statements and a `release`.
   const pool = {
-    query: (text: string) => {
-      if (text.includes("FROM providers WHERE user_id")) {
-        // VERIFIED unless the test says otherwise: every other suite builds a provider that may
-        // reach the job surface, which is the case the route's own verification check must allow.
-        return Promise.resolve({
-          rowCount: rows.providerId === undefined ? 0 : 1,
-          rows:
-            rows.providerId === undefined
-              ? []
-              : [{ id: rows.providerId, status: rows.providerStatus ?? "VERIFIED" }],
-        });
-      }
-      if (text.includes("SELECT r.status")) {
-        return Promise.resolve({
-          rowCount: rows.heldStatus === undefined ? 0 : 1,
-          rows: rows.heldStatus === undefined ? [] : [{ status: rows.heldStatus }],
-        });
-      }
-      // The rounds this request has already spent, which decides the round a release enqueues.
-      if (text.includes("SELECT dispatch_attempts")) {
-        return Promise.resolve({
-          rowCount: rows.attempts === undefined ? 0 : 1,
-          rows: rows.attempts === undefined ? [] : [{ dispatch_attempts: rows.attempts }],
-        });
-      }
-      return Promise.resolve({ rowCount: 0, rows: [] });
-    },
+    query,
+    connect: () => Promise.resolve({ query, release: () => undefined }),
   };
   return pool as unknown as pg.Pool;
 }
@@ -109,19 +119,25 @@ class FakeState {
 
 interface FakeGateway {
   emitted: { room: string; event: string; payload: unknown }[];
+  evictions: { userId: string; requestId: string }[];
   emitToRequest(requestId: string, event: string, payload: unknown): void;
+  evictUserFromRoom(userId: string, requestId: string): void;
 }
 
 function fakeGateway(): RealtimeGateway & FakeGateway {
   const gateway: FakeGateway = {
     emitted: [],
+    evictions: [],
     emitToRequest(requestId: string, event: string, payload: unknown): void {
       this.emitted.push({ room: requestId, event, payload });
     },
+    evictUserFromRoom(userId: string, requestId: string): void {
+      this.evictions.push({ userId, requestId });
+    },
   };
-  // The controller only ever calls `emitToRequest`, so the fake is structurally the gateway as far
-  // as this route is concerned. The cast is the boundary of the unit test, and the integration
-  // suite proves the real gateway's rooms.
+  // The controller only ever calls these two methods, so the fake is structurally the gateway as
+  // far as this route is concerned. The cast is the boundary of the unit test, and the gateway's
+  // own suite proves the room walk.
   return gateway as unknown as RealtimeGateway & FakeGateway;
 }
 
@@ -378,5 +394,86 @@ describe("POST /v1/providers/me/jobs/:id/status", () => {
 
     expect(error).toBeInstanceOf(DomainError);
     expect((error as DomainError).code).toBe("unauthenticated");
+  });
+});
+
+describe("POST /v1/providers/me/location", () => {
+  const validBody = { lat: 36.1912, lng: 5.4112 };
+
+  function locationController(
+    positions: unknown,
+    heldStatus?: string,
+  ): {
+    controller: ProviderJobsController;
+    gateway: RealtimeGateway & FakeGateway;
+  } {
+    const gateway = fakeGateway();
+    const built = new ProviderJobsController(
+      fakePool({ providerId: PROVIDER_ROW, ...(heldStatus === undefined ? {} : { heldStatus }) }),
+      gateway,
+      positions as never,
+      new FakeState("ACCEPTED") as unknown as RequestStateMachine,
+      fakeQueue(),
+    );
+    return { controller: built, gateway };
+  }
+
+  it("delegates the write to the shared ingest with the database's holding answer", async () => {
+    const calls: unknown[][] = [];
+    const positions = {
+      acceptPosition: (...args: unknown[]) => {
+        calls.push(args);
+        return Promise.resolve({
+          accepted: true,
+          position: { lat: 36.191, lng: 5.411 },
+          precisionDecimals: 3,
+        });
+      },
+    };
+    const { controller: built } = locationController(positions);
+
+    const answer = (await built.location(validBody, PROVIDER_CALLER)) as {
+      stored: { lat: number; lng: number };
+      precisionDecimals: number;
+      broadcastingTo: string | null;
+    };
+
+    // No held request in the fake pool: the ingest is told `holding=false` and the answer is the
+    // idle precision. The route no longer writes SQL itself (KL-39).
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[0]).toBe(PROVIDER_ROW);
+    expect(calls[0]?.[2]).toBe(false);
+    expect(answer.stored).toEqual({ lat: 36.191, lng: 5.411 });
+    expect(answer.precisionDecimals).toBe(3);
+    expect(answer.broadcastingTo).toBeNull();
+  });
+
+  it("broadcasts at the active precision while the provider holds the job", async () => {
+    const positions = {
+      acceptPosition: () =>
+        Promise.resolve({
+          accepted: true,
+          position: { lat: 36.19123, lng: 5.41123 },
+          precisionDecimals: 5,
+        }),
+    };
+    const { controller: built, gateway } = locationController(positions, "IN_PROGRESS");
+
+    const answer = (await built.location(validBody, PROVIDER_CALLER)) as {
+      broadcastingTo: string | null;
+    };
+
+    expect(answer.broadcastingTo).toBe(REQUEST);
+    expect(gateway.emitted).toHaveLength(1);
+    expect(gateway.emitted[0]?.event).toBe("provider.position");
+  });
+
+  it("maps a refused window to the documented rate_limited problem", async () => {
+    const positions = { acceptPosition: () => Promise.resolve({ accepted: false }) };
+    const { controller: built } = locationController(positions);
+
+    await expect(built.location(validBody, PROVIDER_CALLER)).rejects.toMatchObject({
+      code: "rate_limited",
+    });
   });
 });

@@ -122,6 +122,10 @@ const REQUEST_IS_OFFERED = {
   match: /SELECT status FROM service_requests/,
   rows: [{ status: "OFFERED" }],
 };
+const PROVIDER_IS_ELIGIBLE = {
+  match: /SELECT 1 FROM providers/,
+  rows: [{ "?column?": 1 }],
+};
 const OFFER_STILL_OPEN = {
   match: /UPDATE offers SET status = 'ACCEPTED'/,
   rowCount: 1,
@@ -142,6 +146,7 @@ function handlers(...overrides: readonly Handler[]): Handler[] {
     ...overrides,
     OFFER_IS_OPEN,
     REQUEST_IS_OFFERED,
+    PROVIDER_IS_ELIGIBLE,
     OFFER_STILL_OPEN,
     PROVIDER_HAS_USER,
     { match: /UPDATE offers SET status = 'EXPIRED'/, rowCount: 1 },
@@ -166,13 +171,17 @@ describe("the acceptance transaction", () => {
     const acceptIndex = statements.findIndex((text) =>
       text.startsWith("UPDATE offers SET status = 'ACCEPTED'"),
     );
+    const eligibilityIndex = statements.findIndex((text) =>
+      text.startsWith("SELECT 1 FROM providers"),
+    );
     const siblingIndex = statements.findIndex((text) =>
       text.startsWith("UPDATE offers SET status = 'EXPIRED'"),
     );
     // The request row is locked BEFORE the offer is updated: that fixed order is what makes two
     // providers accepting two offers of one request impossible to deadlock (found by review).
     expect(lockIndex).toBeGreaterThan(-1);
-    expect(acceptIndex).toBeGreaterThan(lockIndex);
+    expect(eligibilityIndex).toBeGreaterThan(lockIndex);
+    expect(acceptIndex).toBeGreaterThan(eligibilityIndex);
     expect(siblingIndex).toBeGreaterThan(acceptIndex);
     expect(statements[statements.length - 1]).toBe("COMMIT");
 
@@ -232,6 +241,28 @@ describe("the acceptance transaction", () => {
       reason: "offer_not_open",
     });
     expect(machine.calls).toEqual([]);
+  });
+
+  it("refuses an acceptance whose provider is no longer eligible, before touching the offer", async () => {
+    // The SHARE lock returns no row: a suspension (or an offline switch) committed between the offer
+    // being created and this tap. The guarded UPDATE is never reached, so no ACCEPTED row can exist
+    // for a suspended provider (Phase 5 security audit, MEDIUM).
+    const { pool, recorded } = scriptedPool(
+      handlers({ match: /SELECT 1 FROM providers/, rows: [] }),
+    );
+    const machine = recordingState();
+    const service = new AcceptanceService(pool, machine);
+
+    expect(await service.attempt("offer-1", "p-1", "PROVIDER")).toEqual({
+      won: false,
+      requestId: "r-1",
+      reason: "offer_not_open",
+    });
+    expect(machine.calls).toEqual([]);
+    const statements = recorded.map((entry) => entry.text.replace(/\s+/g, " ").trim());
+    expect(
+      statements.some((text) => text.startsWith("UPDATE offers SET status = 'ACCEPTED'")),
+    ).toBe(false);
   });
 
   it("names a cancelled request as not searchable rather than throwing", async () => {

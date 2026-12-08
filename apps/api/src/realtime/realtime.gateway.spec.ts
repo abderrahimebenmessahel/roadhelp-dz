@@ -2,7 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import type { Server, Socket } from "socket.io";
 import { RealtimeGateway } from "./realtime.gateway.js";
 import type { AuthorizationContext, SocketAuthenticator } from "./socket-auth.js";
-import { PositionIngest } from "./position.ingest.js";
+import { PositionIngest, type PositionWriter } from "./position.ingest.js";
+
+function inertPositions(): PositionIngest {
+  const writer: PositionWriter = {
+    query: () => Promise.resolve({ rowCount: 1 }),
+  };
+  return new PositionIngest(writer);
+}
 
 /** A socket double that records the rooms it was told to join or leave. */
 function fakeSocket(id = "s1") {
@@ -38,6 +45,11 @@ function fakeConnectedSocket(id: string, disconnected: boolean[]): Socket {
 /** A socket double with a data bag, so the authorizer can read a principal off it. */
 function socketWith(): unknown {
   return { id: "s1", data: { user: { userId: "u-1", role: "CUSTOMER" } } };
+}
+
+/** A socket whose principal is the PROVIDER the payload names. */
+function providerSocketWith(): unknown {
+  return { id: "s-p", data: { user: { userId: "u-provider", role: "PROVIDER" } } };
 }
 
 /** A server double that records every emit, including its payload. */
@@ -91,7 +103,7 @@ function gateway(
   authz: AuthorizationContext,
   auth: SocketAuthenticator = authenticator(),
 ): RealtimeGateway {
-  const gateway = new RealtimeGateway(authz, auth);
+  const gateway = new RealtimeGateway(authz, auth, inertPositions());
   (gateway as unknown as { server: Server }).server = server;
   return gateway;
 }
@@ -218,7 +230,7 @@ describe("emitting", () => {
   it("does not throw when no server is attached", () => {
     // A gateway constructed outside Nest has no server; emitting must degrade rather than crash the
     // process that is trying to tell a customer their provider is on the way.
-    const gw = new RealtimeGateway(authzAllowing(), authenticator());
+    const gw = new RealtimeGateway(authzAllowing(), authenticator(), inertPositions());
     expect(() =>
       gw.emitToAdmin("job.cancelled", { requestId: REQUEST, by: "SYSTEM" }),
     ).not.toThrow();
@@ -240,7 +252,7 @@ describe("provider.position", () => {
     const { server, emitted } = fakeServer();
     const gw = gateway(server, authzAllowing());
 
-    await gw.onPosition(socketWith() as never, payload);
+    await gw.onPosition(providerSocketWith() as never, payload);
 
     expect(emitted).toEqual([
       { room: "request:11111111-1111-1111-1111-111111111111", event: "provider.position" },
@@ -254,7 +266,7 @@ describe("provider.position", () => {
     const { server, payloads } = fakeServer();
     const gw = gateway(server, authzAllowing());
 
-    await gw.onPosition(socketWith() as never, {
+    await gw.onPosition(providerSocketWith() as never, {
       ...payload,
       lat: 36.191234567,
       lng: 5.4123456789,
@@ -315,29 +327,165 @@ describe("provider.position", () => {
     const { server, emitted } = fakeServer();
     const gw = gateway(server, authzDenying());
 
-    await gw.onPosition(socketWith() as never, payload);
+    await gw.onPosition(providerSocketWith() as never, payload);
 
     expect(emitted).toEqual([]);
   });
 
-  it("ignores a position outside Algeria's plausible box", async () => {
+  it("ignores a position outside the world's coordinate range", async () => {
     const { server, emitted } = fakeServer();
     const gw = gateway(server, authzAllowing());
 
-    await gw.onPosition(socketWith() as never, { ...payload, lat: 91, lng: 181 });
+    await gw.onPosition(providerSocketWith() as never, { ...payload, lat: 91, lng: 181 });
+
+    expect(emitted).toEqual([]);
+  });
+
+  it("STORES the position it broadcasts, through the one ingest (KL-39)", async () => {
+    const { server, payloads } = fakeServer();
+    const updates: unknown[][] = [];
+    const positions = new PositionIngest({
+      query: (text: string, values?: readonly unknown[]) => {
+        // The holding check is a SELECT; only the UPDATE is a write to assert.
+        if (text.includes("SELECT 1")) return Promise.resolve({ rowCount: 1 });
+        updates.push([...(values ?? [])]);
+        return Promise.resolve({ rowCount: 1 });
+      },
+    });
+    const gw = new RealtimeGateway(authzAllowing(), authenticator(), positions);
+    (gw as unknown as { server: Server }).server = server;
+
+    await gw.onPosition(providerSocketWith() as never, {
+      ...payload,
+      lat: 36.191234,
+      lng: 5.411234,
+    });
+
+    // The same row the HTTP fallback writes, at the ACTIVE precision: what the room saw is what the
+    // platform stored. Before this phase the socket broadcast went nowhere near the database.
+    expect(updates).toEqual([["22222222-2222-2222-2222-222222222222", 5.41123, 36.19123]]);
+    expect((payloads[0] as { lat?: number } | undefined)?.lat).toBeCloseTo(36.19123, 5);
+  });
+
+  it("does not broadcast a position whose write failed", async () => {
+    const { server, emitted } = fakeServer();
+    const positions = new PositionIngest({
+      query: (text: string) => {
+        // The holding check succeeds; the UPDATE rejects: the broadcast describes a stored position,
+        // so there must be none.
+        if (text.includes("SELECT 1")) return Promise.resolve({ rowCount: 1 });
+        return Promise.reject(new Error("database is down"));
+      },
+    });
+    const gw = new RealtimeGateway(authzAllowing(), authenticator(), positions);
+    (gw as unknown as { server: Server }).server = server;
+
+    await gw.onPosition(providerSocketWith() as never, payload);
+
+    expect(emitted).toEqual([]);
+  });
+
+  it("does not store or broadcast a socket position for a job the database no longer holds", async () => {
+    const { server, emitted } = fakeServer();
+    const updates: unknown[][] = [];
+    const positions = new PositionIngest({
+      query: (text: string, values?: readonly unknown[]) => {
+        if (text.includes("SELECT 1")) return Promise.resolve({ rowCount: 0 });
+        updates.push([...(values ?? [])]);
+        return Promise.resolve({ rowCount: 1 });
+      },
+    });
+    const gw = new RealtimeGateway(authzAllowing(), authenticator(), positions);
+    (gw as unknown as { server: Server }).server = server;
+
+    await gw.onPosition(providerSocketWith() as never, payload);
+
+    // A DONE or released job: no write at the active precision and nothing on the room.
+    expect(updates).toEqual([]);
+    expect(emitted).toEqual([]);
+  });
+
+  it("does not let a non-provider principal move a provider's marker", async () => {
+    const { server, emitted } = fakeServer();
+    const gw = gateway(server, authzAllowing());
+
+    // The authorization double allows the watch; the ROLE check is what stops a customer or an admin
+    // from writing somebody else's position.
+    await gw.onPosition(socketWith() as never, payload);
 
     expect(emitted).toEqual([]);
   });
 
   it("throttles a burst of positions for the same provider", async () => {
     const { server, emitted } = fakeServer();
-    const positions = new PositionIngest();
-    const gw = new RealtimeGateway(authzAllowing(), authenticator(), positions);
+    const positions = inertPositions();
+    const canWatchProvider = vi.fn(() => Promise.resolve(true));
+    const gw = new RealtimeGateway(
+      {
+        canWatchRequest: () => Promise.resolve(true),
+        canWatchProvider,
+        canWatchAdmin: () => false,
+      },
+      authenticator(),
+      positions,
+    );
     (gw as unknown as { server: Server }).server = server;
+    const socket = providerSocketWith();
 
-    await gw.onPosition(socketWith() as never, payload);
-    await gw.onPosition(socketWith() as never, payload);
+    await gw.onPosition(socket as never, payload);
+    await gw.onPosition(socket as never, payload);
 
     expect(emitted).toHaveLength(1);
+    // The second event never reaches the database: the per-socket floor is the first check.
+    expect(canWatchProvider).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("room eviction after the job ends", () => {
+  it("removes only the released provider and makes a rejoin prove the right again", async () => {
+    const canWatchRequest = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+    const providerJoin = vi.fn();
+    const providerLeave = vi.fn();
+    const customerLeave = vi.fn();
+    const provider = {
+      id: "s-p",
+      data: { user: { userId: "u-p", role: "PROVIDER" } },
+      join: providerJoin,
+      leave: providerLeave,
+    } as unknown as Socket;
+    const customer = {
+      id: "s-c",
+      data: { user: { userId: "u-c", role: "CUSTOMER" } },
+      join: vi.fn(),
+      leave: customerLeave,
+    } as unknown as Socket;
+    const server = {
+      sockets: {
+        adapter: { rooms: new Map([[`request:${REQUEST}`, new Set(["s-p", "s-c"])]]) },
+        sockets: new Map([
+          ["s-p", provider],
+          ["s-c", customer],
+        ]),
+      },
+    } as unknown as Server;
+    const authz: AuthorizationContext = {
+      canWatchRequest,
+      canWatchProvider: () => Promise.resolve(false),
+      canWatchAdmin: () => false,
+    };
+    const gw = gateway(server, authz);
+
+    await gw.onJoin(provider, { requestId: REQUEST });
+    expect(providerJoin).toHaveBeenCalledWith(`request:${REQUEST}`);
+
+    gw.evictUserFromRoom("u-p", REQUEST);
+    expect(providerLeave).toHaveBeenCalledWith(`request:${REQUEST}`);
+    expect(customerLeave).not.toHaveBeenCalled();
+
+    // The memoised answer was dropped with the membership: the second join asks the database again
+    // (which now says no) instead of being granted from a cache.
+    await gw.onJoin(provider, { requestId: REQUEST });
+    expect(canWatchRequest).toHaveBeenCalledTimes(2);
+    expect(providerJoin).toHaveBeenCalledTimes(1);
   });
 });

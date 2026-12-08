@@ -46,6 +46,22 @@ const OFFER_REQUEST_SQL = `
 const LOCK_REQUEST_SQL = `SELECT status FROM service_requests WHERE id = $1 FOR UPDATE`;
 
 /**
+ * The provider's eligibility, taken as a SHARE lock.
+ *
+ * The guarded UPDATE below re-reads the same conditions, but a plain read could pass under READ
+ * COMMITTED just before an administrator's suspension commits: the admin locks the provider row FOR
+ * UPDATE, cancels only `OFFERED` offers, and an acceptance that committed first would leave a
+ * SUSPENDED provider holding an ACCEPTED job. `FOR SHARE` conflicts with that `FOR UPDATE`, so the
+ * two decisions serialise — either the acceptance wins (the job is held, which suspension keeps on
+ * purpose) or the suspension wins and this returns no row (Phase 5 security audit, MEDIUM).
+ */
+const LOCK_PROVIDER_SQL = `
+  SELECT 1 FROM providers
+   WHERE id = $1 AND status = 'VERIFIED' AND is_online = true
+   FOR SHARE
+`;
+
+/**
  * The guarded acceptance.
  *
  * The third condition is the one a review almost missed: candidacy is filtered to VERIFIED providers
@@ -165,7 +181,16 @@ export class AcceptanceService {
         return { won: false, requestId, reason: "request_vanished" };
       }
 
-      // 3. The guarded update: its row count IS the race. Under the request lock, a concurrent
+      // 3. The provider's row, as a SHARE lock: this is what serialises acceptance against a
+      // concurrent suspension (which takes FOR UPDATE on the same row). No row means the provider is
+      // no longer eligible and the offer is a lost race, not an accepted job.
+      const eligible = await client.query(LOCK_PROVIDER_SQL, [providerId]);
+      if ((eligible.rowCount ?? 0) === 0) {
+        await client.query("ROLLBACK");
+        return { won: false, requestId, reason: "offer_not_open" };
+      }
+
+      // 4. The guarded update: its row count IS the race. Under the request lock, a concurrent
       // acceptance of a sibling offer cannot be mid-flight.
       const accepted = await client.query<{ request_id: string }>(ACCEPT_OFFER_SQL, [
         offerId,
@@ -176,7 +201,7 @@ export class AcceptanceService {
         return { won: false, requestId, reason: "offer_not_open" };
       }
 
-      // 4. The status must be one the state machine accepts ACCEPTED from. A request that was
+      // 5. The status must be one the state machine accepts ACCEPTED from. A request that was
       // cancelled, or already accepted by a provider who won the last round, is a lost race with a
       // named reason — never a 500.
       if (!ACCEPTABLE.includes(current)) {
@@ -188,7 +213,7 @@ export class AcceptanceService {
         };
       }
 
-      // 5. Who is accepting? Read from the database, not from the token: the timeline must name the
+      // 6. Who is accepting? Read from the database, not from the token: the timeline must name the
       // provider whose user accepted, which is the evidence a dispute is argued with.
       const providerUserId = await this.providerUserId(client, providerId);
       if (providerUserId === null) {
@@ -196,7 +221,7 @@ export class AcceptanceService {
         return { won: false, requestId, reason: "offer_not_open" };
       }
 
-      // 6. The transition and its history row, in this transaction, under this lock.
+      // 7. The transition and its history row, in this transaction, under this lock.
       const moved = await this.state.transition(
         requestId,
         "ACCEPTED",

@@ -37,7 +37,7 @@ import { CurrentCaller, requireCaller } from "../audit/caller.decorator.js";
 import type { Caller } from "../audit/audit-log.service.js";
 import { PG_POOL } from "../app.tokens.js";
 import { RealtimeGateway } from "../realtime/realtime.gateway.js";
-import { PositionIngest, reducePrecision } from "../realtime/position.ingest.js";
+import { PositionIngest } from "../realtime/position.ingest.js";
 import {
   parseAvailability,
   parseLocation,
@@ -156,27 +156,22 @@ export class ProviderJobsController {
     );
     const activeRequest = held.rows[0]?.request_id ?? null;
 
-    // The throttle the route's own documentation promised: the same per-provider window the socket
-    // path uses, so the fallback cannot be the unthrottled path (found by the Phase 2 security audit,
-    // which read this handler and found no throttle at all).
-    const now = Date.now();
-    if (!this.positions.shouldAccept(providerId, now)) {
+    // THE ONE INGEST (KL-39): throttle, reduce, STORE. The socket path calls the same method, so
+    // the fallback cannot be the unthrottled path and the stored row cannot disagree with the
+    // broadcast.
+    const accepted = await this.positions.acceptPosition(
+      providerId,
+      input,
+      activeRequest !== null,
+      Date.now(),
+    );
+    if (!accepted.accepted) {
       throw new DomainError(
         "rate_limited",
         "Position updates are limited to one every five seconds.",
       );
     }
-
-    const reduced = reducePrecision(input, activeRequest !== null);
-    const { lat, lng } = reduced;
-    this.positions.record(providerId, now);
-
-    await this.pool.query(
-      `UPDATE providers SET last_position = ST_SetSRID(ST_MakePoint($2, $3), 4326)::geography,
-                            last_position_at = now()
-       WHERE id = $1`,
-      [providerId, lng, lat],
-    );
+    const { lat, lng } = accepted.position;
 
     if (activeRequest !== null) {
       this.realtime.emitToRequest(activeRequest, "provider.position", {
@@ -189,10 +184,10 @@ export class ProviderJobsController {
     }
 
     return {
-      stored: { lat, lng },
+      stored: accepted.position,
       // The precision actually applied is returned, so a client cannot believe it is more precise
       // than the platform stores.
-      precisionDecimals: activeRequest === null ? 3 : 5,
+      precisionDecimals: accepted.precisionDecimals,
       broadcastingTo: activeRequest,
     };
   }
@@ -220,6 +215,9 @@ export class ProviderJobsController {
         "Only a verified provider may come online (docs/API-DESIGN.md §2).",
       );
     }
+    // Going offline forgets the throttle window: the provider's next shift should not begin with a
+    // position refused because of a timestamp from the previous one.
+    if (!input.isOnline) this.positions.forget(providerId);
     return { providerId, isOnline: input.isOnline };
   }
 
@@ -282,12 +280,50 @@ export class ProviderJobsController {
 
     const reason =
       input.reason ?? (input.status === "CANCELLED" ? "provider released the job" : null);
-    const moved = await this.state.transition(
-      requestId,
-      target,
-      { id: user.userId, role: "PROVIDER" },
-      { ...(reason === null ? {} : { reason }) },
-    );
+
+    // A RELEASE CLOSES THE ACCEPTED OFFER IN THE SAME TRANSACTION as the request transition.
+    // Leaving it ACCEPTED kept the `offers_one_accepted_per_request` unique index occupied — the
+    // next provider could not be accepted and the customer's request died on a 23505 — and kept the
+    // releaser authorised for the request room, because socket auth reads that same row (Phase 5
+    // review, should-fix). One transaction, so a failed transition leaves the job intact.
+    let moved: Awaited<ReturnType<RequestStateMachine["transition"]>>;
+    if (input.status === "CANCELLED") {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        moved = await this.state.transition(
+          requestId,
+          target,
+          { id: user.userId, role: "PROVIDER" },
+          { ...(reason === null ? {} : { reason }) },
+          client,
+        );
+        if (!moved.changed) {
+          throw new DomainError(
+            "conflict",
+            `the request moved to "${String(moved.to)}" before this update landed`,
+          );
+        }
+        await client.query(
+          `UPDATE offers SET status = 'CANCELLED', responded_at = now()
+            WHERE request_id = $1 AND provider_id = $2 AND status = 'ACCEPTED'`,
+          [requestId, providerId],
+        );
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw error;
+      } finally {
+        client.release();
+      }
+    } else {
+      moved = await this.state.transition(
+        requestId,
+        target,
+        { id: user.userId, role: "PROVIDER" },
+        { ...(reason === null ? {} : { reason }) },
+      );
+    }
 
     if (!moved.changed) {
       // Another actor moved the request first (the expiry timer, an admin). Reporting the row's
@@ -297,6 +333,14 @@ export class ProviderJobsController {
         "conflict",
         `the request moved to "${String(moved.to)}" before this update landed`,
       );
+    }
+
+    // When the move ends the provider's relationship with the request, drop their sockets from the
+    // request room BEFORE the status event. Otherwise the releaser keeps watching and receives the
+    // replacement provider's live position — exactly the access the room check exists to prevent
+    // (Phase 5 security audit, HIGH).
+    if (!PROVIDER_HELD_STATUSES.has(moved.to)) {
+      this.realtime.evictUserFromRoom(user.userId, requestId);
     }
 
     this.realtime.emitToRequest(requestId, "status.changed", {
