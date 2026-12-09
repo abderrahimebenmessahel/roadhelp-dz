@@ -37,6 +37,11 @@
         }
       ],
       "expo-secure-store"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "REMOVED_EAS_PROJECT_ID"
+      }
+    }
   }
 }
