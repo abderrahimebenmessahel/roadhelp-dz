@@ -362,3 +362,26 @@ These belong to the owner. The register records the absence of an answer on purp
   a code is single-use, so merely reading the last logged line can print an expired or consumed code.
   The script calls the real OTP request endpoint, then reads the console adapter's line; the console
   adapter remains development-only and is refused in production by its own guard.
+- **A55 — The Expo 52 build keeps pnpm's isolated linker and pins the autolinking import in the
+  app's own `react-native.config.js`.** From `android/`, Gradle's bare `node --eval` autolinking
+  cannot load Expo's own `react-native.config.js` through the pnpm symlink, so it falls back to
+  `namespace "expo.core"` in `build.gradle` and generates an import for a class that does not exist.
+  Expo's monorepo guide says isolated installs are supported from SDK 54, and for SDK 53 and earlier
+  recommends `nodeLinker: hoisted`; switching this repo would change every workspace's install and
+  image layout. The failure here is one config load, so the project-level override supplies the exact
+  import Expo's config would have, and `pnpm device:doctor` runs Gradle's exact command from a
+  temporary prebuild and fails unless it resolves `expo.modules.ExpoModulesPackage` to a real class.
+  _If wrong_: the override is SDK-version-specific, so an SDK upgrade must revisit it (the doctor
+  fails loudly); if another isolated-layout native failure appears, the documented fallback is
+  `nodeLinker: hoisted` with an ADR and a full gate.
+- **A56 — EAS builds this repo with pnpm 9.15.5 and `--no-frozen-lockfile`, while the local doctor
+  uses pnpm 12.** The cloud log shows "Lockfile is up to date, resolution step is skipped", so the
+  committed resolution is honored; the autolinking failure is about the symlink LAYOUT, not pnpm's
+  version, and the doctor reproduces it with the exact Gradle command. _If wrong_: a future pnpm 9
+  install could resolve peers differently; the next EAS build is the proof, and the doctor is the
+  early warning.
+- **A57 — `device:build` runs `pnpm dlx --ignore-scripts`.** The first local `eas-cli` install asked
+  for approval of `dtrace-provider`/`protobufjs` build scripts. `dtrace-provider` is an optional
+  native binding pulled only by EAS CLI's temporary dlx cache and is not needed; disabling scripts
+  makes that first-run prompt a non-issue. The repository's own install has no unapproved scripts
+  (`pnpm install --frozen-lockfile` passes).

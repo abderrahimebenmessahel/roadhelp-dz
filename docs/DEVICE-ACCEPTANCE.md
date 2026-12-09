@@ -41,14 +41,22 @@ PASS من الذاكرة: اكتب ما رأيته.
 pnpm device:build
 ```
 
+- **يشغّل `pnpm device:doctor` أولاً ويتوقف إن فشل**، قبل أن يستهلك أي بناء سحابي. الفحص:
+  `expo-doctor`، مطابقة إصدارات SDK (`expo install --check`)، `expo prebuild` في مجلد مؤقت، ثم
+  **نفس أمر autolinking الذي يشغّله Gradle من `android/`**؛ يفشل إذا لم يعد الاستيراد
+  `expo.modules.ExpoModulesPackage` أو لم توجد الفئة.
 - يحتاج حساب Expo مجاني. أول مرة يسألك `eas` عن تسجيل الدخول ثم عن إنشاء مشروع EAS؛ وافق.
-- البناء السحابي مجاني في الخطة المجانية (طابور أطول). الملف الناتج **APK** لأن
-  `apps/mobile-provider/eas.json` يضع `developmentClient: true` و`distribution: "internal"` و
-  `android.buildType: "apk"`.
+- البناء السحابي مجاني في الخطة المجانية (طابور أطول؛ 15 بناء Android في الخطة المجانية).
+  الملف الناتج **APK** لأن `apps/mobile-provider/eas.json` يضع `developmentClient: true`
+  و`distribution: "internal"` و`android.buildType: "apk"`.
 - عند انتهاء البناء، افتح الرابط/QR الذي يطبعه EAS على الهاتف وثبّت التطبيق. اسمه
   «RoadHelp DZ — مزوّد الخدمة»، وليس Expo Go.
 - HTTP مسموح فقط في هذا البناء التجريبي: `app.config.js` يضيف `usesCleartextTraffic` عندما
   يضع بروفايل `development` المتغير `ROADHELP_DEV_CLEARTEXT=1`. بروفايل الإنتاج لا يضعه.
+- **موافقة build scripts في pnpm ليست مشكلة أول تشغيل.** الأمر يستعمل
+  `pnpm dlx --ignore-scripts`، فلا يطلب منك الموافقة على سكربتات EAS CLI. إن ظهر تحذير عن
+  `dtrace-provider` في ذاكرة dlx المؤقتة فهو تبعية اختيارية غير لازمة؛ تجاهله. تثبيت المستودع
+  نفسه لا يحتوي سكربتات بناء غير موافق عليها (`pnpm install` يمر).
 
 ## 1. الطريق الأقصر (أمران بعد تثبيت الـ APK)
 
@@ -137,27 +145,33 @@ Android وما رأيته بالضبط.
 
 ## 4. الأعطال المتوقعة
 
-| العَرَض                                                   | السبب المرجّح                                                   | الحل                                                                                                                                                               |
-| --------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| الهاتف لا يفتح API                                        | جدار الحماية، أو شبكة «Public»، أو IP تغيّر                     | شغّل أمر `New-NetFirewallRule` أعلاه كمسؤول؛ اجعل شبكة Wi-Fi «Private»؛ أعد `pnpm device:prepare` ليكتب IP الجديد                                                  |
-| QR لا يفتح التطبيق                                        | ممسوح بـ Expo Go، أو APK غير مثبّت                              | امسح من داخل تطبيق RoadHelp المثبّت؛ ثبّت APK من رابط EAS                                                                                                          |
-| Metro لا يبدأ أو «port in use»                            | 8081 محجوز لخادم البلاطات في هذا المخزون                        | السكربت يستعمل 8082 عمداً؛ أوقف أي Metro قديم على 8082 ثم أعد `pnpm device:prepare`                                                                                |
-| «Project is incompatible with this version of Expo Go»    | فتحت المشروع في Expo Go                                         | هذا متوقع: المشروع SDK 52 وExpo Go الحالي SDK 58. استعمل development build                                                                                         |
-| «Unable to resolve module expo-task-manager» أو بناء قديم | الـ APK بُني قبل إضافة المكتبة                                  | أعد `pnpm device:build` وثبّت الـ APK الجديد                                                                                                                       |
-| رمز OTP لا يظهر                                           | لم تُطلب رسالة، أو `OTP_DELIVERER` ليس `console`، أو السجل قديم | اضغط «أرسل الرمز» في التطبيق ثم `pnpm device:otp <phone>`؛ تحقق `docker exec roadhelp-api printenv OTP_DELIVERER`                                                  |
-| إذن الموقع لا يعرض «Allow all the time»                   | Android 11+ يطلب الخلفية في شاشة إعدادات منفصلة                 | من التطبيق اسمح بالموقع ثم اختر «While using the app»؛ عند طلب الخلفية اختر «Allow all the time»؛ إن لم يظهر، افتح إعدادات التطبيق → Location → Allow all the time |
-| الإشعار الدائم لا يظهر                                    | إذن الإشعارات مرفوض (Android 13+)                               | اسمح بالإشعارات من إعدادات التطبيق؛ الخدمة قد تعمل دون إشعار ظاهر لكن التتبع في الخلفية مقيّد                                                                      |
-| السيناريو يقول «outside the launch region»                | إحداثيات خارج سطيف/برج بوعريريج                                 | استعمل إحداثيات داخل الصندوق: lat 35.39–36.88، lng 3.73–6.36                                                                                                       |
-| السيناريو لا يجد مزوّداً                                  | لم تشغّل `pnpm seed`، أو الهاتف/الحاسوب على شبكتين مختلفتين     | `pnpm seed` ثم أعد؛ تحقق أن الهاتف والحاسوب على نفس Wi-Fi                                                                                                          |
-| «No offer … worker healthy?»                              | عامل الإرسال متوقف أو الحاوية أُعيد تشغيلها بلا worker          | `docker ps --filter name=roadhelp-worker`؛ ثم `pnpm device:prepare` (يشغّل worker إن لزم)                                                                          |
+| العَرَض                                                   | السبب المرجّح                                                                     | الحل                                                                                                                                                               |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| الهاتف لا يفتح API                                        | جدار الحماية، أو شبكة «Public»، أو IP تغيّر                                       | شغّل أمر `New-NetFirewallRule` أعلاه كمسؤول؛ اجعل شبكة Wi-Fi «Private»؛ أعد `pnpm device:prepare` ليكتب IP الجديد                                                  |
+| QR لا يفتح التطبيق                                        | ممسوح بـ Expo Go، أو APK غير مثبّت                                                | امسح من داخل تطبيق RoadHelp المثبّت؛ ثبّت APK من رابط EAS                                                                                                          |
+| Metro لا يبدأ أو «port in use»                            | 8081 محجوز لخادم البلاطات في هذا المخزون                                          | السكربت يستعمل 8082 عمداً؛ أوقف أي Metro قديم على 8082 ثم أعد `pnpm device:prepare`                                                                                |
+| «Project is incompatible with this version of Expo Go»    | فتحت المشروع في Expo Go                                                           | هذا متوقع: المشروع SDK 52 وExpo Go الحالي SDK 58. استعمل development build                                                                                         |
+| «Unable to resolve module expo-task-manager» أو بناء قديم | الـ APK بُني قبل إضافة المكتبة                                                    | أعد `pnpm device:build` وثبّت الـ APK الجديد                                                                                                                       |
+| `cannot find symbol … expo.core.ExpoModulesPackage`       | autolinking قرأ إعداد Expo من pnpm symlink وفشل، فارتجع namespace في build.gradle | لا تحذف `apps/mobile-provider/react-native.config.js` (يعطي الاستيراد الصحيح). شغّل `pnpm device:doctor`؛ يجب أن يطبع PASS قبل البناء. أعد `pnpm device:build`     |
+| رمز OTP لا يظهر                                           | لم تُطلب رسالة، أو `OTP_DELIVERER` ليس `console`، أو السجل قديم                   | اضغط «أرسل الرمز» في التطبيق ثم `pnpm device:otp <phone>`؛ تحقق `docker exec roadhelp-api printenv OTP_DELIVERER`                                                  |
+| إذن الموقع لا يعرض «Allow all the time»                   | Android 11+ يطلب الخلفية في شاشة إعدادات منفصلة                                   | من التطبيق اسمح بالموقع ثم اختر «While using the app»؛ عند طلب الخلفية اختر «Allow all the time»؛ إن لم يظهر، افتح إعدادات التطبيق → Location → Allow all the time |
+| الإشعار الدائم لا يظهر                                    | إذن الإشعارات مرفوض (Android 13+)                                                 | اسمح بالإشعارات من إعدادات التطبيق؛ الخدمة قد تعمل دون إشعار ظاهر لكن التتبع في الخلفية مقيّد                                                                      |
+| السيناريو يقول «outside the launch region»                | إحداثيات خارج سطيف/برج بوعريريج                                                   | استعمل إحداثيات داخل الصندوق: lat 35.39–36.88، lng 3.73–6.36                                                                                                       |
+| السيناريو لا يجد مزوّداً                                  | لم تشغّل `pnpm seed`، أو الهاتف/الحاسوب على شبكتين مختلفتين                       | `pnpm seed` ثم أعد؛ تحقق أن الهاتف والحاسوب على نفس Wi-Fi                                                                                                          |
+| «No offer … worker healthy?»                              | عامل الإرسال متوقف أو الحاوية أُعيد تشغيلها بلا worker                            | `docker ps --filter name=roadhelp-worker`؛ ثم `pnpm device:prepare` (يشغّل worker إن لزم)                                                                          |
 
 ## 5. ما لم يُتحقق منه في هذه البيئة
 
 - **الهاتف نفسه**: لا هاتف ولا محاكي هنا. كل ما سبق أعلاه مُختبَر على الحاسوب (السكربتات، الـ API،
   الإرسال، قاعدة البيانات)، إلا الخطوات التي تحتاج إصبعك: الأذونات، إشعار الخدمة، الشاشة المطفأة،
   الملاحة، ورفع وثيقة حقيقي.
-- **بناء EAS**: يحتاج حساب Expo وتسجيل دخول؛ لم يُنفّذ هنا. أُعدّ `eas.json` والتبعيات، ولم يُبنَ
-  APK في هذه الجلسة.
+- **بناء EAS والـ Gradle**: أول بناء سحابي حقيقي فشل في
+  `:app:compileDebugJavaWithJavac` عند استيراد `expo.core.ExpoModulesPackage`. السبب أُعيد إنتاجه
+  محلياً: من `android/`، تحميل `react-native.config.js` الخاص بـ Expo عبر pnpm symlink يفشل،
+  فيسقط autolinking إلى namespace في `build.gradle` (وهو `expo.core`) بدل الفئة الحقيقية
+  `expo.modules.ExpoModulesPackage`. أُضيف `apps/mobile-provider/react-native.config.js`،
+  و`pnpm device:doctor` يثبت الآن أن الاستيراد صحيح والفئة موجودة. **لكن الترجمة الفعلية
+  و`assembleDebug` لم تُشغّل هنا** (لا Android SDK/JDK 17)، والتحقق النهائي هو بناء EAS التالي.
 - **Push**: غير مبني أصلاً (Phase 6)؛ لا توجد خطوة PASS له.
 - **MinIO**: غير متاح (KL-43)، فرفع الوثيقة قد يقول «التخزين غير متاح»؛ سجّل الذي حدث.
 
