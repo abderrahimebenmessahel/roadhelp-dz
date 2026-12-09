@@ -451,9 +451,16 @@ test.describe("the request flow", () => {
         ]),
       );
     });
+    // Hold the automatic replay that runs when the restored session arrives. Without this, the
+    // queue can empty before Playwright sees the notice: the retry button is the subject here, and a
+    // race between a passing flush and the first assertion made this test flaky under load.
+    await page.route(/\/v1\/requests$/, (route) =>
+      route.request().method() === "POST" ? route.abort() : route.continue(),
+    );
     await page.reload();
 
     await expect(page.getByText("1 طلب محتاج يتبعت")).toBeVisible();
+    await page.unroute(/\/v1\/requests$/);
     await page.getByRole("button", { name: "عاود الإرسال" }).click();
     // Once sent, the queue is empty and the notice goes away.
     await expect(page.getByText("1 طلب محتاج يتبعت")).toBeHidden({ timeout: 15_000 });
