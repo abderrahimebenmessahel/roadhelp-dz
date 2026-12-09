@@ -12,6 +12,8 @@
 
 import "./src/tracking/background";
 import { registerRootComponent } from "expo";
-import App from "./src/App";
+// NAMED import: App.tsx exports `export function App`, not a default. A default import is undefined
+// at runtime and `registerRootComponent(undefined)` crashes in withDevTools reading displayName.
+import { App } from "./src/App";
 
 registerRootComponent(App);
