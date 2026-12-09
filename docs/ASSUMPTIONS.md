@@ -317,8 +317,8 @@ These belong to the owner. The register records the absence of an answer on purp
 - **A44 — Everything with a decision in the provider app lives outside its components.** The offer
   deadline, the next job step, the tracking policy, the month arithmetic, the navigation URLs and
   the keystore use are plain TypeScript in `src/api/*`, tested with vitest in node; the screens only
-  render. That is why 47 unit tests exist while no screen is rendered (KL-42) — the separation is a
-  deliberate answer to "no device here", not an accident.
+  render. That is why 48 Node tests exist alongside the root render test (KL-42) — the separation is
+  a deliberate answer to "no device here", not an accident.
 - **A45 — `LOADING` is part of the provider's job-status vocabulary because the state machine has
   it.** Migration 007's `request_transitions` carries ARRIVED → LOADING and LOADING → DONE, and a tow
   truck needs a word for "the car is aboard"; the HTTP route's enum had omitted it. Adding it to the
@@ -385,3 +385,23 @@ These belong to the owner. The register records the absence of an answer on purp
   native binding pulled only by EAS CLI's temporary dlx cache and is not needed; disabling scripts
   makes that first-run prompt a non-issue. The repository's own install has no unapproved scripts
   (`pnpm install --frozen-lockfile` passes).
+- **A58 — The first-launch red screen was a JavaScript-only export mismatch.** `App.tsx` exports
+  `export function App`; `index.js` imported a default, so `registerRootComponent` received
+  `undefined` and Expo's `withDevTools` read `displayName` on it. The fix is the named import. No
+  native dependency, config plugin or APK change is involved; a Metro reload is sufficient. A bundle
+  that builds (or exports) does not prove the component is defined; that is why the entry test exists.
+- **A59 — Rendered-screen tests use Jest with React Native's preset; logic tests stay on vitest.**
+  React Native's Flow JSX cannot be parsed by vitest's esbuild, so `App.render.spec.tsx` runs under
+  `preset: "react-native"` with a pnpm-aware `transformIgnorePatterns` and a `.js` → source map for
+  the workspace's NodeNext imports. `test:unit` runs vitest then Jest, so `verify:full` executes the
+  root render test. Only native modules are mocked; App, screens, i18n and session state are real.
+- **A60 — The entry test mocks `react-native` but not `App`.** It imports the REAL `src/App` through
+  a tiny host-component mock so Node can load it, then asserts the value handed to
+  `registerRootComponent`. A removed/renamed App export therefore fails the test, while the render
+  test separately proves the real React Native renderer can mount the same component.
+- **A61 — A headless execution of the Metro/Hermes bundle is not added.** The production export is
+  Hermes bytecode (or a Metro graph that expects React Native's native globals), so Node cannot
+  evaluate it without reimplementing the RN runtime; a partial mock would fail on the first native
+  call and prove nothing about the entry. The two tests cover the actual failure class at the two
+  seams available off-device: the entry module with native mocks, and the root component under the
+  real React Native renderer. A phone remains the only full-runtime check (KL-41).
