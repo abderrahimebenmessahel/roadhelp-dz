@@ -50,6 +50,40 @@ vi.mock("expo-location", () => ({
 vi.mock("expo-document-picker", () => ({
   getDocumentAsync: vi.fn(() => Promise.resolve({ canceled: true, assets: [] })),
 }));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaProvider: ({ children }: { children?: unknown }) => children,
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+vi.mock("@maplibre/maplibre-react-native", () => ({
+  default: {},
+  MapView: () => null,
+  Camera: () => null,
+  ShapeSource: () => null,
+  LineLayer: () => null,
+  PointAnnotation: () => null,
+}));
+vi.mock("react-native-svg", () => ({ default: () => null, Circle: () => null }));
+vi.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
+vi.mock("expo-keep-awake", () => ({ useKeepAwake: () => undefined }));
+vi.mock("expo-haptics", () => ({
+  notificationAsync: vi.fn(() => Promise.resolve()),
+  NotificationFeedbackType: { Success: "success" },
+}));
+vi.mock("./api/feedback", () => ({
+  loadOfferSound: vi.fn(),
+  alertNewOffer: vi.fn(),
+  unloadOfferSound: vi.fn(),
+}));
+vi.mock("expo-audio", () => ({
+  createAudioPlayer: vi.fn(() => ({
+    play: vi.fn(),
+    seekTo: vi.fn(() => Promise.resolve()),
+    remove: vi.fn(),
+  })),
+}));
+vi.mock("@react-native-community/netinfo", () => ({
+  useNetInfo: () => ({ isConnected: true }),
+}));
 // The task registration is native: it is imported for its side effect and mocked here.
 vi.mock("./tracking/background", () => ({}));
 

@@ -1000,6 +1000,37 @@ paths:
         "429":
           $ref: "#/components/responses/ProblemDetails"
 
+  /providers/me/jobs/{requestId}/customer-contact:
+    get:
+      tags: [providers]
+      summary: The customer's phone number, for the provider holding the job
+      description: |
+        The call button's route, and the one place another person's phone number is revealed. It is
+        authorised by the same proof `PATCH /providers/me/jobs/{requestId}/status` uses: an ACCEPTED
+        offer on that request, held by the caller, while the job is still in a held status. A caller
+        who does not hold the job gets 403 — not "the request does not exist", which would confirm it.
+
+        The number is never included in any other payload, is not cached by a correct client, and the
+        read is logged with the request and provider ids (not the number).
+      operationId: readJobCustomerContact
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200":
+          description: The customer's number, in E.164.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobCustomerContact"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
   /trips/{shareToken}/live:
     get:
       tags: [trips]
@@ -1444,6 +1475,18 @@ components:
         requestId: { type: string, format: uuid }
         status: { $ref: "#/components/schemas/RequestStatus" }
         previousStatus: { $ref: "#/components/schemas/RequestStatus" }
+
+    JobCustomerContact:
+      type: object
+      description: |
+        The customer's phone number, returned ONLY to the provider who holds the job. A client reads
+        it when the call button is pressed and never caches it: the authorisation is per request.
+      required: [phone]
+      properties:
+        phone:
+          type: string
+          pattern: '^\+213[0-9]{9}$'
+          example: "+213555000001"
 
     PriceSnapshot:
       type: object

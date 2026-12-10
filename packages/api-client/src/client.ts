@@ -33,6 +33,7 @@ import {
   type EmergencyNumbers,
   type HealthStatus,
   type OtpRequest,
+  type JobCustomerContact,
   type OtpRequestResult,
   type OtpVerify,
   type ProblemDetails,
@@ -388,6 +389,19 @@ export class RoadHelpApiClient {
     return this.post<UpdatedProviderJobStatus>(
       `/providers/me/jobs/${encodeURIComponent(requestId)}/status`,
       body,
+      true,
+    );
+  }
+
+  /**
+   * The customer's phone number for a job this provider HOLDS.
+   *
+   * Read when the call button is pressed, not cached: the route checks the holding offer per request,
+   * and a number kept in memory after the job ends is a number the platform promised to stop showing.
+   */
+  async readJobCustomerContact(requestId: string): Promise<JobCustomerContact> {
+    return this.get<JobCustomerContact>(
+      `/providers/me/jobs/${encodeURIComponent(requestId)}/customer-contact`,
       true,
     );
   }

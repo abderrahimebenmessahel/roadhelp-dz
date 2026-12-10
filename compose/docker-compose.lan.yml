@@ -21,3 +21,8 @@ services:
   tiles-xyz:
     ports: !override
       - "8083:8080"
+
+  # The glyph ranges the native map's labels need. Same archive directory, different protocol.
+  tileserver:
+    ports: !override
+      - "8081:80"

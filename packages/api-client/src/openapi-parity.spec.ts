@@ -79,6 +79,7 @@ const CLIENT_OPERATIONS: readonly { readonly method: string; readonly operation:
   { method: "setProviderAvailability", operation: "setProviderAvailability" },
   { method: "updateProviderLocation", operation: "updateProviderLocation" },
   { method: "updateProviderJobStatus", operation: "updateProviderJobStatus" },
+  { method: "readJobCustomerContact", operation: "readJobCustomerContact" },
   // The provider portal (ROADMAP Phase 4): earnings history, staging suggestions, and the ONE
   // public route in the API that answers an unauthenticated caller about a specific request.
   { method: "readProviderEarnings", operation: "readProviderEarnings" },

@@ -18,6 +18,8 @@ module.exports = {
     // The workspace packages are TypeScript with NodeNext imports (`./types.js`), which Metro and
     // Vite map to the .ts source. Jest needs the same mapping for its renderer test.
     "^(\\.{1,2}/.*)\\.js$": "$1",
+    // Metro turns an audio import into an asset id; Jest returns the same number.
+    "\\.wav$": "<rootDir>/src/test/assetMock.ts",
   },
   transformIgnorePatterns: [
     "node_modules/(?!(\\.pnpm/(?:(?:jest-)?react-native|@react-native(?:-community)?)[^/]*/|(?:jest-)?react-native/|@react-native(?:-community)?/))",

@@ -448,3 +448,30 @@ These belong to the owner. The register records the absence of an answer on purp
   needs no `<queries>` entry; `geo:` is the second attempt; both failing returns "failed" and the
   screens show a visible message. If wrong: the https link opens a browser instead of the Maps app on
   a device that has both — still a working hand-off, and the coordinates are visible on screen.
+- **A68 — The redesign's native batch is exactly the modules the redesigned app uses.** MapLibre Native
+  10.4.2 (the v10 line: its peers are RN >= 0.59.9 and Expo config-plugins >= 7, which SDK 52
+  satisfies), `expo-haptics` 14.0.1, `expo-audio` 0.3.5 (SDK 52's supported player; `expo-av` is
+  deprecated upstream), `expo-keep-awake` 14.0.3, `react-native-safe-area-context` 4.12.0,
+  `@react-native-community/netinfo` 11.4.1, `react-native-svg` 15.8.0 and `@expo/vector-icons`
+  14.0.4 — every version from SDK 52's own `bundledNativeModules.json`, not from memory. The batch is
+  one build: adding any of these later would cost another cloud build. If wrong: `expo install
+--check` and `pnpm device:doctor` fail before an EAS build is spent, and the doctor already passed.
+- **A69 — The customer's phone number is revealed by ONE new route, to the holding provider only.**
+  `GET /v1/providers/me/jobs/{requestId}/customer-contact` uses the same proof as the status route:
+  an ACCEPTED offer held by the caller on a request in a `PROVIDER_HELD_STATUSES` status. The app
+  reads it at press time and never caches it. The read is logged through the API's logger with the
+  request and provider ids (not the number); a persisted `audit_log` entry needs a new event type and
+  is recorded as a KNOWN-LIMIT. If wrong: the 403 path is unit-tested, and the query is the same join
+  the integration-tested status route uses.
+- **A70 — The in-app line from provider to pickup is a CONNECTOR, not a road route.** The API's
+  `RouteResult` carries distance and duration but no geometry (dispatch asks OSRM with
+  `overview=false`), so the map draws a dashed straight line and the turn-by-turn route stays the
+  navigation hand-off's job. Drawing a fabricated polyline as if it were a road would be a lie; the
+  limitation is in `docs/KNOWN-LIMITS.md`. If wrong: the line is visibly dashed and labelled by the
+  screen's copy, and no distance is computed from it.
+- **A71 — MapLibre Native reads Z/X/Y tiles, so `tiles-xyz` serves the SAME archive through a
+  go-pmtiles proxy; glyphs come from the existing nginx tile server.** Both endpoints are written by
+  `pnpm device:prepare` into `.env.local` (`EXPO_PUBLIC_TILES_URL`, `EXPO_PUBLIC_GLYPHS_URL`) for LAN
+  (port 8083/8081 on the PC's IPv4) or emulator (`10.0.2.2`). Without them the app shows an honest
+  "map needs local tiles" card and never contacts a public server. If wrong: the map is empty while
+  every other screen works; the PWA's PMTiles path is independent.

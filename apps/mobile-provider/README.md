@@ -1,18 +1,19 @@
-# Provider app (Expo React Native) — Phase 4
+# Provider app (Expo React Native) — provider redesign
 
-The provider's side of RoadHelp DZ: sign in, get verified, go on duty, answer offers, drive the job,
-read what it earned, and see where the next job is likely.
+The provider's side of RoadHelp DZ: sign in, get verified, go on duty on a live map, answer an offer,
+drive the job, read what it earned, and keep the documents that let the platform dispatch to them.
 
 ## Status
 
 **In the pnpm workspace and gated.** `typecheck`, `lint` and `test:unit` run in `pnpm verify:quick`
-from the repository root; 44 unit tests across 7 files cover every decision the app makes.
+from the repository root; 62 vitest tests plus 14 Jest render tests cover the logic AND the screens
+(React Native's own renderer, native modules mocked).
 
-**Never run on a device.** This environment has no phone, emulator or Metro client. Background
-location, the runtime permission prompts, push, and the native navigation hand-off are therefore
-unverified — `docs/KNOWN-LIMITS.md` KL-41 lists them one by one. No screen is rendered by a test
-either (KL-42), because React Native's own Flow-typed source cannot be parsed by vitest without a
-second toolchain; the logic lives outside the components precisely so it can still be tested.
+**Never run on a device or emulator.** This environment has no Android SDK, phone, emulator or Metro
+client. Background location, permissions, push, the real MapLibre tiles/glyphs, haptics, audio,
+keep-awake and the scroll distances are unverified — `docs/KNOWN-LIMITS.md` KL-41, KL-50 and KL-53
+list them one by one. The new native batch requires ONE new EAS development build; the old APK will
+crash on the first native import.
 
 ## What is here
 
@@ -22,23 +23,36 @@ second toolchain; the logic lives outside the components precisely so it can sti
 | Offer deadline, lost race                 | `src/api/offers.ts`     | `offers.test.ts` (9)     |
 | Next job step, tow vs on-site             | `src/api/job.ts`        | `job.test.ts` (5)        |
 | Tracking policy (precision + cadence)     | `src/api/location.ts`   | `location.test.ts` (7)   |
-| Navigation hand-off URLs                  | `src/api/navigation.ts` | `navigation.test.ts` (3) |
-| Month arithmetic, formatting, cell order  | `src/api/history.ts`    | `history.test.ts` (7)    |
+| Navigation hand-off URLs + failure path   | `src/api/navigation.ts` | `navigation.test.ts` (7) |
+| Month arithmetic, money, cell order       | `src/api/history.ts`    | `history.test.ts` (6)    |
+| Distance + ETA formatting                 | `src/api/format.ts`     | `format.test.ts` (6)     |
+| Customer call (holding-only contact)      | `src/api/contact.ts`    | `contact.test.ts` (5)    |
 | Catalogue completeness in both locales    | `src/i18n/messages.ts`  | `messages.test.ts` (5)   |
 
-Screens: `AuthScreen`, `StatusScreen` (documents + upload), `OffersScreen`, `JobScreen`,
-`MoneyScreen`, `WaitingPointsScreen`, composed by `src/App.tsx` with one availability toggle.
+Screens: `AuthScreen`, `HomeScreen` (MapLibre map + online control), `OfferSheet` (countdown ring,
+distance, ETA, fixed price, haptics + sound), `ActiveJobScreen` (map, progress, one primary action,
+call/navigate/release), `MoneyScreen`, `AccountScreen` (verification + documents + waiting link),
+`WaitingPointsScreen`. `src/App.tsx` composes them as THREE tabs: Home, Earnings, Account.
+
+Native modules added in the redesign's native batch (all from SDK 52's `bundledNativeModules.json`):
+`@maplibre/maplibre-react-native` 10.4.2, `expo-haptics`, `expo-audio`, `expo-keep-awake`,
+`react-native-safe-area-context`, `@react-native-community/netinfo`, `react-native-svg`,
+`@expo/vector-icons`. `pnpm device:doctor` passes with the MapLibre config plugin.
+
+Design spec: [`docs/DESIGN.md`](../../docs/DESIGN.md) and the interactive HTML prototype in
+[`docs/design/prototypes/`](../../docs/design/prototypes/).
 
 ## Running it
 
 ```bash
-pnpm --filter @roadhelp/mobile-provider start
+pnpm device:prepare            # LAN: phone + PC on the same Wi-Fi
+pnpm device:prepare -Emulator  # emulator: API and tiles via 10.0.2.2
 ```
 
 The API's address defaults to `http://10.0.2.2:4000/v1` (the Android emulator's alias for the
-host); override it with `EXPO_PUBLIC_API_URL` when a physical phone must reach the compose stack
-over the LAN. The default is reasoned from the emulator's documented network layout and is
-**unverified** here (KL-41).
+host); `pnpm device:prepare` writes `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_TILES_URL` and
+`EXPO_PUBLIC_GLYPHS_URL` into `.env.local`. The map NEVER falls back to a public tile server: without
+those two tile variables it shows a card instead (AGENTS.md §4).
 
 ## The rules the app keeps
 

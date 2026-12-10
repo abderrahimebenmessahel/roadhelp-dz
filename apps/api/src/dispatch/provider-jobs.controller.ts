@@ -19,6 +19,7 @@ import {
   HttpCode,
   HttpStatus,
   Inject,
+  Logger,
   Param,
   Patch,
   Post,
@@ -73,6 +74,9 @@ const READ_PER_MINUTE = 120;
 @Controller("providers")
 @UseGuards(RateLimitGuard)
 export class ProviderJobsController {
+  /** Customer-contact reads are logged: it is the one route that reveals another person's number. */
+  private readonly logger = new Logger(ProviderJobsController.name);
+
   constructor(
     @Inject(PG_POOL) private readonly pool: pg.Pool,
     @Inject(RealtimeGateway) private readonly realtime: RealtimeGateway,
@@ -132,6 +136,49 @@ export class ProviderJobsController {
         pickup: { lat: Number(row.lat), lng: Number(row.lng) },
       })),
     };
+  }
+
+  /**
+   * The customer's phone number, for the provider HOLDING the job.
+   *
+   * The button it feeds is the one a driver uses at the roadside ("I cannot find you"), and the rule
+   * it enforces is the one `docs/ASSUMPTIONS.md` recorded as a candidate: revealed only to the
+   * provider holding the job, never cached, and read per request. An ACCEPTED offer on a request in a
+   * held status is the same proof `jobStatus` uses; a provider who does not hold the job is refused
+   * with 403 rather than told whether a request exists.
+   *
+   * The read is logged with the request id and the provider id (not the number): an access that
+   * leaves a trace is what makes "who called whom" answerable later. Persisting it in `audit_log`
+   * needs a new event type and is recorded as a KNOWN-LIMIT until that migration exists.
+   */
+  @Get("me/jobs/:id/customer-contact")
+  @RateLimit(JOB_STATUS_PER_MINUTE, 60)
+  async customerContact(
+    @Param("id") rawRequestId: string,
+    @CurrentCaller() caller: Caller | null,
+  ): Promise<unknown> {
+    const user = requireCaller(caller);
+    const requestId = parseRequestId(rawRequestId);
+    const providerId = await this.providerIdFor(user.userId, user.role);
+
+    const result = await this.pool.query<{ phone_e164: string }>(
+      `SELECT u.phone_e164
+         FROM offers o
+         JOIN service_requests r ON r.id = o.request_id
+         JOIN users u ON u.id = r.customer_id
+        WHERE o.provider_id = $1 AND o.request_id = $2 AND o.status = 'ACCEPTED'
+          AND r.status = ANY($3::request_status[])`,
+      [providerId, requestId, [...PROVIDER_HELD_STATUSES]],
+    );
+    const phone = result.rows[0]?.phone_e164;
+    if (phone === undefined) {
+      throw new DomainError(
+        "forbidden",
+        "the customer's contact is visible only to the provider holding the job",
+      );
+    }
+    this.logger.log(`customer contact revealed for request ${requestId} to provider ${providerId}`);
+    return { phone };
   }
 
   /**

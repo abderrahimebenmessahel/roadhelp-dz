@@ -44,13 +44,14 @@ if ($Emulator) {
     # only widen the development surface.
     $apiUrl = $script:EmulatorApiUrl
     $tilesUrl = $script:EmulatorTilesUrl
+    $glyphsUrl = "http://10.0.2.2:8081/tiles/glyphs"
     Write-Host "Emulator mode: the app will use $apiUrl (host loopback via 10.0.2.2)."
     Write-Host "No LAN override and no firewall rule are needed; the base compose bindings stay 127.0.0.1."
 
     $tilesStatus = (& docker ps --filter "name=roadhelp-tiles-xyz" --format "{{.Status}}") -join ""
     if ($tilesStatus -notmatch "Up") {
         Write-Host "Starting the XYZ tile server (the map needs {z}/{x}/{y} tiles; PMTiles is not read natively)..."
-        Invoke-Compose -Arguments @("--profile", "maps", "up", "-d", "tiles-xyz")
+        Invoke-Compose -Arguments @("--profile", "maps", "up", "-d", "tiles-xyz", "tileserver")
     }
 
     try {
@@ -64,11 +65,12 @@ if ($Emulator) {
     $lanIp = Get-LanIpv4
     $apiUrl = "http://${lanIp}:4000/v1"
     $tilesUrl = "http://${lanIp}:8083/region"
+    $glyphsUrl = "http://${lanIp}:8081/tiles/glyphs"
     Write-Host "PC LAN address: $lanIp"
 
     # The override exists only while this test runs. `!override` replaces the base 127.0.0.1 binding.
     Write-Host "Exposing the API and the XYZ tile server on the LAN (override file, base compose untouched)..."
-    Invoke-Compose -WithLan -Arguments @("up", "-d", "api", "tiles-xyz")
+    Invoke-Compose -WithLan -Arguments @("--profile", "maps", "up", "-d", "api", "tiles-xyz", "tileserver")
     Wait-Api
 
     try {
@@ -84,6 +86,7 @@ $envLocal = Join-Path $script:RepoRoot "apps/mobile-provider/.env.local"
     "# written by pnpm device:prepare; removed by pnpm device:cleanup"
     "EXPO_PUBLIC_API_URL=$apiUrl"
     "EXPO_PUBLIC_TILES_URL=$tilesUrl"
+    "EXPO_PUBLIC_GLYPHS_URL=$glyphsUrl"
 ) | Set-Content -Encoding ASCII -Path $envLocal
 Write-Host "Wrote apps/mobile-provider/.env.local -> $apiUrl"
 
@@ -125,6 +128,7 @@ if ($Emulator) {
 
     $env:EXPO_PUBLIC_API_URL = $apiUrl
     $env:EXPO_PUBLIC_TILES_URL = $tilesUrl
+    $env:EXPO_PUBLIC_GLYPHS_URL = $glyphsUrl
     $startArgs = @("--filter", "@roadhelp/mobile-provider", "exec", "expo", "start", "--dev-client", "--localhost", "--port", "8082")
     if ($NoStart) {
         Write-Host "Start Metro with:"
@@ -152,6 +156,7 @@ Write-Host ""
 
 $env:EXPO_PUBLIC_API_URL = $apiUrl
 $env:EXPO_PUBLIC_TILES_URL = $tilesUrl
+$env:EXPO_PUBLIC_GLYPHS_URL = $glyphsUrl
 $startArgs = @("--filter", "@roadhelp/mobile-provider", "exec", "expo", "start", "--dev-client", "--lan", "--port", "8082")
 if ($NoStart) {
     Write-Host "Start Metro with:"

@@ -505,6 +505,14 @@ export interface ProviderOffers {
 }
 
 /**
+ * `GET /v1/providers/me/jobs/{requestId}/customer-contact`: the customer's number, revealed only to
+ * the provider holding the job. Never cached by a client: the authorisation is checked per request.
+ */
+export interface JobCustomerContact {
+  readonly phone: string;
+}
+
+/**
  * `PATCH /v1/providers/me/availability` body.
  *
  * The server answers with the state it STORED, so the app never shows an optimistic guess as if it

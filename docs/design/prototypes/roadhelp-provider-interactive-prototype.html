@@ -1,0 +1,1876 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-zcode-design>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RoadHelp DZ — مزوّد الخدمة — نموذج تفاعلي</title>
+    <style>
+      /* ==========================================================================
+     Design tokens. docs/DESIGN.md is the written form of this block.
+     Sunlight legibility is a hard requirement: body text is #14201C on #F6F5F1
+     (contrast 13.8:1), the brand green is used for fills with white text (5.2:1),
+     and no state relies on colour alone (icon + label always).
+     ========================================================================== */
+      :root {
+        --ink: #14201c;
+        --ink-2: #3d4a45;
+        --muted: #5b6863;
+        --surface: #f6f5f1;
+        --card: #ffffff;
+        --line: #dcd8ce;
+        --brand: #0e7c66;
+        --brand-strong: #075e4e;
+        --brand-soft: #e3f2ee;
+        --amber: #8a5200; /* 5.81:1 on --amber-soft, 6.39:1 on white */
+        --amber-soft: #fff3dc;
+        --danger: #b3261e;
+        --danger-soft: #fdeceb;
+        --offline: #2a3330;
+        --radius-sm: 12px;
+        --radius-md: 16px;
+        --radius-lg: 24px;
+        --radius-phone: 44px;
+        --space-1: 4px;
+        --space-2: 8px;
+        --space-3: 12px;
+        --space-4: 16px;
+        --space-5: 24px;
+        --space-6: 32px;
+        --touch: 48px;
+        --font: "Noto Naskh Arabic", "Segoe UI", Tahoma, "Helvetica Neue", Arial, sans-serif;
+        --num: "SF Mono", "Cascadia Mono", Consolas, monospace;
+        --shadow: 0 18px 50px rgba(11, 20, 18, 0.28);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        min-height: 100vh;
+        background: #e9e6de;
+        color: var(--ink);
+        font-family: var(--font);
+        display: flex;
+        gap: var(--space-6);
+        align-items: flex-start;
+        justify-content: center;
+        padding: var(--space-5);
+      }
+      button {
+        font-family: inherit;
+        cursor: pointer;
+        border: 0;
+        background: none;
+        color: inherit;
+      }
+      .num {
+        font-family: var(--num);
+        font-variant-numeric: tabular-nums;
+        /* A number with a unit is read left-to-right in both languages. Without this, Arabic RTL
+           reorders "2 400 DZD" into "DZD 400 2" and "7 min" into "min 7". */
+        direction: ltr;
+        unicode-bidi: isolate;
+      }
+      /* Directional icons (the "next" arrow) mirror in RTL; objects (phone, car) never do. */
+      [dir="rtl"] .dir-icon {
+        transform: scaleX(-1);
+      }
+
+      /* ---- the tool panel: desktop only, never part of the phone UI ---- */
+      .panel {
+        width: 230px;
+        flex: 0 0 230px;
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-3);
+        padding-top: 12px;
+      }
+      .panel h1 {
+        font-size: 15px;
+        margin: 0;
+        letter-spacing: 0.02em;
+      }
+      .panel p {
+        margin: 0;
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.5;
+      }
+      .panel .group {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-md);
+        padding: var(--space-3);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .panel .group b {
+        font-size: 12px;
+        color: var(--ink-2);
+      }
+      .panel .chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .chip {
+        min-height: 36px;
+        padding: 0 10px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        background: #fff;
+        font-size: 12px;
+      }
+      .chip[aria-pressed="true"] {
+        background: var(--ink);
+        color: #fff;
+        border-color: var(--ink);
+      }
+      .lang {
+        display: flex;
+        gap: 6px;
+      }
+      .lang button {
+        flex: 1;
+        min-height: 40px;
+        border-radius: 12px;
+        border: 1px solid var(--line);
+        background: #fff;
+        font-size: 13px;
+      }
+      .lang button[aria-pressed="true"] {
+        background: var(--brand);
+        color: #fff;
+        border-color: var(--brand);
+      }
+
+      /* ---- phone surface: no bezel, no island, just the 44px screen ---- */
+      .phone {
+        width: 390px;
+        height: 844px;
+        flex: 0 0 390px;
+        background: var(--surface);
+        border-radius: var(--radius-phone);
+        box-shadow: var(--shadow);
+        overflow: hidden;
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        isolation: isolate;
+      }
+      @media (max-width: 900px) {
+        body {
+          display: block;
+          padding: 0;
+          background: var(--surface);
+        }
+        .panel {
+          display: none;
+        }
+        .phone {
+          width: 100%;
+          height: 100dvh;
+          border-radius: 0;
+          box-shadow: none;
+        }
+      }
+
+      .statusbar {
+        height: 34px;
+        flex: 0 0 34px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 22px;
+        font-size: 12px;
+        font-weight: 700;
+        color: #fff;
+        background: var(--brand-strong);
+        z-index: 5;
+      }
+      .statusbar .icons {
+        display: flex;
+        gap: 5px;
+        align-items: center;
+      }
+      .statusbar svg {
+        width: 14px;
+        height: 14px;
+      }
+
+      .app {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        position: relative;
+        min-height: 0;
+      }
+
+      /* ---- shared header ---- */
+      .topbar {
+        padding: 14px 18px 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        background: var(--brand-strong);
+        color: #fff;
+        z-index: 4;
+      }
+      .topbar .who {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+      .avatar {
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        background: #0b4f4a;
+        border: 1px solid rgba(255, 255, 255, 0.35);
+        display: grid;
+        place-items: center;
+        font-weight: 800;
+        font-size: 15px;
+      }
+      .topbar .name {
+        font-size: 15px;
+        font-weight: 700;
+        line-height: 1.2;
+      }
+      .topbar .sub {
+        font-size: 12px;
+        color: #cfe6e1;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 32px;
+        padding: 0 12px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.14);
+        font-size: 12px;
+        font-weight: 700;
+      }
+      .pill .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #7fe3c8;
+      }
+      .pill.off .dot {
+        background: #ffb4a8;
+      }
+
+      /* ---- body / screens ---- */
+      .screen {
+        flex: 1;
+        min-height: 0;
+        display: none;
+        flex-direction: column;
+        position: relative;
+      }
+      .screen.active {
+        display: flex;
+      }
+      .scroll {
+        flex: 1;
+        overflow-y: auto;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      /* ---- the map (drawn, not downloaded: this page opens from file://) ---- */
+      .map {
+        position: absolute;
+        inset: 0;
+        background: #dfe7dd;
+        overflow: hidden;
+      }
+      .map svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .map .road {
+        stroke: #ffffff;
+        stroke-width: 13;
+        fill: none;
+        stroke-linecap: round;
+      }
+      .map .road-2 {
+        stroke: #ffffff;
+        stroke-width: 8;
+        fill: none;
+        stroke-linecap: round;
+      }
+      .map .avenue {
+        stroke: #f7d98c;
+        stroke-width: 15;
+        fill: none;
+        stroke-linecap: round;
+      }
+      .map .route {
+        stroke: var(--brand);
+        stroke-width: 7;
+        fill: none;
+        stroke-linecap: round;
+        stroke-dasharray: 14 10;
+      }
+      .map .block {
+        fill: #e9efe7;
+        stroke: #d3ddd1;
+      }
+      .map .water {
+        fill: #bcd8e6;
+      }
+      .map .label {
+        font-size: 10px;
+        fill: #6b766f;
+        font-family: var(--font);
+      }
+      .map-attrib {
+        position: absolute;
+        inset-inline-end: 8px;
+        bottom: 8px;
+        background: rgba(255, 255, 255, 0.85);
+        color: #45514b;
+        font-size: 9px;
+        padding: 2px 6px;
+        border-radius: 6px;
+      }
+
+      /* markers */
+      .pin {
+        position: absolute;
+        transform: translate(-50%, -100%);
+        display: grid;
+        place-items: center;
+        width: 40px;
+        height: 40px;
+        border-radius: 50% 50% 50% 6px;
+        background: var(--brand);
+        color: #fff;
+        box-shadow: 0 6px 14px rgba(0, 0, 0, 0.25);
+        rotate: -45deg;
+      }
+      .pin svg {
+        width: 20px;
+        height: 20px;
+        rotate: 45deg;
+      }
+      .me {
+        position: absolute;
+        transform: translate(-50%, -50%);
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: #1d6ff2;
+        border: 3px solid #fff;
+        box-shadow: 0 0 0 10px rgba(29, 111, 242, 0.18);
+      }
+
+      /* ---- home cards over the map ---- */
+      .overlay-top {
+        position: absolute;
+        inset-inline: 12px;
+        top: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .notice {
+        background: rgba(255, 255, 255, 0.96);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-md);
+        padding: 10px 12px;
+        font-size: 12px;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .notice.warn {
+        background: var(--amber-soft);
+        border-color: #f0cf97;
+      }
+      .notice.error {
+        background: var(--danger-soft);
+        border-color: #f2b8b4;
+        color: var(--danger);
+      }
+      .notice svg {
+        width: 16px;
+        height: 16px;
+        flex: 0 0 16px;
+      }
+
+      .overlay-bottom {
+        position: absolute;
+        inset-inline: 12px;
+        bottom: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .duty {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-lg);
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        box-shadow: 0 10px 30px rgba(11, 20, 18, 0.12);
+      }
+      .duty .line {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .duty .title {
+        font-size: 17px;
+        font-weight: 800;
+      }
+      .duty .hint {
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.5;
+      }
+      .online-toggle {
+        width: 100%;
+        min-height: 64px;
+        border-radius: 20px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 20px;
+        font-size: 18px;
+        font-weight: 800;
+        color: #fff;
+        background: var(--brand);
+      }
+      .online-toggle.off {
+        background: var(--offline);
+      }
+      .online-toggle .state {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .online-toggle svg {
+        width: 24px;
+        height: 24px;
+      }
+      .switch {
+        width: 52px;
+        height: 30px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.28);
+        position: relative;
+        flex: 0 0 52px;
+      }
+      .switch::after {
+        content: "";
+        position: absolute;
+        top: 3px;
+        inset-inline-start: 3px;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        background: #fff;
+        transition: inset-inline-start 0.18s ease;
+      }
+      .online-toggle:not(.off) .switch::after {
+        inset-inline-start: 25px;
+      }
+
+      /* ---- buttons ---- */
+      .btn {
+        min-height: var(--touch);
+        border-radius: 14px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        font-size: 16px;
+        font-weight: 800;
+        padding: 0 16px;
+        border: 1px solid transparent;
+      }
+      .btn svg {
+        width: 20px;
+        height: 20px;
+      }
+      .btn-primary {
+        background: var(--brand);
+        color: #fff;
+      }
+      .btn-primary:active {
+        background: var(--brand-strong);
+      }
+      .btn-dark {
+        background: var(--ink);
+        color: #fff;
+      }
+      .btn-outline {
+        background: #fff;
+        border-color: var(--line);
+        color: var(--ink);
+      }
+      .btn-danger {
+        background: var(--danger);
+        color: #fff;
+      }
+      .btn-ghost {
+        background: transparent;
+        color: var(--muted);
+        border-color: transparent;
+        min-height: 44px;
+        font-weight: 600;
+      }
+      .btn-block {
+        width: 100%;
+      }
+      .btn-lg {
+        min-height: 60px;
+        font-size: 18px;
+        border-radius: 18px;
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+      }
+      .row > * {
+        flex: 1;
+      }
+
+      /* ---- cards and facts ---- */
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-md);
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .card h2 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 800;
+      }
+      .card .muted {
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.6;
+      }
+      .facts {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+      }
+      .fact {
+        background: var(--surface);
+        border-radius: 12px;
+        padding: 10px;
+        text-align: center;
+      }
+      .fact .k {
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .fact .v {
+        font-size: 16px;
+        font-weight: 800;
+        margin-top: 2px;
+      }
+      .price {
+        color: var(--brand-strong);
+      }
+
+      /* ---- the offer sheet ---- */
+      .scrim {
+        position: absolute;
+        inset: 0;
+        background: rgba(11, 20, 18, 0.42);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.2s ease;
+        z-index: 20;
+      }
+      .scrim.open {
+        opacity: 1;
+        pointer-events: auto;
+      }
+      .sheet {
+        position: absolute;
+        inset-inline: 0;
+        bottom: 0;
+        z-index: 21;
+        background: var(--surface);
+        border-radius: 28px 28px 0 0;
+        padding: 10px 18px 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        transform: translateY(105%);
+        transition: transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+        box-shadow: 0 -14px 40px rgba(11, 20, 18, 0.22);
+      }
+      .sheet.open {
+        transform: translateY(0);
+      }
+      .grabber {
+        width: 44px;
+        height: 5px;
+        border-radius: 3px;
+        background: #c9c4b8;
+        margin: 0 auto;
+      }
+      .sheet .head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .sheet .head h2 {
+        margin: 0;
+        font-size: 19px;
+      }
+      .sheet .head .problem {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .ring {
+        position: relative;
+        width: 64px;
+        height: 64px;
+        flex: 0 0 64px;
+      }
+      .ring svg {
+        width: 64px;
+        height: 64px;
+        transform: rotate(-90deg);
+      }
+      .ring .track {
+        fill: none;
+        stroke: #e4e0d6;
+        stroke-width: 6;
+      }
+      .ring .value {
+        fill: none;
+        stroke: var(--amber);
+        stroke-width: 6;
+        stroke-linecap: round;
+        transition: stroke-dashoffset 0.3s linear;
+      }
+      .ring .sec {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        font-size: 15px;
+        font-weight: 800;
+      }
+
+      /* ---- active job ---- */
+      .progress {
+        display: flex;
+        gap: 4px;
+      }
+      .progress .seg {
+        height: 6px;
+        border-radius: 3px;
+        flex: 1;
+        background: #e4e0d6;
+      }
+      .progress .seg.done {
+        background: var(--brand);
+      }
+      .progress .seg.now {
+        background: var(--brand);
+        opacity: 0.55;
+      }
+      .steps {
+        display: flex;
+        justify-content: space-between;
+        font-size: 10px;
+        color: var(--muted);
+      }
+      .steps b {
+        color: var(--brand-strong);
+      }
+
+      /* ---- earnings ---- */
+      .monthbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .iconbtn {
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        border: 1px solid var(--line);
+        background: #fff;
+        display: grid;
+        place-items: center;
+      }
+      .iconbtn svg {
+        width: 20px;
+        height: 20px;
+      }
+      .total {
+        font-size: 34px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+      }
+      .total small {
+        font-size: 14px;
+        color: var(--muted);
+        font-weight: 700;
+      }
+      .jobline {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .jobline:last-child {
+        border-bottom: 0;
+      }
+      .jobline .when {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .jobline .amount {
+        font-weight: 800;
+      }
+      .skeleton {
+        background: linear-gradient(90deg, #ece8df 25%, #f5f2ea 37%, #ece8df 63%);
+        background-size: 400% 100%;
+        animation: shimmer 1.2s ease infinite;
+        border-radius: 10px;
+      }
+      @keyframes shimmer {
+        0% {
+          background-position: 100% 0;
+        }
+        100% {
+          background-position: 0 0;
+        }
+      }
+      .empty {
+        text-align: center;
+        padding: 26px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        align-items: center;
+      }
+      .empty svg {
+        width: 40px;
+        height: 40px;
+        color: var(--muted);
+      }
+      .empty b {
+        font-size: 16px;
+      }
+      .empty span {
+        font-size: 13px;
+        color: var(--muted);
+        line-height: 1.6;
+      }
+
+      /* ---- account / documents ---- */
+      .verified {
+        border-radius: var(--radius-md);
+        padding: 14px;
+        display: flex;
+        gap: 12px;
+        align-items: flex-start;
+        background: var(--amber-soft);
+        border: 1px solid #f0cf97;
+      }
+      .verified.ok {
+        background: var(--brand-soft);
+        border-color: #b7dfd4;
+      }
+      .verified svg {
+        width: 22px;
+        height: 22px;
+        flex: 0 0 22px;
+      }
+      .verified b {
+        font-size: 15px;
+      }
+      .verified p {
+        margin: 4px 0 0;
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--ink-2);
+      }
+      .doc {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .doc:last-child {
+        border-bottom: 0;
+      }
+      .doc .icon {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        display: grid;
+        place-items: center;
+        background: var(--surface);
+        flex: 0 0 38px;
+      }
+      .doc .icon svg {
+        width: 18px;
+        height: 18px;
+      }
+      .doc .body {
+        flex: 1;
+        min-width: 0;
+      }
+      .doc .body b {
+        font-size: 14px;
+        display: block;
+      }
+      .doc .body span {
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .state {
+        font-size: 11px;
+        font-weight: 800;
+        padding: 4px 8px;
+        border-radius: 999px;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        white-space: nowrap;
+      }
+      .state.ok {
+        background: var(--brand-soft);
+        color: var(--brand-strong);
+      }
+      .state.wait {
+        background: var(--amber-soft);
+        color: var(--amber);
+      }
+      .state.miss {
+        background: var(--danger-soft);
+        color: var(--danger);
+      }
+
+      /* ---- tab bar ---- */
+      .tabbar {
+        flex: 0 0 66px;
+        display: flex;
+        background: #fff;
+        border-top: 1px solid var(--line);
+        padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+      }
+      .tab {
+        flex: 1;
+        min-height: 54px;
+        border-radius: 12px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 700;
+      }
+      .tab svg {
+        width: 22px;
+        height: 22px;
+      }
+      .tab[aria-selected="true"] {
+        color: var(--brand-strong);
+        background: var(--brand-soft);
+      }
+
+      .hidden {
+        display: none !important;
+      }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      :focus-visible {
+        outline: 3px solid #1d6ff2;
+        outline-offset: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <aside class="panel" aria-label="Prototype controls">
+      <h1>RoadHelp DZ — provider</h1>
+      <p>
+        Interactive prototype. Arabic RTL is the default; every screen also renders LTR French. The
+        phone is 390×844; resize the window below 900px for the real full-screen view.
+      </p>
+
+      <div class="group">
+        <b>Language</b>
+        <div class="lang">
+          <button id="lang-ar" aria-pressed="true" onclick="setLang('ar')">العربية</button>
+          <button id="lang-fr" aria-pressed="false" onclick="setLang('fr')">Français</button>
+        </div>
+      </div>
+
+      <div class="group">
+        <b>Jump to</b>
+        <div class="chip-row">
+          <button class="chip" onclick="show('home')">Home</button>
+          <button class="chip" onclick="show('earnings')">Earnings</button>
+          <button class="chip" onclick="show('account')">Account</button>
+          <button class="chip" onclick="openOffer()">Offer</button>
+          <button class="chip" onclick="startJob()">Active job</button>
+        </div>
+      </div>
+
+      <div class="group">
+        <b>States</b>
+        <div class="chip-row">
+          <button class="chip" onclick="setDuty(false)">Offline</button>
+          <button class="chip" onclick="setEarnings('loading')">Loading</button>
+          <button class="chip" onclick="setEarnings('empty')">Empty month</button>
+          <button class="chip" onclick="setEarnings('error')">Error</button>
+          <button class="chip" onclick="setDocs('missing')">Docs missing</button>
+          <button class="chip" onclick="setDocs('ok')">Docs approved</button>
+        </div>
+      </div>
+
+      <p>
+        Icons are inline SVG. The map is drawn in SVG; the product renders the self-hosted
+        OpenMapTiles archive, never a public tile server.
+      </p>
+    </aside>
+
+    <main class="stage">
+      <div class="phone" id="phone">
+        <div class="statusbar">
+          <span class="num">9:41</span>
+          <span class="icons" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <path d="M2 17h3v-4H2v4Zm5 0h3V9H7v8Zm5 0h3V5h-3v12Zm5 0h3v-2h-3v2Z" />
+            </svg>
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <path
+                d="M12 20h.01M5 12.5a10 10 0 0 1 14 0M8 15.5a6 6 0 0 1 8 0M10.5 18a2.5 2.5 0 0 1 3 0"
+                stroke="currentColor"
+                stroke-width="2"
+                fill="none"
+                stroke-linecap="round"
+              />
+            </svg>
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <rect x="2" y="7" width="17" height="10" rx="2" opacity=".4" />
+              <rect x="4" y="9" width="12" height="6" rx="1" />
+              <path d="M21 10v4h-1v-4h1Z" />
+            </svg>
+          </span>
+        </div>
+
+        <div class="app">
+          <!-- ================= HEADER ================= -->
+          <header class="topbar">
+            <div class="who">
+              <div class="avatar" aria-hidden="true">ك</div>
+              <div>
+                <div class="name" data-i18n="who">كمال ب.</div>
+                <div class="sub" data-i18n="class">عربة سحب — سطيف</div>
+              </div>
+            </div>
+            <div class="pill" id="dutyPill">
+              <span class="dot"></span><span data-i18n="pillOnline">متصل</span>
+            </div>
+          </header>
+
+          <!-- ================= HOME ================= -->
+          <section class="screen active" data-screen="home" aria-label="Home">
+            <div class="map" aria-hidden="true">
+              <svg viewBox="0 0 390 700" preserveAspectRatio="xMidYMid slice">
+                <rect width="390" height="700" fill="#e6ece3" />
+                <rect class="water" x="300" y="0" width="90" height="700" />
+                <rect class="block" x="20" y="60" width="90" height="70" rx="6" />
+                <rect class="block" x="20" y="160" width="90" height="90" rx="6" />
+                <rect class="block" x="130" y="40" width="70" height="90" rx="6" />
+                <rect class="block" x="220" y="150" width="60" height="70" rx="6" />
+                <rect class="block" x="20" y="300" width="110" height="80" rx="6" />
+                <rect class="block" x="150" y="300" width="70" height="110" rx="6" />
+                <rect class="block" x="250" y="330" width="60" height="80" rx="6" />
+                <rect class="block" x="20" y="430" width="90" height="90" rx="6" />
+                <rect class="block" x="140" y="450" width="80" height="70" rx="6" />
+                <path class="road" d="M-10 120 H400" />
+                <path class="road" d="M-10 270 H400" />
+                <path class="road" d="M-10 410 H400" />
+                <path class="road" d="M120 -10 V710" />
+                <path class="road" d="M280 -10 V710" />
+                <path class="avenue" d="M-10 520 C 90 500, 130 560, 220 545 S 340 500, 400 520" />
+                <path class="road-2" d="M-10 620 H400" />
+                <text class="label" x="132" y="132">شارع 8 ماي 1945</text>
+                <text class="label" x="210" y="530">طريق العلمة</text>
+                <text class="label" x="306" y="640">وادي بوسلام</text>
+              </svg>
+              <span class="map-attrib">© OpenStreetMap — self-hosted tiles</span>
+            </div>
+
+            <div class="me" style="left: 47%; top: 52%" aria-hidden="true"></div>
+
+            <div class="overlay-top">
+              <div class="notice hidden" id="offlineBanner" role="status">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path
+                    d="M3 3l18 18M8.5 8.5C10 7.6 11.9 7.2 14 7.5c2.4.3 4.3 1.5 5.5 2.5M5 12c1.4-1 3.2-1.7 5-1.9M2 17c2-1.4 4.6-2.2 7-2.3"
+                  />
+                </svg>
+                <span data-i18n="offline">ما كاينش نت — نستقبلو العروض كي يرجع</span>
+              </div>
+              <div class="notice warn" id="newOfferNotice" style="display: none" role="status">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 3v18M3 12h18" />
+                </svg>
+                <span data-i18n="newOffer">عرض جديد قريب منك...</span>
+              </div>
+            </div>
+
+            <div class="overlay-bottom">
+              <div class="duty">
+                <div class="line">
+                  <div>
+                    <div class="title" data-i18n="dutyTitle">راك في الخدمة؟</div>
+                    <div class="hint" data-i18n="dutyHint">
+                      كي تكون متصل، توصلك العروض القريبة. الثمن ثابت و ما يتفاوضش.
+                    </div>
+                  </div>
+                </div>
+                <button
+                  class="online-toggle"
+                  id="dutyButton"
+                  onclick="toggleDuty()"
+                  aria-pressed="true"
+                >
+                  <span class="state">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                    >
+                      <path d="M12 22v-8a4 4 0 0 0-4-4H4M12 14a4 4 0 0 1 4-4h4" />
+                      <circle cx="12" cy="6" r="2" />
+                    </svg>
+                    <span id="dutyLabel" data-i18n="online">متصل</span>
+                  </span>
+                  <span class="switch" aria-hidden="true"></span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- ================= ACTIVE JOB ================= -->
+          <section class="screen" data-screen="job" aria-label="Active job">
+            <div class="map" aria-hidden="true">
+              <svg viewBox="0 0 390 700" preserveAspectRatio="xMidYMid slice">
+                <rect width="390" height="700" fill="#e6ece3" />
+                <rect class="water" x="300" y="0" width="90" height="700" />
+                <rect class="block" x="20" y="60" width="90" height="70" rx="6" />
+                <rect class="block" x="20" y="160" width="90" height="90" rx="6" />
+                <rect class="block" x="130" y="40" width="70" height="90" rx="6" />
+                <rect class="block" x="220" y="150" width="60" height="70" rx="6" />
+                <path class="road" d="M-10 120 H400" />
+                <path class="road" d="M-10 270 H400" />
+                <path class="road" d="M120 -10 V710" />
+                <path class="road" d="M280 -10 V710" />
+                <path class="avenue" d="M-10 520 C 90 500, 130 560, 220 545 S 340 500, 400 520" />
+                <path class="route" d="M185 620 L185 520 L120 470 L120 270 L185 230 L185 120" />
+                <circle cx="185" cy="620" r="9" fill="#1d6ff2" stroke="#fff" stroke-width="3" />
+                <circle cx="185" cy="120" r="10" fill="#0e7c66" stroke="#fff" stroke-width="3" />
+              </svg>
+              <span class="map-attrib">© OpenStreetMap — self-hosted tiles</span>
+            </div>
+
+            <div class="overlay-top">
+              <div class="card" style="gap: 8px">
+                <div
+                  class="line"
+                  style="display: flex; align-items: center; justify-content: space-between"
+                >
+                  <b id="jobStep" style="font-size: 15px" data-i18n="stepEnRoute"
+                    >في الطريق للزبون</b
+                  >
+                  <span class="num" id="jobEta" style="font-size: 13px; color: var(--muted)"
+                    >7 min · 3,0 km</span
+                  >
+                </div>
+                <div class="progress" id="jobProgress">
+                  <span class="seg done"></span><span class="seg now"></span
+                  ><span class="seg"></span><span class="seg"></span>
+                </div>
+                <div class="steps">
+                  <span data-i18n="step1">في الطريق</span><span data-i18n="step2">وصلت</span
+                  ><span data-i18n="step3">حمّلت</span><span data-i18n="step4">كملت</span>
+                </div>
+              </div>
+              <div class="notice">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 8v4M12 16h.01" />
+                </svg>
+                <span data-i18n="customerNote"
+                  >الزبون: كمال — عجلة مسطّحة، سيارة كبيرة. الرقم يظهر للمزوّد اللي حامل الخدمة
+                  فقط.</span
+                >
+              </div>
+            </div>
+
+            <div class="overlay-bottom">
+              <div class="duty">
+                <button
+                  class="btn btn-primary btn-lg btn-block"
+                  id="jobAction"
+                  onclick="advanceJob()"
+                >
+                  <svg
+                    class="dir-icon"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.2"
+                  >
+                    <path d="M5 12h14M13 6l6 6-6 6" />
+                  </svg>
+                  <span id="jobActionLabel" data-i18n="nextEnRoute">نطلعت للطريق</span>
+                </button>
+                <div class="row">
+                  <button class="btn btn-outline" onclick="callCustomer()">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path
+                        d="M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11 11 0 0 0 3.4.55 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1 11 11 0 0 0 .55 3.4 1 1 0 0 1-.25 1l-2.2 2.4Z"
+                      />
+                    </svg>
+                    <span data-i18n="call">عيّط</span>
+                  </button>
+                  <button class="btn btn-outline" onclick="navigate()">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M3 11l18-8-8 18-2-8-8-2Z" />
+                    </svg>
+                    <span data-i18n="navigate">الملاحة</span>
+                  </button>
+                  <button class="btn btn-outline" onclick="cancelJob()">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M6 6l12 12M18 6L6 18" />
+                    </svg>
+                    <span data-i18n="release">نطلق</span>
+                  </button>
+                </div>
+                <div class="notice error hidden" id="actionError" role="alert"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ================= EARNINGS ================= -->
+          <section class="screen" data-screen="earnings" aria-label="Earnings">
+            <div class="scroll">
+              <div class="monthbar">
+                <button class="iconbtn" onclick="shiftMonth(-1)" aria-label="Previous month">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M15 6l-6 6 6 6" />
+                  </svg>
+                </button>
+                <b class="num" id="monthLabel">2026-12</b>
+                <button class="iconbtn" onclick="shiftMonth(1)" aria-label="Next month">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M9 6l6 6-6 6" />
+                  </svg>
+                </button>
+              </div>
+
+              <div class="card">
+                <div class="muted" data-i18n="totalLabel">مجموع الشهر</div>
+                <div class="total price">
+                  <span class="num" id="monthTotal">41 400</span> <small>DZD</small>
+                </div>
+                <div class="muted" data-i18n="jobsCount">9 خدمات مكتملة</div>
+              </div>
+
+              <div id="earningsBody"></div>
+
+              <div class="card">
+                <div class="muted" data-i18n="moneyNote">
+                  هاذا الرقم إعلامي: المنصة ما تاخذش عمولة و ما تدفعش. تحاسب روحك على الكاش.
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ================= ACCOUNT ================= -->
+          <section class="screen" data-screen="account" aria-label="Account">
+            <div class="scroll">
+              <div class="verified" id="verifiedBox">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3Z" />
+                  <path d="M9 12l2 2 4-4" />
+                </svg>
+                <div>
+                  <b id="verifiedTitle" data-i18n="pendingTitle">التحقق ما تمّش</b>
+                  <p id="verifiedBody" data-i18n="pendingBody">
+                    وثيقتين ناقصتين. كمّلهم باش توصلك العروض.
+                  </p>
+                </div>
+              </div>
+
+              <div class="card">
+                <h2 data-i18n="docsTitle">الوثائق</h2>
+                <div id="docsList"></div>
+                <div class="notice hidden" id="uploadState" role="status"></div>
+                <button class="btn btn-primary btn-block" onclick="uploadDoc()" data-i18n="upload">
+                  حمّل وثيقة
+                </button>
+                <div class="muted" data-i18n="docsNote">
+                  المنصة تسجّل اللي راجعته الإدارة، ما تقولش اللي الرخصة صحيحة.
+                </div>
+              </div>
+
+              <div class="card">
+                <h2 data-i18n="accountTitle">الحساب</h2>
+                <div class="doc">
+                  <div class="icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M6 3h12v18l-6-4-6 4V3Z" />
+                    </svg>
+                  </div>
+                  <div class="body">
+                    <b data-i18n="vehicle">عربة السحب</b><span class="num">16-1234-19 · DZD</span>
+                  </div>
+                  <span class="state ok" data-i18n="active">نشط</span>
+                </div>
+                <div class="doc">
+                  <div class="icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="12" cy="12" r="9" />
+                      <path d="M12 7v5l3 2" />
+                    </svg>
+                  </div>
+                  <div class="body">
+                    <b data-i18n="waitingPoints">وين تستنى</b
+                    ><span data-i18n="waitingPointsSub">الطلب الإجمالي، موش موقع مزوّد آخر</span>
+                  </div>
+                  <button class="btn btn-ghost" onclick="show('home')" data-i18n="open">
+                    افتح
+                  </button>
+                </div>
+                <button class="btn btn-outline btn-block" onclick="signOut()" data-i18n="signOut">
+                  خروج
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- ================= OFFER SHEET ================= -->
+          <div class="scrim" id="scrim" onclick="declineOffer()"></div>
+          <div
+            class="sheet"
+            id="offerSheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="offerTitle"
+          >
+            <div class="grabber" aria-hidden="true"></div>
+            <div class="head">
+              <div>
+                <h2 id="offerTitle" data-i18n="offerTitle">طلب سحب قريب</h2>
+                <div class="problem" data-i18n="offerProblem">
+                  عجلة مسطّحة · سيارة كبيرة · 3,0 km
+                </div>
+              </div>
+              <div class="ring" aria-hidden="true">
+                <svg viewBox="0 0 64 64">
+                  <circle class="track" cx="32" cy="32" r="27"></circle>
+                  <circle
+                    class="value"
+                    id="ringValue"
+                    cx="32"
+                    cy="32"
+                    r="27"
+                    stroke-dasharray="169.6"
+                    stroke-dashoffset="0"
+                  ></circle>
+                </svg>
+                <span class="sec num" id="ringSec">20</span>
+              </div>
+            </div>
+
+            <div class="facts">
+              <div class="fact">
+                <div class="k" data-i18n="distance">المسافة</div>
+                <div class="v num">3,0 km</div>
+              </div>
+              <div class="fact">
+                <div class="k" data-i18n="eta">توصّل بعد</div>
+                <div class="v num">7 min</div>
+              </div>
+              <div class="fact">
+                <div class="k" data-i18n="price">الثمن</div>
+                <div class="v price num">2 400 DZD</div>
+              </div>
+            </div>
+
+            <button
+              class="btn btn-primary btn-lg btn-block"
+              onclick="acceptOffer()"
+              data-i18n="accept"
+            >
+              قبول
+            </button>
+            <button class="btn btn-outline btn-block" onclick="declineOffer()" data-i18n="decline">
+              رفض
+            </button>
+            <div class="muted" style="text-align: center; font-size: 12px" data-i18n="fixedPrice">
+              الثمن ثابت قبل ما تقبل، و ما يتغيّرش بعد.
+            </div>
+          </div>
+
+          <!-- ================= TAB BAR ================= -->
+          <nav class="tabbar" role="tablist" aria-label="Primary">
+            <button
+              class="tab"
+              role="tab"
+              aria-selected="true"
+              data-tab="home"
+              onclick="show('home')"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9Z" />
+              </svg>
+              <span data-i18n="tabHome">الرئيسية</span>
+            </button>
+            <button
+              class="tab"
+              role="tab"
+              aria-selected="false"
+              data-tab="earnings"
+              onclick="show('earnings')"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="6" width="18" height="13" rx="2" />
+                <path d="M3 10h18M16 15h2" />
+              </svg>
+              <span data-i18n="tabEarnings">الأرباح</span>
+            </button>
+            <button
+              class="tab"
+              role="tab"
+              aria-selected="false"
+              data-tab="account"
+              onclick="show('account')"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="8" r="4" />
+                <path d="M4 21c0-4 3.6-6 8-6s8 2 8 6" />
+              </svg>
+              <span data-i18n="tabAccount">الحساب</span>
+            </button>
+          </nav>
+        </div>
+      </div>
+    </main>
+
+    <script>
+      const DICT = {
+        ar: {
+          who: "كمال ب.",
+          class: "عربة سحب — سطيف",
+          pillOnline: "متصل",
+          pillOffline: "غير متصل",
+          offline: "ما كاينش نت — نستقبلو العروض كي يرجع",
+          newOffer: "عرض جديد قريب منك...",
+          dutyTitle: "راك في الخدمة؟",
+          dutyHint: "كي تكون متصل، توصلك العروض القريبة. الثمن ثابت و ما يتفاوضش.",
+          online: "متصل",
+          offlineLabel: "غير متصل",
+          stepEnRoute: "في الطريق للزبون",
+          step1: "في الطريق",
+          step2: "وصلت",
+          step3: "حمّلت",
+          step4: "كملت",
+          stepInProgress: "الخدمة جارية",
+          customerNote:
+            "الزبون: كمال — عجلة مسطّحة، سيارة كبيرة. الرقم يظهر للمزوّد اللي حامل الخدمة فقط.",
+          nextEnRoute: "نطلعت للطريق",
+          nextArrived: "وصلت",
+          nextLoading: "حمّلت العربية",
+          nextProgress: "بديت الخدمة",
+          nextDone: "كملت الخدمة",
+          finish: "رجع للرئيسية",
+          call: "عيّط",
+          navigate: "الملاحة",
+          release: "نطلق",
+          totalLabel: "مجموع الشهر",
+          jobsCount: "9 خدمات مكتملة",
+          moneyNote: "هاذا الرقم إعلامي: المنصة ما تاخذش عمولة و ما تدفعش. تحاسب روحك على الكاش.",
+          loading: "جاري تحميل الأرباح…",
+          emptyTitle: "ما كاينش خدمة مكتملة هاذ الشهر",
+          emptyBody: "الأرباح تظهر هنا كي تكمّل أول خدمة. اسحب الشاشة للأسفل باش تعاود.",
+          errorTitle: "ما قدرناش نجيبو الأرباح",
+          errorBody: "تحقق من الاتصال واسحب الشاشة للأسفل.",
+          pendingTitle: "التحقق ما تمّش",
+          pendingBody: "وثيقتين ناقصتين. كمّلهم باش توصلك العروض.",
+          okTitle: "متحقّق، تخدم",
+          okBody: "كل الوثائق مقبولة من الإدارة. تقدر تكون متصل.",
+          docsTitle: "الوثائق",
+          upload: "حمّل وثيقة",
+          docsNote: "المنصة تسجّل اللي راجعته الإدارة، ما تقولش اللي الرخصة صحيحة.",
+          accountTitle: "الحساب",
+          vehicle: "عربة السحب",
+          active: "نشط",
+          waitingPoints: "وين تستنى",
+          waitingPointsSub: "الطلب الإجمالي، موش موقع مزوّد آخر",
+          open: "افتح",
+          signOut: "خروج",
+          offerTitle: "طلب سحب قريب",
+          offerProblem: "عجلة مسطّحة · سيارة كبيرة",
+          distance: "المسافة",
+          eta: "توصّل بعد",
+          price: "الثمن",
+          accept: "قبول",
+          decline: "رفض",
+          fixedPrice: "الثمن ثابت قبل ما تقبل، و ما يتغيّرش بعد.",
+          docLicence: "رخصة السياقة",
+          docReg: "البطاقة الرمادية",
+          docInsurance: "التأمين",
+          stOk: "مقبول",
+          stWait: "قيد المراجعة",
+          stMissing: "ناقص",
+          stReject: "مرفوض",
+          uploadDone: "تمّ الإرسال — قيد المراجعة",
+          uploadFail: "ما تمّش التحميل، عاود",
+          tabHome: "الرئيسية",
+          tabEarnings: "الأرباح",
+          tabAccount: "الحساب",
+          callUnavailable: "رقم الزبون ما يظهرش إلا في خدمة مفتوحة.",
+          navFail: "ما كاينش تطبيق ملاحة على الجهاز.",
+          errors: { net: "ما كاينش نت. العرض محفوظ." },
+        },
+        fr: {
+          who: "Kamel B.",
+          class: "Dépanneuse — Sétif",
+          pillOnline: "En ligne",
+          pillOffline: "Hors ligne",
+          offline: "Pas de réseau — les offres reviennent au retour",
+          newOffer: "Nouvelle offre à proximité...",
+          dutyTitle: "Vous êtes en service ?",
+          dutyHint:
+            "En ligne, vous recevez les offres proches. Le prix est fixe, sans négociation.",
+          online: "En ligne",
+          offlineLabel: "Hors ligne",
+          stepEnRoute: "En route vers le client",
+          step1: "En route",
+          step2: "Arrivé",
+          step3: "Chargé",
+          step4: "Terminé",
+          stepInProgress: "Intervention en cours",
+          customerNote:
+            "Client : Kamel — pneu crevé, berline. Le numéro n'est visible que du prestataire qui tient l'intervention.",
+          nextEnRoute: "Je pars",
+          nextArrived: "Je suis arrivé",
+          nextLoading: "Véhicule chargé",
+          nextProgress: "Je commence",
+          nextDone: "Terminé",
+          finish: "Retour à l'accueil",
+          call: "Appeler",
+          navigate: "Navigation",
+          release: "Libérer",
+          totalLabel: "Total du mois",
+          jobsCount: "9 interventions terminées",
+          moneyNote:
+            "Ce chiffre est informatif : la plateforme ne prend pas de commission et ne paie pas.",
+          loading: "Chargement des gains…",
+          emptyTitle: "Aucune intervention terminée ce mois",
+          emptyBody:
+            "Vos gains apparaissent après votre première intervention terminée. Tirez la page vers le bas.",
+          errorTitle: "Gains indisponibles",
+          errorBody: "Vérifiez la connexion puis tirez la page vers le bas.",
+          pendingTitle: "Vérification en attente",
+          pendingBody: "Deux documents manquent. Complétez-les pour recevoir des offres.",
+          okTitle: "Vérifié, en service",
+          okBody: "Tous les documents sont approuvés par un administrateur.",
+          docsTitle: "Documents",
+          upload: "Déposer un document",
+          docsNote:
+            "La plateforme enregistre ce qu'un administrateur a étudié ; elle n'affirme pas qu'un permis est valide.",
+          accountTitle: "Compte",
+          vehicle: "Dépanneuse",
+          active: "Actif",
+          waitingPoints: "Où attendre",
+          waitingPointsSub: "La demande agrégée, jamais la position d'un autre prestataire",
+          open: "Ouvrir",
+          signOut: "Déconnexion",
+          offerTitle: "Course de dépannage proche",
+          offerProblem: "Pneu crevé · Berline",
+          distance: "Distance",
+          eta: "Arrivée dans",
+          price: "Prix",
+          accept: "Accepter",
+          decline: "Refuser",
+          fixedPrice: "Le prix est fixé avant d'accepter et ne change pas.",
+          docLicence: "Permis de conduire",
+          docReg: "Carte grise",
+          docInsurance: "Assurance",
+          stOk: "Accepté",
+          stWait: "En étude",
+          stMissing: "Manquant",
+          stReject: "Refusé",
+          uploadDone: "Envoyé — en cours d'étude",
+          uploadFail: "Envoi impossible, réessayez",
+          tabHome: "Accueil",
+          tabEarnings: "Gains",
+          tabAccount: "Compte",
+          callUnavailable: "Le numéro du client n'apparaît que pendant une intervention.",
+          navFail: "Aucune application de navigation sur cet appareil.",
+          errors: { net: "Pas de réseau. L'offre est gardée." },
+        },
+      };
+
+      const state = {
+        lang: "ar",
+        duty: true,
+        screen: "home",
+        job: null,
+        step: 0,
+        earnings: "list",
+        month: 0,
+        docs: "missing",
+        offerTimer: null,
+        offerLeft: 20,
+        newOfferTimer: null,
+      };
+
+      const $ = (id) => document.getElementById(id);
+      const t = (key) => DICT[state.lang][key] ?? key;
+
+      function setLang(lang) {
+        state.lang = lang;
+        document.documentElement.lang = lang;
+        document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+        $("lang-ar").setAttribute("aria-pressed", String(lang === "ar"));
+        $("lang-fr").setAttribute("aria-pressed", String(lang === "fr"));
+        renderText();
+      }
+
+      function renderText() {
+        document.querySelectorAll("[data-i18n]").forEach((el) => {
+          const key = el.getAttribute("data-i18n");
+          el.textContent = t(key);
+        });
+        $("dutyLabel").textContent = state.duty ? t("online") : t("offlineLabel");
+        $("dutyButton").classList.toggle("off", !state.duty);
+        $("dutyButton").setAttribute("aria-pressed", String(state.duty));
+        $("dutyPill").classList.toggle("off", !state.duty);
+        $("dutyPill").querySelector("span:last-child").textContent = state.duty
+          ? t("pillOnline")
+          : t("pillOffline");
+        $("offlineBanner").classList.toggle("hidden", state.duty);
+        renderDocs();
+        renderEarnings();
+        renderJob();
+      }
+
+      function show(name) {
+        state.screen = name;
+        document
+          .querySelectorAll(".screen")
+          .forEach((s) => s.classList.toggle("active", s.dataset.screen === name));
+        document
+          .querySelectorAll(".tab")
+          .forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.tab === name)));
+      }
+
+      function setDuty(value) {
+        state.duty = value;
+        renderText();
+        if (value) scheduleOffer();
+        else clearTimeout(state.newOfferTimer);
+      }
+
+      function toggleDuty() {
+        setDuty(!state.duty);
+      }
+
+      function scheduleOffer() {
+        clearTimeout(state.newOfferTimer);
+        if (!state.duty || state.job) return;
+        state.newOfferTimer = setTimeout(() => {
+          $("newOfferNotice").style.display = "flex";
+          setTimeout(() => {
+            $("newOfferNotice").style.display = "none";
+            openOffer();
+          }, 1200);
+        }, 2600);
+      }
+
+      function openOffer() {
+        if (!state.duty) {
+          setDuty(true);
+        }
+        if (state.job) return;
+        state.offerLeft = 20;
+        $("scrim").classList.add("open");
+        $("offerSheet").classList.add("open");
+        updateRing();
+        clearInterval(state.offerTimer);
+        state.offerTimer = setInterval(() => {
+          state.offerLeft -= 1;
+          updateRing();
+          if (state.offerLeft <= 0) {
+            declineOffer();
+          }
+        }, 1000);
+      }
+
+      function updateRing() {
+        const circumference = 2 * Math.PI * 27;
+        const ratio = Math.max(0, state.offerLeft / 20);
+        $("ringValue").setAttribute("stroke-dashoffset", String(circumference * (1 - ratio)));
+        $("ringSec").textContent = String(Math.max(0, state.offerLeft));
+      }
+
+      function closeSheet() {
+        clearInterval(state.offerTimer);
+        $("scrim").classList.remove("open");
+        $("offerSheet").classList.remove("open");
+      }
+
+      function declineOffer() {
+        closeSheet();
+      }
+
+      function acceptOffer() {
+        closeSheet();
+        startJob();
+      }
+
+      function startJob() {
+        state.job = { id: "demo" };
+        state.step = 0;
+        state.duty = true;
+        show("job");
+        renderText();
+      }
+
+      const JOB_STEPS = [
+        { next: "nextEnRoute", label: "stepEnRoute" },
+        { next: "nextArrived", label: "stepEnRoute" },
+        { next: "nextLoading", label: "stepEnRoute" },
+        { next: "nextDone", label: "stepEnRoute" },
+      ];
+
+      function advanceJob() {
+        if (!state.job) return;
+        if (state.step >= 3) {
+          // DONE: the job leaves the screen and the provider is free.
+          state.job = null;
+          state.step = 0;
+          $("jobProgress")
+            .querySelectorAll(".seg")
+            .forEach((s, i) => {
+              s.className = "seg" + (i === 0 ? " now" : "");
+            });
+          show("home");
+          scheduleOffer();
+          return;
+        }
+        state.step += 1;
+        renderJob();
+      }
+
+      function renderJob() {
+        if (!state.job) return;
+        const labels = [t("nextEnRoute"), t("nextArrived"), t("nextLoading"), t("nextDone")];
+        $("jobActionLabel").textContent = labels[state.step];
+        $("jobStep").textContent = [t("stepEnRoute"), t("step2"), t("step3"), t("stepInProgress")][
+          state.step
+        ];
+        const segs = $("jobProgress").querySelectorAll(".seg");
+        segs.forEach((seg, i) => {
+          seg.className = "seg" + (i < state.step ? " done" : i === state.step ? " now" : "");
+        });
+      }
+
+      function callCustomer() {
+        $("actionError").textContent = t("callUnavailable");
+        $("actionError").classList.remove("hidden");
+        setTimeout(() => $("actionError").classList.add("hidden"), 2600);
+      }
+
+      function navigate() {
+        // In the product this opens the https directions link, then geo:. The prototype shows the
+        // failure copy when a device has no maps app.
+        $("actionError").textContent = t("navFail");
+        $("actionError").classList.remove("hidden");
+        setTimeout(() => $("actionError").classList.add("hidden"), 2600);
+      }
+
+      function cancelJob() {
+        state.job = null;
+        state.step = 0;
+        show("home");
+        scheduleOffer();
+      }
+
+      function setEarnings(mode) {
+        state.earnings = mode;
+        renderEarnings();
+      }
+
+      function shiftMonth(direction) {
+        state.month += direction;
+        renderEarnings();
+      }
+
+      function renderEarnings() {
+        const label = $("monthLabel");
+        const base = new Date(Date.UTC(2026, 11, 1));
+        const month = new Date(Date.UTC(2026, 11 + state.month, 1));
+        label.textContent = month.toISOString().slice(0, 7);
+        const body = $("earningsBody");
+        const mode = state.earnings;
+        if (mode === "loading") {
+          body.innerHTML =
+            '<div class="card"><div class="skeleton" style="height:16px;width:40%"></div><div class="skeleton" style="height:48px"></div><div class="skeleton" style="height:38px"></div></div>';
+          $("monthTotal").textContent = "—";
+          return;
+        }
+        if (mode === "error") {
+          $("monthTotal").textContent = "—";
+          body.innerHTML =
+            '<div class="card empty"><b>' +
+            t("errorTitle") +
+            "</b><span>" +
+            t("errorBody") +
+            '</span><button class="btn btn-outline" style="margin-top:8px" onclick="setEarnings(\'list\')">' +
+            t("open") +
+            "</button></div>";
+          return;
+        }
+        if (mode === "empty" || state.month !== 0) {
+          $("monthTotal").textContent = "0";
+          body.innerHTML =
+            '<div class="card empty"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/></svg><b>' +
+            t("emptyTitle") +
+            "</b><span>" +
+            t("emptyBody") +
+            "</span></div>";
+          return;
+        }
+        $("monthTotal").textContent = "41 400";
+        body.innerHTML =
+          '<div class="card">' +
+          [
+            "اليوم 14:20 · 2 400 DZD",
+            "اليوم 11:05 · 3 600 DZD",
+            "أمس 17:40 · 5 200 DZD",
+            "أمس 09:15 · 4 800 DZD",
+          ]
+            .map((row) => {
+              const parts = row.split(" · ");
+              return (
+                '<div class="jobline"><span class="when">' +
+                parts[0] +
+                '</span><span class="amount num">' +
+                parts[1] +
+                "</span></div>"
+              );
+            })
+            .join("") +
+          "</div>";
+      }
+
+      function setDocs(mode) {
+        state.docs = mode;
+        renderDocs();
+      }
+
+      function renderDocs() {
+        const list = $("docsList");
+        const ok = state.docs === "ok";
+        const rows = [
+          { name: t("docLicence"), state: ok ? "ok" : "wait" },
+          { name: t("docReg"), state: ok ? "ok" : "miss" },
+          { name: t("docInsurance"), state: ok ? "ok" : "miss" },
+        ];
+        list.innerHTML = rows
+          .map((row) => {
+            const label =
+              row.state === "ok" ? t("stOk") : row.state === "wait" ? t("stWait") : t("stMissing");
+            return (
+              '<div class="doc"><div class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 3h7l4 4v14H7V3Z"/><path d="M14 3v5h4M9 13h6M9 17h4"/></svg></div><div class="body"><b>' +
+              row.name +
+              "</b><span>" +
+              (row.state === "ok" ? "PDF" : "—") +
+              '</span></div><span class="state ' +
+              row.state +
+              '">' +
+              label +
+              "</span></div>"
+            );
+          })
+          .join("");
+        $("verifiedBox").classList.toggle("ok", ok);
+        $("verifiedTitle").textContent = ok ? t("okTitle") : t("pendingTitle");
+        $("verifiedBody").textContent = ok ? t("okBody") : t("pendingBody");
+      }
+
+      function uploadDoc() {
+        const box = $("uploadState");
+        box.textContent = t("uploadDone");
+        box.classList.remove("hidden");
+        setDocs("ok");
+        setTimeout(() => box.classList.add("hidden"), 3000);
+      }
+
+      function signOut() {
+        show("home");
+      }
+
+      // Boot: Arabic RTL, online, an offer arrives a few seconds later so the flow can be watched.
+      setLang("ar");
+      show("home");
+      setDocs("missing");
+      setEarnings("list");
+      scheduleOffer();
+    </script>
+  </body>
+</html>

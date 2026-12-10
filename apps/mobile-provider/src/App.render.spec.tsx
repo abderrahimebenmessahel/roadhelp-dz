@@ -7,6 +7,7 @@
  * mock — the components, screens, i18n and session state are the real ones.
  */
 
+import * as mockReact from "react";
 import { render, screen } from "@testing-library/react-native";
 
 import { App } from "./App";
@@ -35,6 +36,48 @@ jest.mock("expo-task-manager", () => ({
 
 jest.mock("expo-document-picker", () => ({
   getDocumentAsync: jest.fn(() => Promise.resolve({ canceled: true, assets: [] })),
+}));
+
+jest.mock("react-native-safe-area-context", () => ({
+  SafeAreaProvider: ({ children }: { children?: unknown }) => children,
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+
+jest.mock("@maplibre/maplibre-react-native", () => {
+  const host = (): null => null;
+  const wrapper = ({ children }: { children?: unknown }): unknown =>
+    mockReact.createElement("MapViewMock", null, children as never);
+  return {
+    __esModule: true,
+    default: {},
+    MapView: wrapper,
+    Camera: host,
+    ShapeSource: wrapper,
+    LineLayer: host,
+    PointAnnotation: wrapper,
+  };
+});
+
+jest.mock("react-native-svg", () => {
+  const host = (): null => null;
+  return { __esModule: true, default: host, Circle: host };
+});
+
+jest.mock("@expo/vector-icons", () => ({ Ionicons: () => null }));
+jest.mock("expo-keep-awake", () => ({ useKeepAwake: () => undefined }));
+jest.mock("expo-haptics", () => ({
+  notificationAsync: jest.fn(() => Promise.resolve()),
+  NotificationFeedbackType: { Success: "success" },
+}));
+jest.mock("expo-audio", () => ({
+  createAudioPlayer: jest.fn(() => ({
+    play: jest.fn(),
+    seekTo: jest.fn(() => Promise.resolve()),
+    remove: jest.fn(),
+  })),
+}));
+jest.mock("@react-native-community/netinfo", () => ({
+  useNetInfo: () => ({ isConnected: true }),
 }));
 
 describe("the root component", () => {

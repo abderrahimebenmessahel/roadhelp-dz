@@ -7,6 +7,6 @@
  * job, and a provider looks at it when this one is done.
  */
 
-export const TABS = ["status", "offers", "job", "money", "waiting"] as const;
+export const TABS = ["home", "earnings", "account"] as const;
 
 export type Tab = (typeof TABS)[number];

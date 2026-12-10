@@ -21,11 +21,17 @@ import type { Translator } from "../i18n/messages";
 
 export interface WaitingPointsScreenProps {
   readonly t: Translator;
+  /** Back to the Account tab. */
+  readonly onBack: () => void;
   /** Open the OS's navigation on a cell's centre. */
   readonly onNavigate: (lat: number, lng: number) => void;
 }
 
-export function WaitingPointsScreen({ t, onNavigate }: WaitingPointsScreenProps): ReactElement {
+export function WaitingPointsScreen({
+  t,
+  onBack,
+  onNavigate,
+}: WaitingPointsScreenProps): ReactElement {
   const [suggestions, setSuggestions] = useState<StagingSuggestions | null>(null);
   const [failed, setFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -55,6 +61,7 @@ export function WaitingPointsScreen({ t, onNavigate }: WaitingPointsScreenProps)
   if (failed) {
     return (
       <Screen title={t("waiting.title")} onRefresh={refresh} refreshing={refreshing}>
+        <Back t={t} onBack={onBack} />
         <EmptyState body={t("common.offline")} t={t} />
       </Screen>
     );
@@ -63,6 +70,7 @@ export function WaitingPointsScreen({ t, onNavigate }: WaitingPointsScreenProps)
   if (suggestions === null) {
     return (
       <Screen title={t("waiting.title")} onRefresh={refresh} refreshing={refreshing}>
+        <Back t={t} onBack={onBack} />
         <EmptyState body={t("common.loading")} t={t} />
       </Screen>
     );
@@ -72,6 +80,7 @@ export function WaitingPointsScreen({ t, onNavigate }: WaitingPointsScreenProps)
 
   return (
     <Screen title={t("waiting.title")} onRefresh={refresh} refreshing={refreshing}>
+      <Back t={t} onBack={onBack} />
       {cells.length === 0 ? <EmptyState body={t("waiting.empty")} t={t} /> : null}
 
       {cells.map((cell) => (
@@ -98,7 +107,29 @@ export function WaitingPointsScreen({ t, onNavigate }: WaitingPointsScreenProps)
   );
 }
 
+/** The way back to Account: a row, not a title-bar arrow the platform may draw differently. */
+function Back({
+  t,
+  onBack,
+}: {
+  readonly t: Translator;
+  readonly onBack: () => void;
+}): ReactElement {
+  return (
+    <Text
+      accessibilityRole="button"
+      accessibilityLabel={t("common.back")}
+      testID="waiting-back"
+      onPress={onBack}
+      style={styles.back}
+    >
+      {t("common.back")}
+    </Text>
+  );
+}
+
 const styles = StyleSheet.create({
+  back: { fontSize: 15, fontWeight: "700", color: "#075e4e", paddingVertical: 8 },
   card: {
     padding: 14,
     gap: 8,
