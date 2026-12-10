@@ -36,6 +36,7 @@ export function MoneyScreen({ t, locale, now = new Date() }: MoneyScreenProps): 
   const [month, setMonth] = useState(() => currentMonth(now));
   const [earnings, setEarnings] = useState<ProviderEarnings | null>(null);
   const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     // Clear the previous month's total the moment another month is asked for: a total left under a
@@ -56,8 +57,21 @@ export function MoneyScreen({ t, locale, now = new Date() }: MoneyScreenProps): 
     };
   }, [month]);
 
+  /** Re-read the month shown, for pull-to-refresh. Same route, same month, no guessing. */
+  async function refresh(): Promise<void> {
+    setRefreshing(true);
+    setFailed(false);
+    try {
+      setEarnings(await apiRequest((api) => api.readProviderEarnings(month)));
+    } catch {
+      setFailed(true);
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   return (
-    <Screen title={t("money.title")}>
+    <Screen title={t("money.title")} onRefresh={refresh} refreshing={refreshing}>
       <FactRow label={t("money.month")} value={month} />
 
       <View style={styles.row}>
@@ -81,7 +95,15 @@ export function MoneyScreen({ t, locale, now = new Date() }: MoneyScreenProps): 
       ) : earnings === null ? (
         <EmptyState body={t("common.loading")} t={t} />
       ) : isEmptyMonth(earnings) ? (
-        <EmptyState body={t("money.empty")} t={t} />
+        <>
+          <EmptyState body={t("money.empty")} t={t} />
+          {/* One line, because "empty" is correct and confusing: a new provider asks support whether
+              their earnings were lost. The totals appear after the first COMPLETED job (the API sums
+              the frozen price snapshots of DONE requests), not when the month starts. */}
+          <Text style={styles.emptyHint} testID="money-empty-hint">
+            {t("money.emptyHint")}
+          </Text>
+        </>
       ) : (
         <>
           <FactRow label={t("money.jobs")} value={String(earnings.jobCount)} />
@@ -107,4 +129,5 @@ export function MoneyScreen({ t, locale, now = new Date() }: MoneyScreenProps): 
 const styles = StyleSheet.create({
   row: { flexDirection: "row", gap: 12, justifyContent: "space-between" },
   note: { fontSize: 13, color: "#5c584f", textAlign: align() },
+  emptyHint: { fontSize: 14, color: "#3d3a34", textAlign: align() },
 });

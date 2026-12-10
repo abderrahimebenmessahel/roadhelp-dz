@@ -13,6 +13,14 @@ export const Text = host("Text");
 export const Pressable = host("Pressable");
 export const TextInput = host("TextInput");
 export const Switch = host("Switch");
+export const ScrollView = host("ScrollView");
+export const SafeAreaView = host("SafeAreaView");
+export const KeyboardAvoidingView = host("KeyboardAvoidingView");
+export const RefreshControl = host("RefreshControl");
+
+// A plain object with the one field Screen/App read. `currentHeight` is a real number on Android and
+// null on iOS, so the mock takes the Android path.
+export const StatusBar = { currentHeight: 24 as number | null };
 
 export const StyleSheet = {
   create<T>(styles: T): T {

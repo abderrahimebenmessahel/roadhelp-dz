@@ -23,6 +23,7 @@ import { apiRequest } from "../api/session";
 import { countdownLabel, firstAnswerable, isLostRace, openOffer } from "../api/offers";
 import { EmptyState, FactRow, PrimaryButton, Screen, align } from "../components/Screen";
 import { formatMinorUnits } from "../api/history";
+import { formatDistance, formatEta } from "../api/format";
 import type { Translator } from "../i18n/messages";
 
 export interface OffersScreenProps {
@@ -44,6 +45,7 @@ export function OffersScreen({ t, locale, onAccepted, onLost }: OffersScreenProp
   const [lost, setLost] = useState(false);
   /** A failure that is NOT a lost race (no network, a 5xx): the offer may still be answerable. */
   const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   // A tick a second, because a countdown is the whole point of this screen. Stopped on unmount: a
   // timer left running is a battery leak, and this app is on a phone.
@@ -52,18 +54,33 @@ export function OffersScreen({ t, locale, onAccepted, onLost }: OffersScreenProp
     return () => clearInterval(timer);
   }, []);
 
-  /** Poll the offers. The route is budgeted (KL-29), and the app polls it once on entry. */
+  /**
+   * Poll the offers. The route is budgeted (KL-29), and the app polls it once on entry.
+   *
+   * An offline poll keeps the last list: the accept button is still there, and the driver can try it —
+   * the server's own answer decides what happens.
+   */
+  async function load(): Promise<void> {
+    try {
+      const read = await apiRequest((api) => api.listProviderOffers());
+      setOffers(read.offers);
+    } catch {
+      // Keep the last list; see above.
+    }
+  }
+
   useEffect(() => {
-    void (async () => {
-      try {
-        const read = await apiRequest((api) => api.listProviderOffers());
-        setOffers(read.offers);
-      } catch {
-        // An offline poll keeps the last list: the accept button is still there, and the driver can
-        // try it — the server's own answer decides what happens.
-      }
-    })();
+    void load();
   }, []);
+
+  async function refresh(): Promise<void> {
+    setRefreshing(true);
+    try {
+      await load();
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   const current = firstAnswerable(offers, now);
 
@@ -107,7 +124,7 @@ export function OffersScreen({ t, locale, onAccepted, onLost }: OffersScreenProp
   }
 
   return (
-    <Screen title={t("offers.title")}>
+    <Screen title={t("offers.title")} onRefresh={refresh} refreshing={refreshing}>
       {lost ? (
         <EmptyState body={`${t("offers.taken")} — ${t("offers.takenBody")}`} t={t} />
       ) : failed ? (
@@ -135,7 +152,7 @@ export function OffersScreen({ t, locale, onAccepted, onLost }: OffersScreenProp
             value={
               current.offer.distanceMeters === null
                 ? t("common.unknown")
-                : `${String(Math.round(current.offer.distanceMeters / 100) / 10)} km`
+                : formatDistance(current.offer.distanceMeters, locale)
             }
           />
           <FactRow
@@ -143,7 +160,7 @@ export function OffersScreen({ t, locale, onAccepted, onLost }: OffersScreenProp
             value={
               current.offer.etaSeconds === null
                 ? t("common.unknown")
-                : `${String(Math.round(current.offer.etaSeconds / 60))} min`
+                : formatEta(current.offer.etaSeconds, locale)
             }
           />
           <PrimaryButton

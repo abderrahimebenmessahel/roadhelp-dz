@@ -118,6 +118,123 @@ function Get-OtpToken([string]$Phone) {
     return $session.accessToken
 }
 
+# ---------------------------------------------------------------------------------------------------
+# The scenario's own session: a minted refresh token, cached in a GITIGNORED file and rotated through
+# the real /auth/refresh route on every run.
+#
+# Why not an OTP: the per-number limit is 3 requests / 15 minutes and it is correct behaviour. A second
+# scenario run inside the window cannot get a code, and the "latest logged code" is then the previous,
+# consumed one — exactly the 400 this fixes. The mint runs INSIDE the api container, is refused when
+# NODE_ENV=production, and is not an HTTP route (apps/api/src/dev/mint-session.ts).
+# ---------------------------------------------------------------------------------------------------
+
+$script:DevSessionPath = Join-Path $script:RepoRoot "apps/mobile-provider/.device-session.json"
+$script:OsrmBase = "http://127.0.0.1:5000"
+
+function Read-DevSession {
+    if (-not (Test-Path $script:DevSessionPath)) { return $null }
+    try {
+        return Get-Content -Raw -Path $script:DevSessionPath | ConvertFrom-Json
+    } catch {
+        return $null
+    }
+}
+
+function Write-DevSession([string]$Phone, [string]$RefreshToken) {
+    @{ phone = $Phone; refreshToken = $RefreshToken } |
+        ConvertTo-Json | Set-Content -Encoding ASCII -Path $script:DevSessionPath
+}
+
+function Get-DevAccessToken([string]$Phone) {
+    $normalized = Normalize-AlgerianPhone $Phone
+
+    # 1. Try the cached token first: a rotation keeps the session and exercises the same route the app
+    #    uses. A token that no longer works is not an error here; it just means mint again.
+    $cached = Read-DevSession
+    if ($null -ne $cached -and $cached.phone -eq $normalized -and
+        -not [string]::IsNullOrWhiteSpace($cached.refreshToken)) {
+        try {
+            $body = @{ refreshToken = $cached.refreshToken } | ConvertTo-Json
+            $rotation = Invoke-RestMethod -Uri "$script:ApiBase/auth/refresh" -Method Post `
+                -ContentType "application/json" -Body $body
+            Write-DevSession $normalized $rotation.refreshToken
+            return $rotation.accessToken
+        } catch {
+            Write-Host "The cached session expired or was revoked; minting a development session..."
+        }
+    }
+
+    # 2. Mint inside the api container. The script refuses NODE_ENV=production; there is no HTTP path
+    #    to it. `docker exec` is the only way in.
+    $json = & docker exec roadhelp-api node apps/api/dist/dev/mint-session.js $normalized 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not mint a development session inside roadhelp-api: $json`nBuild the API first: pnpm --filter @roadhelp/api run build"
+    }
+    $minted = ($json | Select-Object -Last 1) | ConvertFrom-Json
+    if ([string]::IsNullOrWhiteSpace($minted.refreshToken)) {
+        throw "The mint script printed no refresh token: $json"
+    }
+
+    # 3. Exchange it through the REAL refresh route, so the scenario uses the same session machinery
+    #    as the app and the plaintext token is rotated immediately.
+    try {
+        $body = @{ refreshToken = $minted.refreshToken } | ConvertTo-Json
+        $rotation = Invoke-RestMethod -Uri "$script:ApiBase/auth/refresh" -Method Post `
+            -ContentType "application/json" -Body $body
+    } catch {
+        throw "The minted token was refused by /auth/refresh: $($_.Exception.Message)"
+    }
+    Write-DevSession $normalized $rotation.refreshToken
+    return $rotation.accessToken
+}
+
+# ---------------------------------------------------------------------------------------------------
+# Road distance, from the self-hosted OSRM (never the public demo server, AGENTS.md §4).
+# ---------------------------------------------------------------------------------------------------
+
+function Get-OsrmRouteDistance([double]$FromLat, [double]$FromLng, [double]$ToLat, [double]$ToLng) {
+    # `-f` with explicit invariant strings, NOT interpolation: PowerShell parsed `$ToLat?overview` as
+    # one variable name, so the interpolated URL ended in "...,=false" and OSRM answered 400.
+    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
+    $uri = "{0}/route/v1/driving/{1},{2};{3},{4}?overview=false" -f $script:OsrmBase,
+        $FromLng.ToString("R", $invariant), $FromLat.ToString("R", $invariant),
+        $ToLng.ToString("R", $invariant), $ToLat.ToString("R", $invariant)
+    try {
+        $response = Invoke-RestMethod -Uri $uri -TimeoutSec 10
+    } catch {
+        throw "OSRM is not reachable at $script:OsrmBase. Start the maps profile: docker compose --profile maps up -d osrm (and build the graph with pnpm maps:osrm if it is missing)."
+    }
+    if ($response.code -ne "Ok" -or @($response.routes).Count -eq 0) {
+        throw "OSRM answered '$($response.code)' for a route from $FromLat,$FromLng to $ToLat,$ToLng."
+    }
+    return [double]$response.routes[0].distance
+}
+
+# Place a point roughly `-Km` ROAD distance from the provider, by walking north-east and correcting the
+# straight-line guess with real OSRM answers. Six iterations are enough for ±100 m in a road network;
+# the result is a real place on a real road, not a fabricated coordinate pair at the same point.
+function Get-PickupAtRoadDistance([double]$Lat, [double]$Lng, [double]$Km) {
+    if ($Km -le 0) {
+        return @{ lat = $Lat; lng = $Lng; meters = 0.0 }
+    }
+    $target = $Km * 1000
+    $bearing = 45 * [Math]::PI / 180
+    $guessKm = $Km
+    $best = $null
+    for ($iteration = 0; $iteration -lt 7; $iteration++) {
+        $degrees = $guessKm / 111.32
+        $candidateLat = $Lat + ($degrees * [Math]::Cos($bearing))
+        $candidateLng = $Lng + ($degrees * [Math]::Sin($bearing)) /
+            [Math]::Cos($Lat * [Math]::PI / 180)
+        $meters = Get-OsrmRouteDistance $Lat $Lng $candidateLat $candidateLng
+        $best = @{ lat = $candidateLat; lng = $candidateLng; meters = $meters }
+        if ([Math]::Abs($meters - $target) -le 100) { break }
+        $guessKm = $guessKm * ($target / [Math]::Max($meters, 50))
+        $guessKm = [Math]::Min([Math]::Max($guessKm, 0.3), 30)
+    }
+    return $best
+}
+
 function Invoke-Psql([string]$Sql) {
     $lines = & docker exec roadhelp-postgres psql -U roadhelp -d roadhelp -t -A -F "|" -c $Sql 2>&1
     if ($LASTEXITCODE -ne 0) { throw "psql failed: $lines" }

@@ -10,7 +10,6 @@
 import { describe, expect, it } from "vitest";
 import {
   currentMonth,
-  formatDistance,
   formatMinorUnits,
   isEmptyMonth,
   isLaterMonth,
@@ -67,10 +66,6 @@ describe("what the server already computed", () => {
         ],
       }),
     ).toBe(false);
-  });
-
-  it("formats a distance the way a driver reads it", () => {
-    expect(formatDistance(1200, "fr")).toContain("1");
   });
 });
 

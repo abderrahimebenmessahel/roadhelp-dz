@@ -53,12 +53,6 @@ export function formatMinorUnits(amountMinor: number, currency: string, locale: 
   return `${value} ${currency}`;
 }
 
-/** A duration, as the waiting-points screen would show it. Not used for money. */
-export function formatDistance(meters: number, locale: string): string {
-  const value = new Intl.NumberFormat(locale === "ar" ? "ar-DZ" : "fr-DZ").format(meters / 1000);
-  return `${value} km`;
-}
-
 /** True when the month's history is empty, and the screen should say so rather than show a zero. */
 export function isEmptyMonth(earnings: ProviderEarnings): boolean {
   return earnings.jobCount === 0;

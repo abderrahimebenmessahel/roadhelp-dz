@@ -1,15 +1,32 @@
 /**
  * The screens' shared chrome.
  *
- * The tap target is the same 44 the customer PWA uses (`styles.css`, the constitution's note that
- * every control a driver taps is at least 44px square): a provider is on a roadside, one-handed, in
- * gloves, and the offer's accept button is the one control in this app that cannot be missed.
+ * THE TAP TARGET is at least 48 dp (the constitution's note that every control a driver taps is large
+ * enough for a gloved hand; the customer PWA uses 44 px, the provider app is used one-handed on a
+ * roadside and gets 48). The offer's accept button is the one control in this app that cannot be
+ * missed.
+ *
+ * THE SCROLL VIEW IS NOT DECORATION: the status tab's documents list used to be a plain `View` below
+ * a fixed header, so on a 360×640 phone the last documents were BELOW the screen with no way to reach
+ * them. Every screen now scrolls, with `keyboardShouldPersistTaps` so a tap on a button is not eaten by
+ * an open keyboard, and an optional pull-to-refresh for the screens that read the API.
  *
  * RTL is a first-class layout, not a translation: `I18nManager` is flipped when the app's locale is
  * Arabic, and `textAlign` is set per locale rather than per component.
  */
 
-import { I18nManager, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+  I18nManager,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  RefreshControl,
+  SafeAreaView,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import type { ReactElement, ReactNode } from "react";
 import type { Locale } from "@roadhelp/shared";
 import type { Translator } from "../i18n/messages";
@@ -48,16 +65,54 @@ export interface ScreenProps {
   readonly title: string;
   /** Whatever the screen renders: one element, several, or nothing while it loads. */
   readonly children: ReactNode;
+  /**
+   * Reload the screen's data. When present the screen is pull-to-refreshable, and the spinner stays
+   * until the returned promise settles.
+   */
+  readonly onRefresh?: (() => Promise<void>) | undefined;
+  /** True while a refresh triggered by the control is in flight. */
+  readonly refreshing?: boolean | undefined;
 }
 
-/** A titled screen. Nothing else: this app has no navigation library, and four tabs do not need one. */
-export function Screen({ title, children }: ScreenProps): ReactElement {
+/** A titled screen that always scrolls, keeps above the keyboard and respects safe areas. */
+export function Screen({
+  title,
+  children,
+  onRefresh,
+  refreshing = false,
+}: ScreenProps): ReactElement {
   return (
     <View style={styles.screen}>
-      <Text style={styles.title} accessibilityRole="header">
-        {title}
-      </Text>
-      {children}
+      <KeyboardAvoidingView
+        style={styles.screen}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
+        <SafeAreaView style={styles.screen}>
+          <ScrollView
+            testID="screen-scroll"
+            style={styles.scroller}
+            contentContainerStyle={styles.content}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            showsVerticalScrollIndicator
+            refreshControl={
+              onRefresh === undefined ? undefined : (
+                <RefreshControl
+                  refreshing={refreshing}
+                  onRefresh={() => {
+                    void onRefresh();
+                  }}
+                />
+              )
+            }
+          >
+            <Text style={styles.title} accessibilityRole="header">
+              {title}
+            </Text>
+            {children}
+          </ScrollView>
+        </SafeAreaView>
+      </KeyboardAvoidingView>
     </View>
   );
 }
@@ -112,6 +167,7 @@ export function PrimaryButton({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled }}
       testID={testID}
       disabled={disabled}
       onPress={onPress}
@@ -129,9 +185,14 @@ export function PrimaryButton({
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    padding: 16,
-    gap: 16,
     backgroundColor: "#f7f4ef",
+  },
+  scroller: { flex: 1 },
+  content: {
+    padding: 16,
+    // Room for the last item to clear the tab bar and the phone's gesture area.
+    paddingBottom: 40,
+    gap: 16,
   },
   title: {
     fontSize: 22,
@@ -143,7 +204,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    minHeight: 44,
+    minHeight: 48,
     paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: "#d8d2c7",
@@ -174,9 +235,9 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   button: {
-    minHeight: 44,
+    minHeight: 48,
     paddingHorizontal: 18,
-    paddingVertical: 12,
+    paddingVertical: 14,
     borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",

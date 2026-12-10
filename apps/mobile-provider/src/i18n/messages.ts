@@ -171,6 +171,8 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "money.total": "المجموع",
     "money.jobs": "عدد الخدمات",
     "money.empty": "ما كاينش خدمة مكتملة هاذ الشهر",
+    "money.emptyHint":
+      "الأرباح تظهر هنا كي تكمّل أول خدمة. لوكان خدمت و ما بانش، عاود اسحب الشاشة.",
     "money.informational":
       "هاذا الرقم إعلامي: المنصة ما تاخذش عمولة و ما تدفعش، تحاسب روحك على الكاش.",
     "money.item.request": "طلب",
@@ -326,6 +328,8 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "money.total": "Total",
     "money.jobs": "Interventions",
     "money.empty": "Aucune intervention terminée ce mois",
+    "money.emptyHint":
+      "Vos gains apparaissent ici après votre première intervention terminée. Si vous en avez terminé une, tirez la page vers le bas.",
     "money.informational":
       "Ce chiffre est informatif : la plateforme ne prend pas de commission et ne paie pas.",
     "money.item.request": "Demande",

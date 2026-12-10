@@ -29,7 +29,7 @@ import type { ProviderClass, RequestStatus } from "@roadhelp/shared";
 import type { GeoPoint, RequestDetail } from "@roadhelp/api-client";
 import { apiRequest } from "../api/session";
 import { isHeld, nextStatus, shouldOfferNavigation } from "../api/job";
-import { androidNavigationUrl, coordinateLabel, geoUrl } from "../api/navigation";
+import { coordinateLabel, openNavigation } from "../api/navigation";
 import { EmptyState, FactRow, PrimaryButton, Screen, align } from "../components/Screen";
 import type { Translator } from "../i18n/messages";
 
@@ -60,24 +60,42 @@ export function JobScreen({
   const [request, setRequest] = useState<RequestDetail | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** True when neither the https link nor `geo:` could be opened, so the screen says so. */
+  const [navigationFailed, setNavigationFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = async (id: string): Promise<void> => {
+    setFailed(false);
+    try {
+      const detail = await apiRequest((api) => api.readRequest(id));
+      setRequest(detail);
+      onStatusChange(detail.status);
+    } catch {
+      setFailed(true);
+    }
+  };
 
   useEffect(() => {
     if (requestId === null) {
       setRequest(null);
       return;
     }
-    setFailed(false);
-    void apiRequest((api) => api.readRequest(requestId))
-      .then((detail) => {
-        setRequest(detail);
-        onStatusChange(detail.status);
-      })
-      .catch(() => setFailed(true));
+    void load(requestId);
   }, [requestId]);
+
+  async function refresh(): Promise<void> {
+    if (requestId === null) return;
+    setRefreshing(true);
+    try {
+      await load(requestId);
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   if (requestId === null || request === null) {
     return (
-      <Screen title={t("job.title")}>
+      <Screen title={t("job.title")} onRefresh={refresh} refreshing={refreshing}>
         <EmptyState body={failed ? t("common.offline") : t("job.none")} t={t} />
       </Screen>
     );
@@ -128,26 +146,22 @@ export function JobScreen({
   /**
    * Open the OS's navigation on the pickup's coordinates.
    *
-   * The native scheme is tried first because it starts turn-by-turn with no prompt; the `geo:` URI is
-   * the fallback, because a device with no Google Maps installed will still have SOME maps app
-   * registered for it. When neither resolves, the coordinates are on screen to read aloud instead —
-   * a dead button is worse than a number.
+   * The https directions link is tried first, and `geo:` second. `canOpenURL` is deliberately not
+   * consulted: on Android 11+ package visibility makes it answer false for a scheme the manifest does
+   * not declare, so the old check turned a working phone into a dead button. If neither URL opens, the
+   * screen shows a message and the coordinates stay on screen to read aloud.
    */
   async function navigate(): Promise<void> {
     if (pickup === null) return;
-    if (await Linking.canOpenURL(androidNavigationUrl(pickup))) {
-      await Linking.openURL(androidNavigationUrl(pickup));
-      return;
-    }
-    if (await Linking.canOpenURL(geoUrl(pickup))) {
-      await Linking.openURL(geoUrl(pickup));
-      return;
-    }
-    setFailed(true);
+    setNavigationFailed(false);
+    const outcome = await openNavigation(pickup, {
+      openURL: (url) => Linking.openURL(url),
+    });
+    if (outcome === "failed") setNavigationFailed(true);
   }
 
   return (
-    <Screen title={t("job.title")}>
+    <Screen title={t("job.title")} onRefresh={refresh} refreshing={refreshing}>
       <FactRow label={t("job.status")} value={t(`status.${status}`)} />
 
       {pickup === null ? null : <Text style={styles.coordinates}>{coordinateLabel(pickup)}</Text>}
@@ -158,6 +172,12 @@ export function JobScreen({
           onPress={() => void navigate()}
           testID="job-navigate"
         />
+      ) : null}
+
+      {navigationFailed ? (
+        <Text style={styles.failure} accessibilityLiveRegion="polite" testID="job-navigate-failed">
+          {t("job.navigateUnavailable")}
+        </Text>
       ) : null}
 
       {isHeld(status) && next !== null ? (
@@ -187,4 +207,5 @@ export function JobScreen({
 const styles = StyleSheet.create({
   coordinates: { fontSize: 15, color: "#3d3a34", textAlign: align() },
   hint: { fontSize: 14, color: "#5c584f", textAlign: align() },
+  failure: { fontSize: 15, color: "#b42318", textAlign: align() },
 });

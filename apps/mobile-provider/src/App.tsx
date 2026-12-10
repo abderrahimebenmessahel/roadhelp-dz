@@ -21,7 +21,7 @@
  */
 
 import { useEffect, useMemo, useState, type ReactElement } from "react";
-import { Linking, StyleSheet, Switch, Text, View } from "react-native";
+import { Linking, Platform, StatusBar, StyleSheet, Switch, Text, View } from "react-native";
 import type { Locale, ProviderClass, RequestStatus } from "@roadhelp/shared";
 import { DEFAULT_LOCALE } from "./i18n/messages";
 import type { GeoPoint, ProviderOffer } from "@roadhelp/api-client";
@@ -36,7 +36,7 @@ import {
   signOut,
   type Session,
 } from "./api/session";
-import { androidNavigationUrl } from "./api/navigation";
+import { openNavigation } from "./api/navigation";
 import { isHeld } from "./api/job";
 import { useTracking } from "./tracking/useTracking";
 import { AuthScreen } from "./screens/AuthScreen";
@@ -62,6 +62,8 @@ export function App(): ReactElement {
   const [availabilityBusy, setAvailabilityBusy] = useState(false);
   /** True when the last availability change failed, so the screen says so instead of lying. */
   const [availabilityFailed, setAvailabilityFailed] = useState(false);
+  /** True when the last navigation hand-off could not open anything, so the screen says so. */
+  const [navigationFailed, setNavigationFailed] = useState(false);
   /** The job this provider holds, from the offer they accepted. Null between jobs. */
   const [held, setHeld] = useState<ProviderOffer | null>(null);
   /**
@@ -117,11 +119,16 @@ export function App(): ReactElement {
 
   const pickup: GeoPoint | null = held?.pickup ?? null;
 
-  async function openNavigation(lat: number, lng: number): Promise<void> {
-    const url = androidNavigationUrl({ lat, lng });
-    if (await Linking.canOpenURL(url)) {
-      await Linking.openURL(url);
-    }
+  /**
+   * Hand the point to the OS, https first and `geo:` second.
+   *
+   * No `canOpenURL`: on Android 11+ it answers false for a scheme the manifest does not declare, which
+   * is exactly why the button used to do nothing. If BOTH URLs fail the screen shows the message — a
+   * tap that produces no visible answer is the bug this replaces.
+   */
+  async function openNavigationTo(lat: number, lng: number): Promise<void> {
+    const outcome = await openNavigation({ lat, lng }, { openURL: (url) => Linking.openURL(url) });
+    setNavigationFailed(outcome === "failed");
   }
 
   /**
@@ -186,6 +193,12 @@ export function App(): ReactElement {
 
       {tracking.denied ? <Text style={styles.warning}>{t("job.locationOff")}</Text> : null}
 
+      {navigationFailed ? (
+        <Text style={styles.warning} accessibilityLiveRegion="polite" testID="navigation-failed">
+          {t("job.navigateUnavailable")}
+        </Text>
+      ) : null}
+
       <View style={styles.body}>
         {tab === "status" ? <StatusScreen t={t} locale={locale} /> : null}
         {tab === "offers" ? (
@@ -219,7 +232,7 @@ export function App(): ReactElement {
           <WaitingPointsScreen
             t={t}
             onNavigate={(lat, lng) => {
-              void openNavigation(lat, lng);
+              void openNavigationTo(lat, lng);
             }}
           />
         ) : null}
@@ -250,8 +263,12 @@ export function App(): ReactElement {
   );
 }
 
+// Android draws the app under the status bar (edge-to-edge on API 35), so the root reserves the inset
+// here, once. The screens' own SafeAreaView covers iOS; this keeps the header readable on Android.
+const androidStatusBarInset = Platform.OS === "android" ? (StatusBar.currentHeight ?? 24) : 0;
+
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#f7f4ef" },
+  screen: { flex: 1, backgroundColor: "#f7f4ef", paddingTop: androidStatusBarInset },
   header: {
     padding: 16,
     flexDirection: "row",

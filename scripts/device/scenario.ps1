@@ -1,12 +1,18 @@
-# pnpm device:scenario --lat 36.19 --lng 5.41 [--provider +213555000101]
+# pnpm device:scenario --lat 36.19 --lng 5.41 [--provider +213555000101] [--offset-km 3]
 #
-# Create a real customer request at the coordinates you pass, confirm it (which starts dispatch), and
-# make sure the seeded provider you will sign in as receives an OFFERED offer. The request type and
-# vehicle class are chosen from that provider's real capabilities, so the offer is legitimate rather
-# than fabricated. Other seeded providers are taken offline for the duration; `pnpm device:cleanup`
-# restores whoever was online.
+# Create a real customer request NEAR the coordinates you pass, confirm it (which starts dispatch),
+# and make sure the seeded provider you will sign in as receives an OFFERED offer. The request type
+# and vehicle class are chosen from that provider's real capabilities, so the offer is legitimate
+# rather than fabricated. Other seeded providers are taken offline for the duration; `pnpm
+# device:cleanup` restores whoever was online.
 #
-# The coordinates must be inside the launch region (Setif / Bordj Bou Arreridj + the A1 segment).
+# The provider is placed at --lat/--lng (the phone's own position); the PICKUP is placed roughly
+# --offset-km of REAL ROAD distance away, measured by the self-hosted OSRM. Coordinates are inside
+# the launch region (Setif / Bordj Bou Arreridj + the A1 segment).
+#
+# The customer session comes from a minted refresh token cached in a gitignored file
+# (apps/mobile-provider/.device-session.json), NOT from a fresh OTP: the OTP rate limit is correct
+# behaviour and a second run inside the window must not need to weaken it.
 
 param()
 
@@ -15,21 +21,24 @@ param()
 $lat = $null
 $lng = $null
 $providerPhone = "+213555000101"
+$offsetKm = 3.0
 $index = 0
 while ($index -lt $args.Count) {
     switch ($args[$index]) {
         "--lat" { $index++; $lat = $args[$index] }
         "--lng" { $index++; $lng = $args[$index] }
         "--provider" { $index++; $providerPhone = $args[$index] }
-        default { throw "Unknown argument '$($args[$index])'. Usage: --lat <lat> --lng <lng> [--provider +213...]" }
+        "--offset-km" { $index++; $offsetKm = [double]::Parse($args[$index], [System.Globalization.CultureInfo]::InvariantCulture) }
+        default { throw "Unknown argument '$($args[$index])'. Usage: --lat <lat> --lng <lng> [--provider +213...] [--offset-km 3]" }
     }
     $index++
 }
 if ($null -eq $lat -or $null -eq $lng) {
-    throw "Usage: pnpm device:scenario --lat 36.19 --lng 5.41 [--provider +213555000101]"
+    throw "Usage: pnpm device:scenario --lat 36.19 --lng 5.41 [--provider +213555000101] [--offset-km 3]"
 }
 $latValue = [double]::Parse($lat, [System.Globalization.CultureInfo]::InvariantCulture)
 $lngValue = [double]::Parse($lng, [System.Globalization.CultureInfo]::InvariantCulture)
+if ($offsetKm -lt 0) { throw "--offset-km cannot be negative." }
 
 # The launch box, the same numbers scripts/maps/build-planetiler.sh uses.
 if ($latValue -lt 35.390504 -or $latValue -gt 36.87848 -or
@@ -75,14 +84,30 @@ $problemType = $problemByService[$serviceType]
 # wherever they are, so the scenario re-centres THIS provider's coverage on the requested point for
 # the duration of the test; cleanup restores the original polygon. That is a fixture, not a product
 # rule, and it is why the restored WKT is recorded.
-$previousCoverage = Invoke-Psql "SELECT ST_AsText(coverage::geometry) FROM providers WHERE id = '$providerId'"
+$currentCoverage = Invoke-Psql "SELECT ST_AsText(coverage::geometry) FROM providers WHERE id = '$providerId'"
 
 $statePath = Join-Path $script:RepoRoot "apps/mobile-provider/.device-scenario.json"
-$previousOnline = Invoke-Psql "SELECT id FROM providers WHERE is_online AND id <> '$providerId'"
+$currentOnline = Invoke-Psql "SELECT id FROM providers WHERE is_online AND id <> '$providerId'"
+
+# A PREVIOUS UN-CLEANED RUN IS THE AUTHORITY on what "before" means. Without this, running the
+# scenario twice before a cleanup recorded the second run's already-modified state (only the test
+# provider online, and the already-re-centred coverage), so `device:cleanup` restored nothing — which
+# left the seeded CITADINE tyre provider offline and failed the customer e2e suite.
+$earlier = $null
+if (Test-Path $statePath) {
+    try { $earlier = Get-Content -Raw -Path $statePath | ConvertFrom-Json } catch { $earlier = $null }
+}
+$previousOnline = @($currentOnline)
+$coverageWkt = $currentCoverage[0]
+if ($null -ne $earlier -and $earlier.providerId -eq $providerId) {
+    $previousOnline = @(@($earlier.previousOnline) + $currentOnline |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
+    if (-not [string]::IsNullOrWhiteSpace($earlier.coverageWkt)) { $coverageWkt = $earlier.coverageWkt }
+}
 @{
     providerId     = $providerId
     previousOnline = @($previousOnline)
-    coverageWkt    = $previousCoverage[0]
+    coverageWkt    = $coverageWkt
 } | ConvertTo-Json -Depth 4 | Set-Content -Encoding ASCII -Path $statePath
 
 Write-Host "Taking other seeded providers offline and centring the test provider on your coordinates..."
@@ -90,8 +115,16 @@ Invoke-Psql "UPDATE providers SET is_online = false, updated_at = now() WHERE id
 Invoke-Psql "UPDATE providers SET is_online = true, coverage = ST_Buffer(ST_SetSRID(ST_MakePoint($lngValue, $latValue), 4326)::geography, 30000), last_position = ST_SetSRID(ST_MakePoint($lngValue, $latValue), 4326)::geography, last_position_at = now(), updated_at = now() WHERE id = '$providerId'" | Out-Null
 
 try {
-    Write-Host "Signing in as the seeded customer (+213555000001) through the real OTP flow..."
-    $customerToken = Get-OtpToken "+213555000001"
+    Write-Host "Placing the pickup about $offsetKm km of road distance from the provider (OSRM)..."
+    $pickupPoint = Get-PickupAtRoadDistance $latValue $lngValue $offsetKm
+    # Invariant formatting: this machine's culture is fr-FR, and "36,20435" reads like two numbers.
+    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
+    Write-Host ("Pickup: {0},{1}  ({2} m by road from the provider)" -f `
+        $pickupPoint.lat.ToString("N5", $invariant), $pickupPoint.lng.ToString("N5", $invariant),
+        ([Math]::Round($pickupPoint.meters).ToString("N0", $invariant)))
+
+    Write-Host "Opening the seeded customer session (minted dev token, rotated through /auth/refresh)..."
+    $customerToken = Get-DevAccessToken "+213555000001"
     $headers = @{
         Authorization     = "Bearer $customerToken"
         "Idempotency-Key" = [guid]::NewGuid().ToString()
@@ -100,11 +133,11 @@ try {
     $body = @{
         problemType  = $problemType
         vehicleClass = $vehicleClass
-        pickup       = @{ lat = $latValue; lng = $lngValue }
+        pickup       = @{ lat = $pickupPoint.lat; lng = $pickupPoint.lng }
         pickupManual = $true
     }
     if ($serviceType -eq "TOW_TO_DESTINATION") {
-        $body.destination = @{ lat = $latValue + 0.01; lng = $lngValue + 0.01 }
+        $body.destination = @{ lat = $pickupPoint.lat + 0.01; lng = $pickupPoint.lng + 0.01 }
     }
 
     $created = Invoke-RestMethod -Uri "$script:ApiBase/requests" -Method Post -Headers $headers `
@@ -143,6 +176,6 @@ try {
     foreach ($id in $previousOnline) {
         Invoke-Psql "UPDATE providers SET is_online = true, updated_at = now() WHERE id = '$id'" | Out-Null
     }
-    Invoke-Psql "UPDATE providers SET coverage = ST_SetSRID(ST_GeomFromText('$($previousCoverage[0])'), 4326)::geography, updated_at = now() WHERE id = '$providerId'" | Out-Null
+    Invoke-Psql "UPDATE providers SET coverage = ST_SetSRID(ST_GeomFromText('$coverageWkt'), 4326)::geography, updated_at = now() WHERE id = '$providerId'" | Out-Null
     throw
 }

@@ -8,7 +8,14 @@
  */
 
 import { useState, type ReactElement } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+} from "react-native";
 import { normalizeAlgerianPhone } from "@roadhelp/shared";
 import { requestCode, verifyCode } from "../api/session";
 import type { Session } from "../api/session";
@@ -71,59 +78,73 @@ export function AuthScreen({ t, onSignedIn }: AuthScreenProps): ReactElement {
   }
 
   return (
-    <View style={styles.screen}>
-      <Text style={styles.title} accessibilityRole="header">
-        {t("auth.title")}
-      </Text>
-      <Text style={styles.body}>{t("auth.body")}</Text>
-
-      {phase === "phone" ? (
-        <TextInput
-          value={phone}
-          onChangeText={setPhone}
-          placeholder={t("auth.phone")}
-          keyboardType="phone-pad"
-          autoComplete="tel"
-          style={styles.input}
-        />
-      ) : (
-        <TextInput
-          value={code}
-          onChangeText={setCode}
-          placeholder={t("auth.code")}
-          keyboardType="number-pad"
-          autoComplete="one-time-code"
-          style={styles.input}
-        />
-      )}
-
-      {phase === "phone" ? (
-        <PrimaryButton
-          label={t("auth.sendCode")}
-          onPress={() => void send()}
-          disabled={busy || normalized === null}
-          testID="auth-send"
-        />
-      ) : (
-        <PrimaryButton
-          label={t("auth.verify")}
-          onPress={() => void verify()}
-          disabled={busy || code.trim().length === 0}
-          testID="auth-verify"
-        />
-      )}
-
-      {error === null ? null : (
-        <Text style={styles.error} accessibilityLiveRegion="polite">
-          {error}
+    <KeyboardAvoidingView
+      style={styles.screen}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    >
+      {/* The keyboard covered the verify button on a 360×640 phone; a scroll view plus the avoiding
+          view keeps both fields and the button reachable while typing. */}
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+      >
+        <Text style={styles.title} accessibilityRole="header">
+          {t("auth.title")}
         </Text>
-      )}
-    </View>
+        <Text style={styles.body}>{t("auth.body")}</Text>
+
+        {phase === "phone" ? (
+          <TextInput
+            value={phone}
+            onChangeText={setPhone}
+            placeholder={t("auth.phone")}
+            accessibilityLabel={t("auth.phone")}
+            keyboardType="phone-pad"
+            autoComplete="tel"
+            style={styles.input}
+          />
+        ) : (
+          <TextInput
+            value={code}
+            onChangeText={setCode}
+            placeholder={t("auth.code")}
+            accessibilityLabel={t("auth.code")}
+            keyboardType="number-pad"
+            autoComplete="one-time-code"
+            style={styles.input}
+          />
+        )}
+
+        {phase === "phone" ? (
+          <PrimaryButton
+            label={t("auth.sendCode")}
+            onPress={() => void send()}
+            disabled={busy || normalized === null}
+            testID="auth-send"
+          />
+        ) : (
+          <PrimaryButton
+            label={t("auth.verify")}
+            onPress={() => void verify()}
+            disabled={busy || code.trim().length === 0}
+            testID="auth-verify"
+          />
+        )}
+
+        {error === null ? null : (
+          <Text style={styles.error} accessibilityLiveRegion="polite">
+            {error}
+          </Text>
+        )}
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { padding: 16, gap: 16, backgroundColor: "#f7f4ef" },
+  screen: { flex: 1, backgroundColor: "#f7f4ef" },
+  content: { padding: 16, gap: 16, paddingBottom: 40 },
   title: { fontSize: 22, fontWeight: "700", color: "#0b4f4a", textAlign: align() },
   body: { fontSize: 15, color: "#5c584f", textAlign: align() },
   input: {

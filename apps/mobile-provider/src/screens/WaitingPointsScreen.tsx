@@ -28,16 +28,33 @@ export interface WaitingPointsScreenProps {
 export function WaitingPointsScreen({ t, onNavigate }: WaitingPointsScreenProps): ReactElement {
   const [suggestions, setSuggestions] = useState<StagingSuggestions | null>(null);
   const [failed, setFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = async (): Promise<void> => {
+    setFailed(false);
+    try {
+      setSuggestions(await apiRequest((api) => api.readStagingSuggestions()));
+    } catch {
+      setFailed(true);
+    }
+  };
 
   useEffect(() => {
-    void apiRequest((api) => api.readStagingSuggestions())
-      .then(setSuggestions)
-      .catch(() => setFailed(true));
+    void load();
   }, []);
+
+  async function refresh(): Promise<void> {
+    setRefreshing(true);
+    try {
+      await load();
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   if (failed) {
     return (
-      <Screen title={t("waiting.title")}>
+      <Screen title={t("waiting.title")} onRefresh={refresh} refreshing={refreshing}>
         <EmptyState body={t("common.offline")} t={t} />
       </Screen>
     );
@@ -45,7 +62,7 @@ export function WaitingPointsScreen({ t, onNavigate }: WaitingPointsScreenProps)
 
   if (suggestions === null) {
     return (
-      <Screen title={t("waiting.title")}>
+      <Screen title={t("waiting.title")} onRefresh={refresh} refreshing={refreshing}>
         <EmptyState body={t("common.loading")} t={t} />
       </Screen>
     );
@@ -54,7 +71,7 @@ export function WaitingPointsScreen({ t, onNavigate }: WaitingPointsScreenProps)
   const cells = rankedCells(suggestions);
 
   return (
-    <Screen title={t("waiting.title")}>
+    <Screen title={t("waiting.title")} onRefresh={refresh} refreshing={refreshing}>
       {cells.length === 0 ? <EmptyState body={t("waiting.empty")} t={t} /> : null}
 
       {cells.map((cell) => (

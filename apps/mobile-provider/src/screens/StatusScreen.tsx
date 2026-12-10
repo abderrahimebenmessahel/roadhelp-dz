@@ -88,20 +88,34 @@ export function StatusScreen({ t, locale }: StatusScreenProps): ReactElement {
   const [uploading, setUploading] = useState<string | null>(null);
   /** A failed upload is a fact about the DOCUMENT, not about the account: the screen stays usable. */
   const [uploadFailed, setUploadFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   /** Read the provider's own verification state. */
-  const reload = (): void => {
+  const load = async (): Promise<void> => {
     setFailed(false);
-    void apiRequest((api) => api.getProviderVerification())
-      .then(setVerification)
-      .catch(() => setFailed(true));
+    try {
+      setVerification(await apiRequest((api) => api.getProviderVerification()));
+    } catch {
+      setFailed(true);
+    }
   };
 
-  useEffect(reload, []);
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function refresh(): Promise<void> {
+    setRefreshing(true);
+    try {
+      await load();
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   if (failed) {
     return (
-      <Screen title={t("tab.status")}>
+      <Screen title={t("tab.status")} onRefresh={refresh} refreshing={refreshing}>
         <EmptyState body={t("common.offline")} t={t} />
       </Screen>
     );
@@ -109,7 +123,7 @@ export function StatusScreen({ t, locale }: StatusScreenProps): ReactElement {
 
   if (verification === null) {
     return (
-      <Screen title={t("tab.status")}>
+      <Screen title={t("tab.status")} onRefresh={refresh} refreshing={refreshing}>
         <EmptyState body={t("common.loading")} t={t} />
       </Screen>
     );
@@ -156,7 +170,9 @@ export function StatusScreen({ t, locale }: StatusScreenProps): ReactElement {
           storageKey: target.objectKey,
         }),
       );
-      reload();
+      // Fire-and-forget on purpose: the upload succeeded, and a failed REFRESH must not be reported
+      // as a failed upload.
+      void load();
     } catch {
       // The docs survive a failed upload: a provider whose connection dropped should not also lose
       // the list of what they still owe, and the message names the upload rather than the account.
@@ -167,7 +183,7 @@ export function StatusScreen({ t, locale }: StatusScreenProps): ReactElement {
   }
 
   return (
-    <Screen title={t("tab.status")}>
+    <Screen title={t("tab.status")} onRefresh={refresh} refreshing={refreshing}>
       <Text style={styles.status}>{t(statusKey(verification.providerStatus))}</Text>
       {verification.isComplete ? null : (
         <>

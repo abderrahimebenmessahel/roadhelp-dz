@@ -25,6 +25,10 @@ blob-report/
 # Written by pnpm device:scenario; records which seeded providers were temporarily offline.
 apps/mobile-provider/.device-scenario.json
 
+# A minted development refresh token (apps/api/src/dev/mint-session.ts). Never committed: it is a
+# live credential, even though it only exists on a local development stack.
+apps/mobile-provider/.device-session.json
+
 # Docker volumes / local state
 .docker-data/
 postgres-data/

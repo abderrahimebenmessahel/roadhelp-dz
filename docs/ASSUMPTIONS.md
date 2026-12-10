@@ -422,7 +422,29 @@ These belong to the owner. The register records the absence of an answer on purp
 - **A64 — The development APK is universal and includes `x86_64`.** `expo prebuild` generates
   `reactNativeArchitectures=armeabi-v7a,arm64-v8a,x86,x86_64` (observed in a temporary prebuild on
   2026-12-10), and neither `app.config.js` nor `eas.json` sets `buildArchs`, so the development
-  profile's APK runs on an x86*64 emulator. A future `expo-build-properties` restriction must keep
-  `x86_64` or the emulator route breaks. \_If wrong*: `adb install` refuses the APK with
+  profile's APK runs on an x86_64 emulator. A future `expo-build-properties` restriction must keep
+  `x86_64` or the emulator route breaks. If wrong: `adb install` refuses the APK with
   `INSTALL_FAILED_NO_MATCHING_ABIS`; the build profile then needs `android.buildArchs` including
   `x86_64`.
+- **A65 — The device scenario signs in with a MINTED refresh token, not a fresh OTP.** The OTP limit
+  (3 requests / 15 minutes per number) is correct and is not weakened; a second scenario run inside
+  the window cannot get a code, and the "latest logged code" is the previous, consumed one — the
+  exact 400 that started this. `apps/api/src/dev/mint-session.ts` writes the same refresh-token row a
+  real login writes, refuses `NODE_ENV=production`, is not an HTTP route, and is run ONLY as
+  `docker exec roadhelp-api node apps/api/dist/dev/mint-session.js <phone>`. The plaintext token is
+  cached in the gitignored `apps/mobile-provider/.device-session.json` and rotated through the real
+  `/auth/refresh` on every run. If wrong: the token is still a live credential on a local dev stack;
+  deleting the file and rerunning mints a new one, and `device:cleanup` does not need to revoke it
+  (the family dies with the next expired token).
+- **A66 — The scenario's pickup is ~3 km of ROAD distance from the provider, measured by OSRM.** The
+  provider stays where the phone is; the pickup is a point north-east whose straight-line distance is
+  corrected by real `/route` answers until the road distance is within ~100 m of `--offset-km`
+  (default 3, `0` allowed for the old identical-point case). OSRM is the self-hosted container, never
+  the public demo server (AGENTS.md §4). If wrong: the offer shows a different distance than the
+  printed one — a routing/coordinate-order bug, visible in the one line the script prints.
+- **A67 — `openNavigation` never calls `canOpenURL`, and the fallback is `geo:`.** On Android 11+
+  package visibility makes `canOpenURL("google.navigation:…")` answer false on a phone that HAS Google
+  Maps, which is exactly why the button was dead. The https directions link (`api=1`, `travelmode=driving`)
+  needs no `<queries>` entry; `geo:` is the second attempt; both failing returns "failed" and the
+  screens show a visible message. If wrong: the https link opens a browser instead of the Maps app on
+  a device that has both — still a working hand-off, and the coordinates are visible on screen.
