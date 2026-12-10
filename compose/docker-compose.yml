@@ -287,6 +287,38 @@ services:
     networks: [roadhelp]
     logging: *default-logging
 
+  # Z/X/Y vector tiles for MapLibre NATIVE clients.
+  #
+  # WHY A SECOND TILE SERVICE: the PWA reads the PMTiles archive directly because MapLibre GL JS has
+  # the `pmtiles://` protocol. MapLibre Native (the provider app) does not implement that protocol —
+  # its vector source needs a `{z}/{x}/{y}` template. This service is the standard go-pmtiles binary
+  # (protomaps), pinned by digest, reading the SAME archive through range requests and answering
+  # `/region/{z}/{x}/{y}.mvt`. It is a proxy over local bytes: no tile is computed, no public tile
+  # server is contacted (AGENTS.md §4, ADR-0011).
+  #
+  # The healthcheck fetches one real tile of Sétif, not a ping: the image is scratch-based, so the
+  # binary is the only tool available, and a 404/empty answer is exactly the failure this catches.
+  tiles-xyz:
+    image: ghcr.io/protomaps/go-pmtiles@sha256:06574f01f55a78f78f887bc7ebf729a5c093c0d6e17d9876300cfcb0758b59d3
+    container_name: roadhelp-tiles-xyz
+    restart: unless-stopped
+    profiles: ["maps"]
+    # Never run as root (docs/SECURITY.md §5); the archive is world-readable on a read-only mount.
+    user: "65534:65534"
+    command: ["serve", "/data", "--cors", "*"]
+    volumes:
+      - ./data/maps/tiles:/data:ro
+    ports:
+      - "127.0.0.1:8083:8080"
+    healthcheck:
+      test: ["CMD", "/go-pmtiles", "tile", "/data/region.pmtiles", "13", "4219", "3210"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+    networks: [roadhelp]
+    logging: *default-logging
+
   # ----------------------------------------------------------------------------
   # Applications
   # ----------------------------------------------------------------------------

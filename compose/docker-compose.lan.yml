@@ -2,8 +2,9 @@
 #
 # The base compose file binds the API to 127.0.0.1 on purpose: a development API on the LAN is not
 # something to leave running. This file exists only while `pnpm device:prepare` has applied it, and
-# `pnpm device:cleanup` recreates the API from the base file. It exposes the API and nothing else:
-# the provider app talks to `/v1` and does not render a map, so the tile server stays private.
+# `pnpm device:cleanup` recreates the API from the base file. It exposes the API and the Z/X/Y tile
+# server the provider app's MapLibre view reads, and nothing else. (The emulator needs neither: it
+# reaches the host's loopback at 10.0.2.2.)
 #
 # Used as:
 #   docker compose --project-directory . -f compose/docker-compose.yml -f compose/docker-compose.lan.yml up -d api
@@ -16,3 +17,7 @@ services:
   api:
     ports: !override
       - "4000:4000"
+
+  tiles-xyz:
+    ports: !override
+      - "8083:8080"

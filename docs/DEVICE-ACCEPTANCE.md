@@ -183,3 +183,72 @@ pnpm device:cleanup
 ```
 
 ثم أوقف Metro بـ Ctrl+C، واحذف قاعدة الجدار إن كنت أضفتها (الأمر يطبعه cleanup).
+
+## 7. وضع المحاكي (Android Emulator) — ما يحتاجه هذا الحاسوب
+
+**المحاكي لم يُشغَّل في هذه البيئة.** الفحص الرسمي (`android_preflight`, 2026-12-10) يقول:
+`Android SDK root: not found`، و`adb/emulator/sdkmanager/avdmanager: not found`، بينما Java موجود.
+لذلك ما هنا **إعدادٌ متحقَّق من الملفات وأوامر التثبيت**، وليس تشغيلاً مُراقَباً.
+
+### ماذا يحتاج Windows
+
+- **Android SDK**: `cmdline-tools` (يعطي `sdkmanager`/`avdmanager`)، `platform-tools` (يعطي `adb`)،
+  وحزمة `emulator`. المسار الافتراضي `%LOCALAPPDATA%\Android\Sdk`.
+- **صورة نظام x86_64**: `system-images;android-35;default;x86_64` — صورة `default` أصغر من
+  `google_apis`، ولا يحتاجها التطبيق (لا خدمات Google).
+- **JDK 17** (إعدادات المكوّن الافتراضية `ANDROID_PLUGIN_JDK_MAJOR=17`). الموجود هنا JDK 25؛
+  Android Gradle Plugin في SDK 52 يفضّل 17.
+- **Gradle** (أو `gradlew` داخل مشروع أُنشئ مسبقاً؛ التطبيق لا يملك `android/` في المستودع).
+- **AVD** واحد على الأقل (مثال `medium_phone`).
+- **تسريع العتاد**: `emulator -accel-check` يجب أن ينجح. على Windows: تمكين CPU virtualization في
+  BIOS/UEFI ثم **Windows Hypervisor Platform (WHPX)**، أو إنهاء تركيب برنامج Android Emulator من
+  Device Manager في Android Studio.
+- **USB لهاتف حقيقي**: نفس `adb` يقود هاتفاً حقيقياً (USB debugging) — أداة `android-emulator` تقبل
+  `serial` لأي هدف جاهز، هاتفاً أو محاكياً. وضع `-Emulator` لا يمنع الهاتف؛ إنه يغيّر عنوان الـ API
+  فقط.
+
+### الحد الأدنى للتثبيت (PowerShell، بموافقتك على التراخيص)
+
+```powershell
+winget install --id EclipseAdoptium.Temurin.17.JDK --exact --source winget --accept-source-agreements --accept-package-agreements
+winget install --id Google.AndroidStudio --exact --source winget --accept-source-agreements
+
+$sdk = "$env:LOCALAPPDATA\Android\Sdk"
+& "$sdk\cmdline-tools\latest\bin\sdkmanager.bat" --sdk_root="$sdk" --licenses
+& "$sdk\cmdline-tools\latest\bin\sdkmanager.bat" --sdk_root="$sdk" --install `
+  "platform-tools" "emulator" "platforms;android-35" "build-tools;35.0.0" `
+  "system-images;android-35;default;x86_64"
+& "$sdk\cmdline-tools\latest\bin\avdmanager.bat" create avd --name medium_phone `
+  --package "system-images;android-35;default;x86_64" --device medium_phone
+& "$sdk\emulator\emulator.exe" -accel-check
+```
+
+`--licenses` يتوقف ليسألك قبول تراخيص Google؛ لا تُقبل نيابةً عنك. الحجم الكلي عدة GB (الصورة وحدها
+بين ~1 و2 GB) — لم يُنزَّل شيء هنا.
+
+### عنوان الـ API في المحاكي
+
+المحاكي يصل إلى **loopback الحاسوب** عبر `10.0.2.2`، لا عبر عنوان Wi-Fi. لذلك:
+
+```bash
+pnpm device:prepare -Emulator
+```
+
+- يكتب `apps/mobile-provider/.env.local` بالقيمتين
+  `EXPO_PUBLIC_API_URL=http://10.0.2.2:4000/v1` و`EXPO_PUBLIC_TILES_URL=http://10.0.2.2:8083/region`.
+- لا يطبّق `docker-compose.lan.yml` ولا يطلب قاعدة جدار: الحاويتان `api` و`tiles-xyz` منشورتان على
+  `127.0.0.1` أصلاً، و`10.0.2.2` يصل إليهما.
+- يشغّل Metro بـ `--localhost --port 8082` ثم `adb reverse tcp:8082 tcp:8082`، فيفتح التطبيق
+  `exp://127.0.0.1:8082` من داخل المحاكي (`10.0.2.2:8082` يعمل أيضاً بلا `adb reverse`).
+
+### ABI: هل APK التطوير يضم x86_64؟
+
+**نعم.** الدليل: `expo prebuild` في نسخة مؤقتة (2026-12-10) كتب في `android/gradle.properties`:
+
+```
+reactNativeArchitectures=armeabi-v7a,arm64-v8a,x86,x86_64
+```
+
+ولا يوجد `buildArchs` في `app.config.js` ولا في `eas.json`، فبروفايل `development`
+(`developmentClient`, `distribution: internal`, `buildType: apk`) ينتج APK عالمياً يضم x86_64.
+لو أُضيف لاحقاً تقييد في `expo-build-properties`، يجب أن يضم `x86_64` وإلا لن يُثبَّت على المحاكي.

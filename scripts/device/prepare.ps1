@@ -1,13 +1,19 @@
-# pnpm device:prepare
+# pnpm device:prepare [-Emulator] [-NoStart]
 #
-# One command: verify Docker and the stack, expose the API on the LAN through an OVERRIDE file,
-# detect the PC's IPv4, write the app's API URL, print the exact firewall rule, and start Metro with
-# the QR code for the development build.
+# LAN mode (default): verify Docker and the stack, expose the API on the LAN through an OVERRIDE
+# file, detect the PC's IPv4, write the app's URL, print the exact firewall rule, and start Metro
+# with the QR code for the development build.
+#
+# Emulator mode (-Emulator): no LAN exposure and no firewall rule. The Android emulator reaches the
+# host's loopback at 10.0.2.2, so the app is pointed at http://10.0.2.2:4000/v1 (API) and
+# http://10.0.2.2:8083/region ({z}/{x}/{y} vector tiles). Metro runs on 127.0.0.1:8082 and the
+# script asks `adb reverse` to make that address reachable from inside the emulator.
 #
 # It does NOT edit the firewall and does NOT edit compose/docker-compose.yml.
 
 param(
-    [switch]$NoStart
+    [switch]$NoStart,
+    [switch]$Emulator
 )
 
 . (Join-Path $PSScriptRoot "common.ps1")
@@ -15,6 +21,7 @@ param(
 Set-Location $script:RepoRoot
 
 Write-Host "== RoadHelp device test: prepare =="
+
 Assert-Docker
 
 $apiStatus = (& docker ps --filter "name=roadhelp-api" --format "{{.Status}}") -join ""
@@ -30,26 +37,53 @@ if ($workerStatus -notmatch "Up") {
     Invoke-Compose -Arguments @("up", "-d", "worker")
 }
 
-$lanIp = Get-LanIpv4
-$apiUrl = "http://${lanIp}:4000/v1"
-Write-Host "PC LAN address: $lanIp"
+if ($Emulator) {
+    # 10.0.2.2 is the emulator's NAT alias for the HOST's 127.0.0.1, which is where the base compose
+    # file already publishes the API (and the XYZ tile server on 8083). So no LAN override and no
+    # firewall rule: exposing the API to the Wi-Fi network is unnecessary for an emulator and would
+    # only widen the development surface.
+    $apiUrl = $script:EmulatorApiUrl
+    $tilesUrl = $script:EmulatorTilesUrl
+    Write-Host "Emulator mode: the app will use $apiUrl (host loopback via 10.0.2.2)."
+    Write-Host "No LAN override and no firewall rule are needed; the base compose bindings stay 127.0.0.1."
 
-# The override exists only while this test runs. `!override` replaces the base 127.0.0.1 binding.
-Write-Host "Exposing the API on the LAN (override file, base compose untouched)..."
-Invoke-Compose -WithLan -Arguments @("up", "-d", "api")
-Wait-Api
+    $tilesStatus = (& docker ps --filter "name=roadhelp-tiles-xyz" --format "{{.Status}}") -join ""
+    if ($tilesStatus -notmatch "Up") {
+        Write-Host "Starting the XYZ tile server (the map needs {z}/{x}/{y} tiles; PMTiles is not read natively)..."
+        Invoke-Compose -Arguments @("--profile", "maps", "up", "-d", "tiles-xyz")
+    }
 
-try {
-    Invoke-WebRequest -UseBasicParsing -Uri "$apiUrl/health/live" -TimeoutSec 4 | Out-Null
-    Write-Host "The API answers on $apiUrl from this PC."
-} catch {
-    Write-Host "The API did not answer on $apiUrl from this PC. The firewall rule below is the usual cause."
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:8083/region/13/4219/3210.mvt" -TimeoutSec 4 | Out-Null
+        Write-Host "The tile server answers on 127.0.0.1:8083 (the emulator reads it at 10.0.2.2:8083)."
+    } catch {
+        Write-Host "The tile server did not answer on 127.0.0.1:8083."
+        Write-Host "Build the archive first: pnpm maps:download, pnpm maps:tiles. Then start tiles-xyz."
+    }
+} else {
+    $lanIp = Get-LanIpv4
+    $apiUrl = "http://${lanIp}:4000/v1"
+    $tilesUrl = "http://${lanIp}:8083/region"
+    Write-Host "PC LAN address: $lanIp"
+
+    # The override exists only while this test runs. `!override` replaces the base 127.0.0.1 binding.
+    Write-Host "Exposing the API and the XYZ tile server on the LAN (override file, base compose untouched)..."
+    Invoke-Compose -WithLan -Arguments @("up", "-d", "api", "tiles-xyz")
+    Wait-Api
+
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri "$apiUrl/health/live" -TimeoutSec 4 | Out-Null
+        Write-Host "The API answers on $apiUrl from this PC."
+    } catch {
+        Write-Host "The API did not answer on $apiUrl from this PC. The firewall rule below is the usual cause."
+    }
 }
 
 $envLocal = Join-Path $script:RepoRoot "apps/mobile-provider/.env.local"
 @(
     "# written by pnpm device:prepare; removed by pnpm device:cleanup"
     "EXPO_PUBLIC_API_URL=$apiUrl"
+    "EXPO_PUBLIC_TILES_URL=$tilesUrl"
 ) | Set-Content -Encoding ASCII -Path $envLocal
 Write-Host "Wrote apps/mobile-provider/.env.local -> $apiUrl"
 
@@ -61,6 +95,45 @@ if (-not (Test-Path $sharedDist)) {
     Write-Host "packages/shared/dist is missing; building it before Metro starts..."
     & pnpm --filter "@roadhelp/shared" run build
     if ($LASTEXITCODE -ne 0) { throw "Building @roadhelp/shared failed." }
+}
+
+# 8082, not Metro's default 8081: the compose stack publishes a tile server on 8081, so the default
+# would make Metro fight a container for the port.
+if ($Emulator) {
+    # `adb reverse` makes the emulator's own 127.0.0.1:8082 the host's Metro, which is what the
+    # development client opens. Without adb the emulator can still open 10.0.2.2:8082 by hand.
+    $adb = Get-Command adb -ErrorAction SilentlyContinue
+    if ($null -ne $adb) {
+        & adb reverse tcp:8082 tcp:8082 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "adb reverse tcp:8082 -> this PC, so the emulator can open exp://127.0.0.1:8082."
+        } else {
+            Write-Host "adb is present but no emulator answered; start the emulator, then rerun this command."
+        }
+    } else {
+        Write-Host "adb is not on PATH. The emulator must open the Metro URL via 10.0.2.2:8082 instead."
+        Write-Host "Install Android platform-tools, or use Android Studio's Device Manager."
+    }
+
+    Write-Host ""
+    Write-Host "Emulator checklist:"
+    Write-Host "  1. A development APK is installed in the emulator (one-time: pnpm device:build, then adb install)."
+    Write-Host "  2. An x86_64 AVD is running (the EAS development profile builds all ABIs, x86_64 included)."
+    Write-Host "  3. Sign in with a seeded provider, e.g. +213555000101."
+    Write-Host "  4. Read a code with 'pnpm device:otp +213555000101'."
+    Write-Host ""
+
+    $env:EXPO_PUBLIC_API_URL = $apiUrl
+    $env:EXPO_PUBLIC_TILES_URL = $tilesUrl
+    $startArgs = @("--filter", "@roadhelp/mobile-provider", "exec", "expo", "start", "--dev-client", "--localhost", "--port", "8082")
+    if ($NoStart) {
+        Write-Host "Start Metro with:"
+        Write-Host "  pnpm --filter @roadhelp/mobile-provider exec expo start --dev-client --localhost --port 8082"
+        exit 0
+    }
+    Write-Host "Starting Metro for the emulator (127.0.0.1:8082)."
+    & pnpm @startArgs
+    exit 0
 }
 
 if (-not (Test-FirewallRule)) {
@@ -78,8 +151,7 @@ Write-Host "  4. Run 'pnpm device:otp +213555000101' in a second terminal to pri
 Write-Host ""
 
 $env:EXPO_PUBLIC_API_URL = $apiUrl
-# 8082, not Metro's default 8081: the compose stack publishes the tile server on 8081, so the default
-# would make Metro fight a container for the port.
+$env:EXPO_PUBLIC_TILES_URL = $tilesUrl
 $startArgs = @("--filter", "@roadhelp/mobile-provider", "exec", "expo", "start", "--dev-client", "--lan", "--port", "8082")
 if ($NoStart) {
     Write-Host "Start Metro with:"

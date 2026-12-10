@@ -403,5 +403,26 @@ These belong to the owner. The register records the absence of an answer on purp
   Hermes bytecode (or a Metro graph that expects React Native's native globals), so Node cannot
   evaluate it without reimplementing the RN runtime; a partial mock would fail on the first native
   call and prove nothing about the entry. The two tests cover the actual failure class at the two
-  seams available off-device: the entry module with native mocks, and the root component under the
+  seams available off-device: the entry module with native imports mocked, and the root component under the
   real React Native renderer. A phone remains the only full-runtime check (KL-41).
+- **A62 — Emulator mode reaches the PC at `10.0.2.2`, and it does not use the LAN override.** The
+  Android emulator's NAT maps `10.0.2.2` to the host's loopback interface, so `pnpm device:prepare
+-Emulator` points the app at `http://10.0.2.2:4000/v1` and `http://10.0.2.2:8083/region` and leaves
+  the base compose bindings (`127.0.0.1`) alone. Metro runs on `127.0.0.1:8082`; the script asks
+  `adb reverse tcp:8082 tcp:8082` so the development client can open `exp://127.0.0.1:8082` from
+  inside the emulator, and `10.0.2.2:8082` is the fallback when `adb` is unavailable. _If wrong_: the
+  API is unreachable from the emulator and the app shows its offline state; the phone route (LAN
+  override) is unaffected.
+- **A63 — MapLibre Native needs Z/X/Y tiles, so the same PMTiles archive is also served by a
+  go-pmtiles proxy.** The PWA reads `region.pmtiles` directly through MapLibre GL JS's `pmtiles://`
+  protocol, which MapLibre Native does not implement. The `tiles-xyz` compose service (pinned
+  digest, maps profile) answers `/region/{z}/{x}/{y}.mvt` from the same file over range requests;
+  it contacts no public tile server. _If wrong_: the map shows an empty background while every other
+  screen works; the archive is unchanged and the PWA path is independent.
+- **A64 — The development APK is universal and includes `x86_64`.** `expo prebuild` generates
+  `reactNativeArchitectures=armeabi-v7a,arm64-v8a,x86,x86_64` (observed in a temporary prebuild on
+  2026-12-10), and neither `app.config.js` nor `eas.json` sets `buildArchs`, so the development
+  profile's APK runs on an x86*64 emulator. A future `expo-build-properties` restriction must keep
+  `x86_64` or the emulator route breaks. \_If wrong*: `adb install` refuses the APK with
+  `INSTALL_FAILED_NO_MATCHING_ABIS`; the build profile then needs `android.buildArchs` including
+  `x86_64`.

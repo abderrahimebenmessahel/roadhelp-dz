@@ -9,7 +9,12 @@ $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $script:ComposeBase = Join-Path $RepoRoot "compose/docker-compose.yml"
 $script:ComposeLan = Join-Path $RepoRoot "compose/docker-compose.lan.yml"
 $script:EnvFile = Join-Path $RepoRoot ".env"
+# The API as THIS PC reaches it. These scripts always run on the PC, so they use loopback even in
+# emulator mode; only the APP's URL changes. 10.0.2.2 is the Android emulator's alias for the host's
+# loopback interface, and it does not exist on the PC itself.
 $script:ApiBase = "http://127.0.0.1:4000/v1"
+$script:EmulatorApiUrl = "http://10.0.2.2:4000/v1"
+$script:EmulatorTilesUrl = "http://10.0.2.2:8083/region"
 $script:FirewallRuleName = "RoadHelp device test (API 4000, Metro 8082)"
 
 function Invoke-Compose {
