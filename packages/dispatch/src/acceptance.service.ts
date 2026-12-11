@@ -24,12 +24,26 @@
  */
 
 import type { Pool } from "pg";
-import { REQUEST_STATUSES, canTransition, type Actor, type RequestStatus } from "@roadhelp/shared";
+import {
+  PROVIDER_HELD_STATUSES,
+  REQUEST_STATUSES,
+  canTransition,
+  type Actor,
+  type RequestStatus,
+} from "@roadhelp/shared";
 import type { QueryRunner, RequestStateMachine } from "./request-state-machine.js";
 
 export interface AcceptanceOutcome {
   readonly won: boolean;
   readonly requestId: string | null;
+  /**
+   * True when this is a REPEAT accept from the provider who already holds the job, not a new win.
+   *
+   * A double tap must answer with the same job, not with "another provider took it": the job is
+   * already this provider's, and the state machine never ran a second transition. The caller uses
+   * this to skip the duplicate socket announcement.
+   */
+  readonly idempotent?: boolean;
   /** Why the attempt lost, for the caller's 409 body. */
   readonly reason?:
     | "offer_not_open"
@@ -78,6 +92,11 @@ const ACCEPT_OFFER_SQL = `
       WHERE p.id = $2 AND p.status = 'VERIFIED' AND p.is_online = true
     )
   RETURNING request_id
+`;
+
+/** The offer's own status, read only when the guarded UPDATE did not win. */
+const OFFER_STATUS_SQL = `
+  SELECT status FROM offers WHERE id = $1 AND provider_id = $2
 `;
 
 const EXPIRE_SIBLINGS_SQL = `
@@ -197,6 +216,19 @@ export class AcceptanceService {
         providerId,
       ]);
       if ((accepted.rowCount ?? 0) === 0) {
+        // A repeat accept from the provider who ALREADY holds this job is the idempotent success a
+        // double tap must get. The guarded UPDATE refuses it because the offer is no longer OFFERED,
+        // but the request still being held by the same provider is the proof that this caller owns
+        // the job. A different provider's offer is still a lost race below — the invariant that the
+        // two cannot both win is untouched, because no second transition is attempted.
+        const mine = await client.query<{ status: string }>(OFFER_STATUS_SQL, [
+          offerId,
+          providerId,
+        ]);
+        if (mine.rows[0]?.status === "ACCEPTED" && PROVIDER_HELD_STATUSES.has(current)) {
+          await client.query("ROLLBACK");
+          return { won: true, requestId, idempotent: true };
+        }
         await client.query("ROLLBACK");
         return { won: false, requestId, reason: "offer_not_open" };
       }

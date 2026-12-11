@@ -93,16 +93,21 @@ export class OffersController {
     );
     const eta = offered.rows[0]?.eta_s ?? null;
 
-    this.realtime.emitToRequest(String(outcome.requestId), "status.changed", {
-      requestId: String(outcome.requestId),
-      to: "ACCEPTED",
-      at: new Date().toISOString(),
-    });
-    if (eta !== null && eta > 0) {
-      this.realtime.emitToRequest(String(outcome.requestId), "eta.updated", {
+    // A repeat accept is answered with the same job but announces nothing twice: the customer's
+    // timeline already heard the first acceptance, and a duplicate event would say the job moved
+    // again. `outcome.idempotent` is the engine's own word for it.
+    if (outcome.idempotent !== true) {
+      this.realtime.emitToRequest(String(outcome.requestId), "status.changed", {
         requestId: String(outcome.requestId),
-        etaSeconds: eta,
+        to: "ACCEPTED",
+        at: new Date().toISOString(),
       });
+      if (eta !== null && eta > 0) {
+        this.realtime.emitToRequest(String(outcome.requestId), "eta.updated", {
+          requestId: String(outcome.requestId),
+          etaSeconds: eta,
+        });
+      }
     }
 
     return {

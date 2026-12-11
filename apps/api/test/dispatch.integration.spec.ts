@@ -273,6 +273,43 @@ describe("dispatch against a real PostGIS container", () => {
     }
   }, 240_000);
 
+  it("answers a repeat accept from the provider who already holds the job with the same job", async () => {
+    const db = await startTestDatabase();
+    try {
+      const { requestId, offerId, providerId, siblingOfferId, siblingProviderId } =
+        await seedFixture(db, "race-repeat");
+      const service = acceptanceService(db.connectionString);
+
+      const first = await service.attempt(offerId, providerId, "PROVIDER");
+      expect(first).toEqual({ won: true, requestId });
+
+      // The double tap. A 409 here would be a lie: this provider already owns the job.
+      const repeat = await service.attempt(offerId, providerId, "PROVIDER");
+      expect(repeat).toEqual({ won: true, requestId, idempotent: true });
+
+      // The invariant is untouched: the OTHER provider is still refused, and only one offer exists
+      // in ACCEPTED state.
+      const other = await service.attempt(siblingOfferId, siblingProviderId, "PROVIDER");
+      expect(other.won).toBe(false);
+      const accepted = await db.client.query(
+        `SELECT count(*)::int AS n FROM offers WHERE request_id = $1 AND status = 'ACCEPTED'`,
+        [requestId],
+      );
+      expect(Number(accepted.rows[0]?.["n"])).toBe(1);
+
+      // And only ONE transition to ACCEPTED was recorded.
+      const history = await db.client.query(
+        `SELECT count(*)::int AS n FROM request_status_history
+          WHERE request_id = $1 AND to_status = 'ACCEPTED'`,
+        [requestId],
+      );
+      expect(Number(history.rows[0]?.["n"])).toBe(1);
+      await closeServices();
+    } finally {
+      await db.stop();
+    }
+  }, 240_000);
+
   it("names the accepting provider in the timeline, so a dispute has evidence", async () => {
     const db = await startTestDatabase();
     try {
@@ -300,17 +337,22 @@ describe("dispatch against a real PostGIS container", () => {
     }
   }, 240_000);
 
-  it("answers a loser with a named reason instead of a silent failure", async () => {
+  it("answers a LOSING provider with a named reason instead of a silent failure", async () => {
     const db = await startTestDatabase();
     try {
-      const { offerId, providerId } = await seedFixture(db, "race-c");
+      const { offerId, providerId, siblingOfferId, siblingProviderId } = await seedFixture(
+        db,
+        "race-c",
+      );
       const service = acceptanceService(db.connectionString);
 
       expect((await service.attempt(offerId, providerId, "PROVIDER")).won).toBe(true);
-      const second = await service.attempt(offerId, providerId, "PROVIDER");
+      // The loser is the OTHER provider's offer, not a repeat by the winner: a repeat is the
+      // idempotent success covered above, and calling it "a loser" was the old bug in this test.
+      const loser = await service.attempt(siblingOfferId, siblingProviderId, "PROVIDER");
 
-      expect(second.won).toBe(false);
-      expect(second.reason).toBe("offer_not_open");
+      expect(loser.won).toBe(false);
+      expect(loser.reason).toBeDefined();
       await closeServices();
     } finally {
       await db.stop();

@@ -131,6 +131,10 @@ const OFFER_STILL_OPEN = {
   rowCount: 1,
   rows: [{ request_id: "r-1" }],
 };
+const OFFER_STATUS = {
+  match: /SELECT status FROM offers WHERE id = \$1 AND provider_id = \$2/,
+  rows: [{ status: "OFFERED" }],
+};
 const PROVIDER_HAS_USER = {
   match: /SELECT user_id FROM providers/,
   rows: [{ user_id: "provider-user-1" }],
@@ -148,6 +152,7 @@ function handlers(...overrides: readonly Handler[]): Handler[] {
     REQUEST_IS_OFFERED,
     PROVIDER_IS_ELIGIBLE,
     OFFER_STILL_OPEN,
+    OFFER_STATUS,
     PROVIDER_HAS_USER,
     { match: /UPDATE offers SET status = 'EXPIRED'/, rowCount: 1 },
   ];
@@ -241,6 +246,33 @@ describe("the acceptance transaction", () => {
       reason: "offer_not_open",
     });
     expect(machine.calls).toEqual([]);
+  });
+
+  it("answers a repeat accept by the same provider with the same job", async () => {
+    // The double tap: the offer is already ACCEPTED by this provider and the request is still in one
+    // of the statuses a holder may act on. The guarded UPDATE cannot match, but this is not a lost
+    // race — it is the job this caller already owns.
+    const { pool, recorded } = scriptedPool(
+      handlers(
+        { match: /UPDATE offers SET status = 'ACCEPTED'/, rowCount: 0, rows: [] },
+        { match: /SELECT status FROM service_requests/, rows: [{ status: "ACCEPTED" }] },
+        {
+          match: /SELECT status FROM offers WHERE id = \$1/,
+          rows: [{ status: "ACCEPTED" }],
+        },
+      ),
+    );
+    const machine = recordingState();
+    const service = new AcceptanceService(pool, machine);
+
+    expect(await service.attempt("offer-1", "p-1", "PROVIDER")).toEqual({
+      won: true,
+      requestId: "r-1",
+      idempotent: true,
+    });
+    // No second transition and no second history row: the invariant "one acceptance" holds.
+    expect(machine.calls).toEqual([]);
+    expect(recorded.filter((entry) => entry.text.trim() === "COMMIT")).toHaveLength(0);
   });
 
   it("refuses an acceptance whose provider is no longer eligible, before touching the offer", async () => {

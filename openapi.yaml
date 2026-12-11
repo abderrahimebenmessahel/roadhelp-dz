@@ -815,9 +815,20 @@ paths:
         `409` is `offer_already_taken`, with the SAME body for "another provider won" and "your
         offer expired while you were reading it": a client that can tell them apart can be told how
         to retry into a race.
+
+        A REPEAT accept from the provider who already holds the job is the idempotent success (200,
+        same request, `idempotent: true` internally): a double tap must not tell a provider that
+        someone else took the job they are holding. A repeat from a DIFFERENT provider is still the
+        409, so the invariant is untouched. Clients send `Idempotency-Key` per attempt; the server's
+        answer is stable even without it.
       operationId: acceptOffer
       parameters:
         - $ref: "#/components/parameters/OfferId"
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string, maxLength: 200 }
+          description: An opaque key for one accept attempt; retries of the same tap reuse it.
       responses:
         "200":
           description: The request this provider now holds.
