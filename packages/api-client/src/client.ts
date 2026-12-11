@@ -339,8 +339,15 @@ export class RoadHelpApiClient {
    * than by application code (ADR-0015): two providers racing on two offers of one request cannot
    * both win. A lost race is a 409 whose code says why, and never which provider won.
    */
-  async acceptOffer(offerId: string): Promise<AcceptedOffer> {
-    return this.post<AcceptedOffer>(`/offers/${encodeURIComponent(offerId)}/accept`, {}, true);
+  async acceptOffer(offerId: string, idempotencyKey?: string): Promise<AcceptedOffer> {
+    // A key makes the server's answer stable across a retried tap. The server ALSO treats a repeat
+    // accept by the provider already holding the job as the same success, so an older server and a
+    // lost response are both covered.
+    return this.postWithHeaders<AcceptedOffer>(
+      `/offers/${encodeURIComponent(offerId)}/accept`,
+      {},
+      idempotencyKey === undefined ? {} : { "Idempotency-Key": idempotencyKey },
+    );
   }
 
   /** Decline an offer; the provider is free for the next request immediately. */

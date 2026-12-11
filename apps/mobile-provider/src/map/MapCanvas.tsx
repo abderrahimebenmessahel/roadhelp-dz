@@ -38,6 +38,11 @@ export interface MapCanvasProps {
   readonly pickup?: GeoPoint | null;
   /** A straight connector from the provider to the pickup; null when no job is held. */
   readonly connector?: GeoPoint | null;
+  /**
+   * Points the camera must frame together. An offer passes [provider, pickup] so the pin and the
+   * driver are visible at once; null keeps the plain centre/zoom.
+   */
+  readonly fit?: readonly GeoPoint[] | null;
   /** Shown when no tile endpoint is configured (the i18n string, never hard-coded copy). */
   readonly unavailableLabel: string;
   readonly testID?: string;
@@ -61,6 +66,7 @@ export function MapCanvas({
   center = DEFAULT_MAP_CENTER,
   pickup = null,
   connector = null,
+  fit = null,
   unavailableLabel,
   testID = "map",
 }: MapCanvasProps): ReactElement {
@@ -87,10 +93,9 @@ export function MapCanvas({
         attributionEnabled={true}
       >
         <Camera
-          defaultSettings={{
-            centerCoordinate: [center.lng, center.lat],
-            zoomLevel: 14,
-          }}
+          // Remounting on a new fit target re-frames; otherwise MapLibre keeps the first camera stop.
+          key={fit === null ? "center" : fit.map((point) => `${point.lat},${point.lng}`).join("|")}
+          defaultSettings={cameraSettings(center, fit)}
         />
         {pickup !== null && connector !== null ? (
           <ShapeSource id="job-connector" shape={connectorFeature(connector, pickup)}>
@@ -119,6 +124,56 @@ export function MapCanvas({
       <Text style={styles.attribution}>© OpenMapTiles © OpenStreetMap</Text>
     </View>
   );
+}
+
+/** The camera stop: a box around every fit point, or the plain centre at city zoom. */
+function cameraSettings(
+  center: GeoPoint,
+  fit: readonly GeoPoint[] | null,
+):
+  | { centerCoordinate: [number, number]; zoomLevel: number }
+  | {
+      bounds: {
+        ne: [number, number];
+        sw: [number, number];
+        // MapLibre's camera padding is flat, not a nested object.
+        paddingTop: number;
+        paddingBottom: number;
+        paddingLeft: number;
+        paddingRight: number;
+      };
+    } {
+  if (fit === null || fit.length === 0) {
+    return { centerCoordinate: [center.lng, center.lat], zoomLevel: 14 };
+  }
+  if (fit.length === 1) {
+    // Only the pickup is known (no position fix yet): frame the pin instead of the default centre.
+    const only = fit[0];
+    if (only === undefined) return { centerCoordinate: [center.lng, center.lat], zoomLevel: 14 };
+    return { centerCoordinate: [only.lng, only.lat], zoomLevel: 15 };
+  }
+  const lats = fit.map((point) => point.lat);
+  const lngs = fit.map((point) => point.lng);
+  const minLat = Math.min(...lats);
+  const maxLat = Math.max(...lats);
+  const minLng = Math.min(...lngs);
+  const maxLng = Math.max(...lngs);
+  // A minimum span, so a provider standing on the pickup does not zoom to a rooftop.
+  const spanLat = Math.max(maxLat - minLat, 0.01);
+  const spanLng = Math.max(maxLng - minLng, 0.01);
+  const centreLat = (minLat + maxLat) / 2;
+  const centreLng = (minLng + maxLng) / 2;
+  return {
+    bounds: {
+      ne: [centreLng + spanLng / 2, centreLat + spanLat / 2],
+      sw: [centreLng - spanLng / 2, centreLat - spanLat / 2],
+      // The offer sheet covers the lower half; framing under it would hide the pickup.
+      paddingTop: 90,
+      paddingBottom: 330,
+      paddingLeft: 40,
+      paddingRight: 40,
+    },
+  };
 }
 
 const styles = StyleSheet.create({

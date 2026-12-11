@@ -23,6 +23,7 @@
 import * as SecureStore from "expo-secure-store";
 import { RoadHelpApiClient, type AuthTokens, type AuthenticatedUser } from "@roadhelp/api-client";
 import { apiCode, apiStatus } from "./errors";
+import { observedFetch } from "./diagnostics";
 
 /**
  * Where the credentials are kept.
@@ -125,7 +126,13 @@ export function accessToken(): string | null {
  * readonly, and a client born with yesterday's token is exactly the bug a readonly option prevents.
  */
 export function client(): RoadHelpApiClient {
-  return new RoadHelpApiClient({ baseUrl: API_BASE_URL, accessToken: accessToken() });
+  return new RoadHelpApiClient({
+    baseUrl: API_BASE_URL,
+    accessToken: accessToken(),
+    // Every call goes through the development recorder, so the diagnostics screen sees failures the
+    // screens never surfaced (a 401 on a poll, a problem code on an action).
+    fetchImpl: observedFetch(API_BASE_URL),
+  });
 }
 
 /**

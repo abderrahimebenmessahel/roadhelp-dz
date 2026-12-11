@@ -33,6 +33,8 @@ export interface AccountScreenProps {
   readonly locale: Locale;
   /** Open the waiting-points screen (a sub-screen of Account). */
   readonly onOpenWaiting: () => void;
+  /** Open the development diagnostics (last calls + connection check). Dev bundles only. */
+  readonly onOpenDiagnostics?: (() => void) | undefined;
   readonly onSignOut: () => void;
 }
 
@@ -80,6 +82,7 @@ export function AccountScreen({
   t,
   locale,
   onOpenWaiting,
+  onOpenDiagnostics,
   onSignOut,
 }: AccountScreenProps): ReactElement {
   const [verification, setVerification] = useState<ProviderVerificationStatus | null>(null);
@@ -263,6 +266,24 @@ export function AccountScreen({
               </View>
               <Ionicons name="chevron-back" size={18} color="#5b6863" />
             </Text>
+            {__DEV__ && onOpenDiagnostics !== undefined ? (
+              <Text
+                accessibilityRole="button"
+                accessibilityLabel={t("dev.title")}
+                testID="open-diagnostics"
+                onPress={onOpenDiagnostics}
+                style={styles.row}
+              >
+                <View style={styles.rowLeft}>
+                  <Ionicons name="bug-outline" size={20} color="#3d4a45" />
+                  <View>
+                    <Text style={styles.rowTitle}>{t("dev.title")}</Text>
+                    <Text style={styles.rowSub}>{t("dev.callsTitle")}</Text>
+                  </View>
+                </View>
+                <Ionicons name="chevron-back" size={18} color="#5b6863" />
+              </Text>
+            ) : null}
             <Text
               accessibilityRole="button"
               accessibilityLabel={t("auth.signOut")}
