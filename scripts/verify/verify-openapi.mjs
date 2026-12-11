@@ -8,7 +8,9 @@
  */
 import { readFileSync } from "node:fs";
 
-const RAW = readFileSync("openapi.yaml", "utf8");
+// Normalise line endings: a Windows checkout (core.autocrlf) turns the committed LF into CRLF, and
+// the anchors below are LF-based. The spec's CONTENT is what this checks, not the checkout's EOL.
+const RAW = readFileSync("openapi.yaml", "utf8").replace(/\r\n/g, "\n");
 
 let yaml = null;
 for (const candidate of ["yaml", "js-yaml"]) {
