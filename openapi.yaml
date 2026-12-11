@@ -1011,6 +1011,104 @@ paths:
         "429":
           $ref: "#/components/responses/ProblemDetails"
 
+  /providers/me/dashboard:
+    get:
+      tags: [providers]
+      summary: Today's informational earnings, the two rates, and derived notifications
+      description: |
+        **Acceptance** = ACCEPTED / (ACCEPTED + DECLINED + EXPIRED) over the last 100 offers that
+        reached a terminal answer, ordered by response (or expiry). **Cancellation** = provider
+        releases / jobs won over the last 100 accepted offers; a customer's cancellation is excluded.
+        Both are `null` below five events, and the app shows "—".
+
+        `today` is informational: the sum of the frozen snapshots of jobs completed today in
+        Africa/Algiers. Notifications are DERIVED from verification status, open offers and the held
+        job; there is no read/unread state.
+      operationId: readProviderDashboard
+      responses:
+        "200":
+          description: The home screen's numbers.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProviderDashboard"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /providers/me/offers/{offerId}/route:
+    get:
+      tags: [providers]
+      summary: Both legs of an incoming offer, with geometry and steps
+      description: |
+        Driver → pickup and pickup → destination, from the same OSRM adapter dispatch uses.
+        COARSENED to three decimals (~110 m) while the offer is not accepted: a provider deciding
+        whether to accept does not need the customer's doorway. After acceptance the same call is
+        exact. A routing failure is a 503, never a straight-line route drawn as a road.
+      operationId: readOfferRoute
+      parameters:
+        - $ref: "#/components/parameters/OfferId"
+      responses:
+        "200":
+          description: The offer's legs and its frozen price.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OfferRoute"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+        "503":
+          $ref: "#/components/responses/ProblemDetails"
+
+  /providers/me/jobs/{requestId}/route:
+    get:
+      tags: [providers]
+      summary: The leg the driver is on now, with geometry and steps
+      description: |
+        Authorised by the same ACCEPTED-offer proof as the status route. Coordinates are exact
+        because the provider holds the job. `fromLat`/`fromLng` let the app re-route from the live
+        position; without them the last stored position is used. `leg` defaults from the job status:
+        toPickup until the vehicle is loaded, toDestination afterwards.
+      operationId: readJobRoute
+      parameters:
+        - $ref: "#/components/parameters/RequestId"
+        - name: fromLat
+          in: query
+          required: false
+          schema: { type: number, minimum: -90, maximum: 90 }
+        - name: fromLng
+          in: query
+          required: false
+          schema: { type: number, minimum: -180, maximum: 180 }
+        - name: leg
+          in: query
+          required: false
+          schema: { type: string, enum: [toPickup, toDestination] }
+      responses:
+        "200":
+          description: The requested leg.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobRoute"
+        "400":
+          $ref: "#/components/responses/ProblemDetails"
+        "401":
+          $ref: "#/components/responses/ProblemDetails"
+        "403":
+          $ref: "#/components/responses/ProblemDetails"
+        "429":
+          $ref: "#/components/responses/ProblemDetails"
+        "503":
+          $ref: "#/components/responses/ProblemDetails"
+
   /providers/me/jobs/{requestId}/customer-contact:
     get:
       tags: [providers]
@@ -1478,6 +1576,15 @@ components:
           type: string
           enum: [EN_ROUTE, ARRIVED, LOADING, IN_PROGRESS, DONE, CANCELLED]
         reason: { type: [string, "null"], maxLength: 500 }
+        manual:
+          type: boolean
+          description: |
+            Only meaningful with `status: ARRIVED`. The app sends it when the driver confirms arrival
+            by hand because the GPS fix is poor: the server then allows the larger manual radius
+            (`ARRIVAL_MANUAL_RADIUS_METERS`) and writes an audit entry. The automatic arrival omits it
+            and is validated against the tighter `ARRIVAL_RADIUS_METERS`. A distance beyond even the
+            manual limit is refused with problem code `arrival_too_far`; an ARRIVED without a stored
+            provider position is refused with `position_unavailable`.
 
     UpdatedProviderJobStatus:
       type: object
@@ -1540,6 +1647,131 @@ components:
       properties:
         lat: { type: number, minimum: -90, maximum: 90 }
         lng: { type: number, minimum: -180, maximum: 180 }
+
+    ProviderRate:
+      type: object
+      required: [rate, matched, total]
+      properties:
+        rate:
+          type: [number, "null"]
+          description: Fraction 0..1, or null below five events.
+        matched: { type: integer }
+        total: { type: integer }
+
+    ProviderNotification:
+      type: object
+      required: [id, kind, createdAt, params]
+      properties:
+        id: { type: string }
+        kind:
+          type: string
+          enum: [VERIFICATION_PENDING, ACCOUNT_SUSPENDED, OPEN_OFFER, ACTIVE_JOB]
+        createdAt: { type: string, format: date-time }
+        params:
+          type: object
+          additionalProperties: { type: [string, number] }
+
+    ProviderDashboard:
+      type: object
+      required: [today, acceptance, cancellation, window, minSample, notifications]
+      properties:
+        today:
+          type: object
+          required: [totalMinor, currency, jobs]
+          properties:
+            totalMinor: { type: integer }
+            currency: { type: string }
+            jobs: { type: integer }
+        acceptance: { $ref: "#/components/schemas/ProviderRate" }
+        cancellation: { $ref: "#/components/schemas/ProviderRate" }
+        window: { type: integer }
+        minSample: { type: integer }
+        notifications:
+          type: array
+          items: { $ref: "#/components/schemas/ProviderNotification" }
+
+    RouteStep:
+      type: object
+      required: [distanceMeters, durationSeconds, name, maneuver]
+      properties:
+        distanceMeters: { type: number }
+        durationSeconds: { type: number }
+        name: { type: string }
+        maneuver:
+          type: object
+          required: [type, modifier, location]
+          properties:
+            type: { type: string }
+            modifier: { type: [string, "null"] }
+            location: { $ref: "#/components/schemas/GeoPoint" }
+
+    RouteGeometry:
+      type: object
+      required: [distanceMeters, durationSeconds, geometry, steps]
+      properties:
+        distanceMeters: { type: number }
+        durationSeconds: { type: number }
+        geometry:
+          type: array
+          items:
+            type: array
+            minItems: 2
+            maxItems: 2
+            items: { type: number }
+        steps:
+          type: array
+          items: { $ref: "#/components/schemas/RouteStep" }
+
+    OfferRoute:
+      type: object
+      required: [offerId, coarsened, pickup, destination, legs, price, expiresAt]
+      properties:
+        offerId: { type: string, format: uuid }
+        coarsened:
+          type: boolean
+          description: True until the offer is accepted; the points are then rounded to 3 decimals.
+        pickup: { $ref: "#/components/schemas/GeoPoint" }
+        destination:
+          oneOf:
+            - $ref: "#/components/schemas/GeoPoint"
+            - type: "null"
+        legs:
+          type: object
+          required: [toPickup, toDestination]
+          properties:
+            toPickup:
+              oneOf:
+                - $ref: "#/components/schemas/RouteGeometry"
+                - type: "null"
+            toDestination:
+              oneOf:
+                - $ref: "#/components/schemas/RouteGeometry"
+                - type: "null"
+        price: { $ref: "#/components/schemas/PriceSnapshot" }
+        expiresAt: { type: string, format: date-time }
+
+    JobRoute:
+      type: object
+      required:
+        [requestId, leg, from, to, distanceMeters, durationSeconds, geometry, steps, source]
+      properties:
+        requestId: { type: string, format: uuid }
+        leg: { type: string, enum: [toPickup, toDestination] }
+        from: { $ref: "#/components/schemas/GeoPoint" }
+        to: { $ref: "#/components/schemas/GeoPoint" }
+        distanceMeters: { type: number }
+        durationSeconds: { type: number }
+        geometry:
+          type: array
+          items:
+            type: array
+            minItems: 2
+            maxItems: 2
+            items: { type: number }
+        steps:
+          type: array
+          items: { $ref: "#/components/schemas/RouteStep" }
+        source: { type: string, enum: [osrm, straight-line] }
 
     DirectoryEntryType:
       type: string

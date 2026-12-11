@@ -34,10 +34,13 @@ import {
   type HealthStatus,
   type OtpRequest,
   type JobCustomerContact,
+  type JobRoute,
+  type OfferRoute,
   type OtpRequestResult,
   type OtpVerify,
   type ProblemDetails,
   type ProviderAvailability,
+  type ProviderDashboard,
   type ProviderDocument,
   type ProviderEarnings,
   type ProviderJobStatusUpdate,
@@ -355,6 +358,11 @@ export class RoadHelpApiClient {
     return this.post<DeclinedOffer>(`/offers/${encodeURIComponent(offerId)}/decline`, body, true);
   }
 
+  /** Today's earnings, the two rates and the derived notifications, in one read. */
+  async readProviderDashboard(): Promise<ProviderDashboard> {
+    return this.get<ProviderDashboard>("/providers/me/dashboard", true);
+  }
+
   /** The open offers this provider must answer, nearest first, each with its fixed price. */
   async listProviderOffers(): Promise<ProviderOffers> {
     return this.get<ProviderOffers>("/providers/me/offers", true);
@@ -396,6 +404,39 @@ export class RoadHelpApiClient {
     return this.post<UpdatedProviderJobStatus>(
       `/providers/me/jobs/${encodeURIComponent(requestId)}/status`,
       body,
+      true,
+    );
+  }
+
+  /**
+   * Both legs of an incoming offer: driver → pickup, pickup → destination.
+   *
+   * Coarsened to ~110 m until the offer is accepted; after acceptance the same call is exact.
+   */
+  async readOfferRoute(offerId: string): Promise<OfferRoute> {
+    return this.get<OfferRoute>(`/providers/me/offers/${encodeURIComponent(offerId)}/route`, true);
+  }
+
+  /**
+   * The leg the driver is on now. `from` is the live position when the app has one, so a re-route
+   * starts where the driver actually is rather than at the last stored fix.
+   */
+  async readJobRoute(
+    requestId: string,
+    options: {
+      readonly from?: { readonly lat: number; readonly lng: number } | undefined;
+      readonly leg?: "toPickup" | "toDestination" | undefined;
+    } = {},
+  ): Promise<JobRoute> {
+    const params = new URLSearchParams();
+    if (options.from !== undefined) {
+      params.set("fromLat", String(options.from.lat));
+      params.set("fromLng", String(options.from.lng));
+    }
+    if (options.leg !== undefined) params.set("leg", options.leg);
+    const query = params.size === 0 ? "" : `?${params.toString()}`;
+    return this.get<JobRoute>(
+      `/providers/me/jobs/${encodeURIComponent(requestId)}/route${query}`,
       true,
     );
   }

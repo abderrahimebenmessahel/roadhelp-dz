@@ -339,11 +339,31 @@ export type RequestStatus =
  * The client never computes one and never sends one; it only reads this. `capApplied` is surfaced
  * rather than silently clamped, so a price the tariff's hard cap limited can still be explained.
  */
+export interface PriceSurcharge {
+  readonly code: "NIGHT" | "REMOTE";
+  readonly amountMinor: number;
+  readonly rateBp: number;
+  readonly labelKey: string;
+}
+
+export interface PriceBreakdown {
+  readonly baseFareMinor: number;
+  readonly distanceFareMinor: number;
+  readonly billableKm: number;
+  readonly vehicleMultiplierBp: number;
+  readonly subtotalMinor: number;
+  readonly surcharges: readonly PriceSurcharge[];
+  readonly minFareApplied: boolean;
+  readonly tariffVersion: number;
+}
+
 export interface PriceSnapshot {
   readonly totalMinor: number;
   readonly currency: Currency;
+  /** The CUSTOMER's trip distance (pickup → destination), never the driver's approach distance. */
   readonly distanceMeters: number;
   readonly capApplied: boolean;
+  readonly breakdown?: PriceBreakdown;
 }
 
 /** How the cancellation rules resolved for one request, as the tariff computes them. */
@@ -482,6 +502,8 @@ export interface AcceptedOffer {
   readonly requestId: string;
   readonly status: RequestStatus;
   readonly pickup: GeoPoint | null;
+  /** The customer's destination, exact after acceptance (null for services without one). */
+  readonly destination: GeoPoint | null;
 }
 
 /** One open offer for a provider. The fixed price travels with it (ADR-0010). */
@@ -496,7 +518,88 @@ export interface ProviderOffer {
   readonly problemType: ProblemType;
   readonly vehicleClass: VehicleClass;
   readonly price: PriceSnapshot;
+  /** COARSENED (~110 m) before acceptance; the exact point arrives with the accepted job. */
   readonly pickup: GeoPoint;
+  /** COARSENED before acceptance, null when the service has no destination. */
+  readonly destination: GeoPoint | null;
+}
+
+/** One manoeuvre from OSRM, as the navigation banner reads it. */
+export interface RouteStep {
+  readonly distanceMeters: number;
+  readonly durationSeconds: number;
+  readonly name: string;
+  readonly maneuver: {
+    readonly type: string;
+    readonly modifier: string | null;
+    readonly location: GeoPoint;
+  };
+}
+
+/** A drawn and spoken route: geometry as [lng, lat] pairs, and its steps. */
+export interface RouteGeometry {
+  readonly distanceMeters: number;
+  readonly durationSeconds: number;
+  readonly geometry: readonly (readonly [number, number])[];
+  readonly steps: readonly RouteStep[];
+}
+
+/** `GET /v1/providers/me/offers/{offerId}/route`: both legs of an incoming offer. */
+export interface OfferRoute {
+  readonly offerId: string;
+  /** True when the points were coarsened because the offer is not accepted yet. */
+  readonly coarsened: boolean;
+  readonly pickup: GeoPoint;
+  readonly destination: GeoPoint | null;
+  readonly legs: {
+    readonly toPickup: RouteGeometry | null;
+    readonly toDestination: RouteGeometry | null;
+  };
+  readonly price: PriceSnapshot;
+  readonly expiresAt: string;
+}
+
+/** `GET /v1/providers/me/jobs/{requestId}/route`: the leg the driver is currently on. */
+export interface JobRoute extends RouteGeometry {
+  readonly requestId: string;
+  readonly leg: "toPickup" | "toDestination";
+  readonly from: GeoPoint;
+  readonly to: GeoPoint;
+  readonly source: "osrm" | "straight-line";
+}
+
+/** A rate over the last 100 events; `rate` is null below the sample floor. */
+export interface ProviderRate {
+  readonly rate: number | null;
+  readonly matched: number;
+  readonly total: number;
+}
+
+export type ProviderNotificationKind =
+  | "VERIFICATION_PENDING"
+  | "ACCOUNT_SUSPENDED"
+  | "OPEN_OFFER"
+  | "ACTIVE_JOB";
+
+export interface ProviderNotification {
+  readonly id: string;
+  readonly kind: ProviderNotificationKind;
+  readonly createdAt: string;
+  readonly params: Readonly<Record<string, string | number>>;
+}
+
+/** `GET /v1/providers/me/dashboard`: the home screen's real numbers. */
+export interface ProviderDashboard {
+  readonly today: {
+    readonly totalMinor: number;
+    readonly currency: Currency;
+    readonly jobs: number;
+  };
+  readonly acceptance: ProviderRate;
+  readonly cancellation: ProviderRate;
+  readonly window: number;
+  readonly minSample: number;
+  readonly notifications: readonly ProviderNotification[];
 }
 
 /** `GET /v1/providers/me/offers` response: nearest first. */
@@ -566,6 +669,11 @@ export type ProviderJobStatus =
 export interface ProviderJobStatusUpdate {
   readonly status: ProviderJobStatus;
   readonly reason?: string | null;
+  /**
+   * Driver-confirmed arrival despite a poor GPS fix. The server validates the distance against the
+   * larger manual limit and writes an audit entry; omit it for the automatic arrival.
+   */
+  readonly manual?: boolean;
 }
 
 /** `POST /v1/providers/me/jobs/{requestId}/status` response. */

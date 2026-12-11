@@ -29,11 +29,40 @@ export interface Money {
  * `capApplied` is surfaced rather than silently clamped: a price the tariff's hard limit bounded has
  * an explanation, and a driver who cannot see it will assume they were overcharged.
  */
+export interface PriceSurcharge {
+  readonly code: "NIGHT" | "REMOTE";
+  readonly amountMinor: number;
+  readonly rateBp: number;
+  readonly labelKey: string;
+}
+
+/**
+ * The components of the frozen price, stored WITH it so a provider can see why it is what it is.
+ *
+ * This is not a second computation and not a pricing-model change: it is the breakdown the tariff
+ * engine already produced (`PriceResult`) persisted beside the total it produced. A price audit can
+ * then answer "base + km × trip km + surcharges, capped at X" without re-running a tariff that may
+ * have since changed version.
+ */
+export interface PriceBreakdown {
+  readonly baseFareMinor: number;
+  readonly distanceFareMinor: number;
+  readonly billableKm: number;
+  readonly vehicleMultiplierBp: number;
+  readonly subtotalMinor: number;
+  readonly surcharges: readonly PriceSurcharge[];
+  readonly minFareApplied: boolean;
+  readonly tariffVersion: number;
+}
+
 export interface PriceSnapshot {
   readonly totalMinor: number;
   readonly currency: Currency;
+  /** The CUSTOMER's trip distance (pickup → destination), not the driver's approach distance. */
   readonly distanceMeters: number;
   readonly capApplied: boolean;
+  /** Present on snapshots written after 2026-12-11; absent on older rows. */
+  readonly breakdown?: PriceBreakdown;
 }
 
 /** WGS84 coordinates in degrees. */
