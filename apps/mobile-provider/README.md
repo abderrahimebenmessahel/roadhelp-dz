@@ -6,41 +6,46 @@ drive the job, read what it earned, and keep the documents that let the platform
 ## Status
 
 **In the pnpm workspace and gated.** `typecheck`, `lint` and `test:unit` run in `pnpm verify:quick`
-from the repository root; 77 vitest tests plus 22 Jest render tests cover the logic AND the screens
+from the repository root; the vitest suite covers the logic and 33 Jest render tests cover the screens
 (React Native's own renderer, native modules mocked).
 
-**Never run on a device or emulator.** This environment has no Android SDK, phone, emulator or Metro
-client. Background location, permissions, push, the real MapLibre tiles/glyphs, haptics, audio,
-keep-awake and the scroll distances are unverified — `docs/KNOWN-LIMITS.md` KL-41, KL-50 and KL-53
-list them one by one. The new native batch requires ONE new EAS development build; the old APK will
-crash on the first native import.
+**The UI has not been run on hardware by the agent.** This environment has no Android SDK, phone or
+emulator. Background location, permissions, the real MapLibre tiles/glyphs, haptics, audio, the Arabic
+TTS voice, keep-awake and the drag distances are unverified — `docs/KNOWN-LIMITS.md` KL-50, KL-53,
+KL-54 and KL-55 list them. The expo-speech addition requires ONE new EAS development build; the old
+APK keeps working without voice because the module is imported lazily.
 
 ## What is here
 
-| Concern                                   | Where                    | Tested by                 |
-| ----------------------------------------- | ------------------------ | ------------------------- |
-| Session (OTP, keystore, rotating refresh) | `src/api/session.ts`     | `session.test.ts` (8)     |
-| Offer deadline, lost race                 | `src/api/offers.ts`      | `offers.test.ts` (9)      |
-| Next job step, tow vs on-site             | `src/api/job.ts`         | `job.test.ts` (5)         |
-| Tracking policy (precision + cadence)     | `src/api/location.ts`    | `location.test.ts` (7)    |
-| Navigation hand-off URLs + failure path   | `src/api/navigation.ts`  | `navigation.test.ts` (7)  |
-| Month arithmetic, money, cell order       | `src/api/history.ts`     | `history.test.ts` (6)     |
-| Distance + ETA formatting                 | `src/api/format.ts`      | `format.test.ts` (6)      |
-| Customer call (holding-only contact)      | `src/api/contact.ts`     | `contact.test.ts` (5)     |
-| Catalogue completeness in both locales    | `src/i18n/messages.ts`   | `messages.test.ts` (5)    |
-| Accept once, idempotent, failure named    | `src/api/acceptance.ts`  | `acceptance.test.ts` (6)  |
-| Failure categories (network/expired/...)  | `src/api/failure.ts`     | via acceptance + screens  |
-| Dev call log + connection check           | `src/api/diagnostics.ts` | `diagnostics.test.ts` (6) |
+| Concern                                    | Where                    | Tested by                 |
+| ------------------------------------------ | ------------------------ | ------------------------- |
+| Session (OTP, keystore, rotating refresh)  | `src/api/session.ts`     | `session.test.ts` (8)     |
+| Offer deadline, lost race                  | `src/api/offers.ts`      | `offers.test.ts` (9)      |
+| Next job step, tow vs on-site              | `src/api/job.ts`         | `job.test.ts` (5)         |
+| Tracking policy (precision + cadence)      | `src/api/location.ts`    | `location.test.ts` (7)    |
+| Navigation hand-off URLs + failure path    | `src/api/navigation.ts`  | `navigation.test.ts` (7)  |
+| Month arithmetic, money, cell order        | `src/api/history.ts`     | `history.test.ts` (6)     |
+| Distance, ETA, money, percent formatting   | `src/api/format.ts`      | `format.test.ts` (12)     |
+| Geometry: haversine, projection, off-route | `src/api/geo.ts`         | `geo.test.ts` (7)         |
+| Next manoeuvre, arrival/off-route dwell    | `src/api/guidance.ts`    | `guidance.test.ts` (10)   |
+| Customer call (holding-only contact)       | `src/api/contact.ts`     | `contact.test.ts` (5)     |
+| Catalogue completeness in both locales     | `src/i18n/messages.ts`   | `messages.test.ts` (5)    |
+| Accept once, idempotent, failure named     | `src/api/acceptance.ts`  | `acceptance.test.ts` (6)  |
+| Failure categories (network/expired/...)   | `src/api/failure.ts`     | via acceptance + screens  |
+| Dev call log + connection check            | `src/api/diagnostics.ts` | `diagnostics.test.ts` (6) |
 
-Screens: `AuthScreen`, `HomeScreen` (MapLibre map + online control), `OfferSheet` (countdown ring,
-distance, ETA, fixed price, haptics + sound), `ActiveJobScreen` (map, progress, one primary action,
-call/navigate/release), `MoneyScreen`, `AccountScreen` (verification + documents + waiting link),
-`WaitingPointsScreen`. `src/App.tsx` composes them as THREE tabs: Home, Earnings, Account.
+Screens: `AuthScreen`; `HomeScreen` (map, bell/earnings/menu overlay, permissions card, draggable
+sheet with the server's rates, locate); `OfferSheet` (two legs, countdown ring, frozen breakdown,
+haptics + sound); `ActiveJobScreen` (heading-up follow, manoeuvre banner, remaining distance/ETA,
+auto/manual arrival, finish prompt, voice, one primary action, call/overflow/release); `TripsScreen`;
+`MoneyScreen`; `AccountScreen` (verification + documents + waiting link); `WaitingPointsScreen`.
+`src/App.tsx` composes them as FOUR tabs plus the raised power: Status, Trips, Earnings, Account.
 
-Native modules added in the redesign's native batch (all from SDK 52's `bundledNativeModules.json`):
-`@maplibre/maplibre-react-native` 10.4.2, `expo-haptics`, `expo-audio`, `expo-keep-awake`,
+Native modules (all from SDK 52's `bundledNativeModules.json`): `@maplibre/maplibre-react-native`
+10.4.2, `expo-haptics`, `expo-audio`, `expo-keep-awake`, `expo-location`, `expo-speech` ~13.0.1,
 `react-native-safe-area-context`, `@react-native-community/netinfo`, `react-native-svg`,
-`@expo/vector-icons`. `pnpm device:doctor` passes with the MapLibre config plugin.
+`@expo/vector-icons`. `pnpm device:doctor` passes 18/18 with the MapLibre config plugin and resolves
+`ExpoModulesPackage` from the generated Android project.
 
 Design spec: [`docs/DESIGN.md`](../../docs/DESIGN.md) and the interactive HTML prototype in
 [`docs/design/prototypes/`](../../docs/design/prototypes/).
