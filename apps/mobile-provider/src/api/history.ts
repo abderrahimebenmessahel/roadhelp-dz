@@ -58,6 +58,21 @@ export function isEmptyMonth(earnings: ProviderEarnings): boolean {
 }
 
 /**
+ * The day a job completed, as `DD/MM`.
+ *
+ * Latin digits and a slash, in this order, are what an Algerian driver reads on a paper receipt; the
+ * month and weekday names would need an Intl data set the app does not ship. The date is the phone's
+ * local day, because "the job I finished yesterday evening" is a local memory.
+ */
+export function formatDayMonth(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  const day = String(date.getDate()).padStart(2, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  return `${day}/${month}`;
+}
+
+/**
  * The waiting points, ranked as the server ranked them.
  *
  * Sorted here again only to be explicit that the client does not re-sort: the API orders by request

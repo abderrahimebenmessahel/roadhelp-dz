@@ -31,6 +31,7 @@ function offer(overrides: Partial<ProviderOffer> = {}): ProviderOffer {
     vehicleClass: "CITADINE",
     price: { totalMinor: 4500, currency: "DZD", distanceMeters: 1000, capApplied: false },
     pickup: { lat: 36.753, lng: 3.059 },
+    destination: null,
     ...overrides,
   };
 }

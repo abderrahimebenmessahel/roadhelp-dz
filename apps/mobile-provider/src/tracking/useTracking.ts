@@ -86,6 +86,11 @@ export interface TrackingState {
   readonly mode: TrackingMode;
   /** The last position the platform ACCEPTED, or null before the first one. */
   readonly last: StoredProviderLocation | null;
+  /**
+   * The last raw fix, before the API answered. The map uses this so a driver does not wait two
+   * minutes (the idle cadence) for a blue dot; it never leaves the device.
+   */
+  readonly lastFix: GeoPoint | null;
   /** True when the permission has been refused, so the screen can say so plainly. */
   readonly denied: boolean;
 }
@@ -93,6 +98,7 @@ export interface TrackingState {
 export function useTracking(options: UseTrackingOptions): TrackingState {
   const [mode, setMode] = useState<TrackingMode>(trackingMode(options.online, options.holdingJob));
   const [last, setLast] = useState<StoredProviderLocation | null>(null);
+  const [lastFix, setLastFix] = useState<GeoPoint | null>(null);
   const [denied, setDenied] = useState(false);
   const lastAttempt = useRef<number | null>(null);
   const adapter = options.adapter ?? device;
@@ -165,6 +171,10 @@ export function useTracking(options: UseTrackingOptions): TrackingState {
           distanceInterval: policy.accuracy === "fine" ? 10 : 200,
         },
         (position) => {
+          setLastFix({
+            lat: position.coords.latitude,
+            lng: position.coords.longitude,
+          });
           void report(position, policy.precision, policy.intervalSeconds);
         },
       );
@@ -202,7 +212,7 @@ export function useTracking(options: UseTrackingOptions): TrackingState {
     }
   }
 
-  return { mode, last, denied };
+  return { mode, last, lastFix, denied };
 }
 
 /** A position, for the screen's own display. */

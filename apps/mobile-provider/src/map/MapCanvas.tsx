@@ -1,17 +1,16 @@
 /**
  * The live map: MapLibre Native on the self-hosted vector tiles.
  *
- * WHY THIS COMPONENT EXISTS: the provider's home and active job are a map first. The old app had no
- * map at all, so "where is the job" was a pair of coordinates. MapLibre Native needs a `{z}/{x}/{y}`
- * tile template (it has no PMTiles protocol), which `tiles-xyz` serves from the same archive the
- * customer PWA reads — never a public tile server (AGENTS.md §4).
+ * WHAT IT DRAWS: the driver, the pickup, the destination, and any number of route lines with their
+ * own colour — the offer preview uses two (approach in brand green, customer trip in ink), the
+ * navigation screen uses one. Geometry arrives from the API's held-offer/job route endpoints, which
+ * call OSRM through the same routing port dispatch uses.
  *
- * WHAT IT SHOWS: the provider's position (the blue dot), the pickup (a green pin), and a dashed
- * connector from one to the other. The connector is NOT turn-by-turn geometry: the turn-by-turn route
- * is the navigation hand-off's job (`openNavigation`), and the API does not yet expose OSRM geometry.
- * Drawing a straight line as if it were a road would be the kind of lie this repo refuses.
+ * THE CAMERA has two modes: a fitted box around the points an offer must show, or a FOLLOW mode for
+ * navigation (centre on the driver, heading up the road, zoomed in). A `recenterKey` remounts the
+ * camera for the "locate me" button.
  *
- * WITHOUT ENDPOINTS the component shows a card, not a blank rectangle and never a public server.
+ * WITHOUT TILE ENDPOINTS the component shows a card, not a blank rectangle and never a public server.
  */
 
 import { useMemo, type ReactElement } from "react";
@@ -31,33 +30,107 @@ import { buildMapStyle, readMapEndpoints } from "./style";
 /** Where the map points when nothing else is known: the launch region's centre (Sétif). */
 export const DEFAULT_MAP_CENTER: GeoPoint = { lat: 36.19, lng: 5.41 };
 
+export interface MapLine {
+  readonly id: string;
+  /** `[lng, lat]` pairs, the order MapLibre uses. */
+  readonly coordinates: readonly (readonly [number, number])[];
+  readonly color: string;
+  readonly width?: number;
+  readonly dashed?: boolean;
+}
+
 export interface MapCanvasProps {
-  /** The provider's own position, or the launch-region centre until a fix arrives. */
   readonly center?: GeoPoint;
-  /** The job's pickup, drawn only while a job is held. */
   readonly pickup?: GeoPoint | null;
-  /** A straight connector from the provider to the pickup; null when no job is held. */
-  readonly connector?: GeoPoint | null;
-  /**
-   * Points the camera must frame together. An offer passes [provider, pickup] so the pin and the
-   * driver are visible at once; null keeps the plain centre/zoom.
-   */
+  readonly destination?: GeoPoint | null;
+  /** Route geometry, drawn in order (later lines on top). */
+  readonly lines?: readonly MapLine[];
+  /** Points the camera frames together (an offer passes provider + pickup + destination). */
   readonly fit?: readonly GeoPoint[] | null;
-  /** Shown when no tile endpoint is configured (the i18n string, never hard-coded copy). */
+  /** Navigation mode: centre on `center`, rotate to `heading`, at `zoomLevel`. */
+  readonly follow?: boolean;
+  readonly heading?: number;
+  readonly zoomLevel?: number;
+  /** Bump to re-apply the camera (the locate-me button). */
+  readonly recenterKey?: number;
   readonly unavailableLabel: string;
   readonly testID?: string;
 }
 
-function connectorFeature(from: GeoPoint, to: GeoPoint): Feature<LineString> {
+function lineFeature(coordinates: readonly (readonly [number, number])[]): Feature<LineString> {
   return {
     type: "Feature",
     properties: {},
     geometry: {
       type: "LineString",
-      coordinates: [
-        [from.lng, from.lat],
-        [to.lng, to.lat],
-      ],
+      coordinates: coordinates.map((pair) => [pair[0], pair[1]]),
+    },
+  };
+}
+
+type CameraStop =
+  | {
+      readonly centerCoordinate: [number, number];
+      readonly zoomLevel: number;
+      readonly heading: number;
+    }
+  | {
+      readonly bounds: {
+        readonly ne: [number, number];
+        readonly sw: [number, number];
+        readonly paddingTop: number;
+        readonly paddingBottom: number;
+        readonly paddingLeft: number;
+        readonly paddingRight: number;
+      };
+    };
+
+/**
+ * The camera stop.
+ *
+ * Follow mode wins: navigation must not be dragged back by a stale fit box. Otherwise a box around
+ * the fit points with room at the bottom for the sheet/card, or the plain centre at city zoom.
+ */
+export function cameraSettings(
+  center: GeoPoint,
+  fit: readonly GeoPoint[] | null,
+  follow: boolean,
+  heading: number,
+  zoomLevel: number,
+): CameraStop {
+  if (follow) {
+    return { centerCoordinate: [center.lng, center.lat], zoomLevel, heading };
+  }
+  if (fit === null || fit.length === 0) {
+    return { centerCoordinate: [center.lng, center.lat], zoomLevel: 14, heading: 0 };
+  }
+  if (fit.length === 1) {
+    const only = fit[0];
+    return {
+      centerCoordinate: only === undefined ? [center.lng, center.lat] : [only.lng, only.lat],
+      zoomLevel: 15,
+      heading: 0,
+    };
+  }
+  const lats = fit.map((point) => point.lat);
+  const lngs = fit.map((point) => point.lng);
+  const minLat = Math.min(...lats);
+  const maxLat = Math.max(...lats);
+  const minLng = Math.min(...lngs);
+  const maxLng = Math.max(...lngs);
+  // A minimum span, so a provider standing on the pickup does not zoom to a rooftop.
+  const spanLat = Math.max(maxLat - minLat, 0.01);
+  const spanLng = Math.max(maxLng - minLng, 0.01);
+  const centreLat = (minLat + maxLat) / 2;
+  const centreLng = (minLng + maxLng) / 2;
+  return {
+    bounds: {
+      ne: [centreLng + spanLng / 2, centreLat + spanLat / 2],
+      sw: [centreLng - spanLng / 2, centreLat - spanLat / 2],
+      paddingTop: 120,
+      paddingBottom: 360,
+      paddingLeft: 40,
+      paddingRight: 40,
     },
   };
 }
@@ -65,13 +138,23 @@ function connectorFeature(from: GeoPoint, to: GeoPoint): Feature<LineString> {
 export function MapCanvas({
   center = DEFAULT_MAP_CENTER,
   pickup = null,
-  connector = null,
+  destination = null,
+  lines = [],
   fit = null,
+  follow = false,
+  heading = 0,
+  zoomLevel = 17,
+  recenterKey = 0,
   unavailableLabel,
   testID = "map",
 }: MapCanvasProps): ReactElement {
   const endpoints = useMemo(() => readMapEndpoints(), []);
   const style = useMemo(() => (endpoints === null ? null : buildMapStyle(endpoints)), [endpoints]);
+  const settings = useMemo(
+    () => cameraSettings(center, fit, follow, heading, zoomLevel),
+    [center, fit, follow, heading, zoomLevel],
+  );
+  const cameraKey = `${String(recenterKey)}|${follow ? `follow:${String(zoomLevel)}` : fit === null ? "center" : fit.map((point) => `${point.lat},${point.lng}`).join("|")}`;
 
   if (style === null) {
     return (
@@ -92,31 +175,39 @@ export function MapCanvas({
         rotateEnabled={false}
         attributionEnabled={true}
       >
-        <Camera
-          // Remounting on a new fit target re-frames; otherwise MapLibre keeps the first camera stop.
-          key={fit === null ? "center" : fit.map((point) => `${point.lat},${point.lng}`).join("|")}
-          defaultSettings={cameraSettings(center, fit)}
-        />
-        {pickup !== null && connector !== null ? (
-          <ShapeSource id="job-connector" shape={connectorFeature(connector, pickup)}>
-            <LineLayer
-              id="job-connector-line"
-              style={{
-                lineColor: "#0e7c66",
-                lineWidth: 5,
-                lineDasharray: [1.6, 1.2],
-                lineCap: "round",
-              }}
-            />
-          </ShapeSource>
-        ) : null}
+        <Camera key={cameraKey} defaultSettings={settings} />
+        {lines.map((line) =>
+          line.coordinates.length < 2 ? null : (
+            <ShapeSource key={line.id} id={line.id} shape={lineFeature(line.coordinates)}>
+              <LineLayer
+                id={`${line.id}-line`}
+                style={{
+                  lineColor: line.color,
+                  lineWidth: line.width ?? 5,
+                  lineCap: "round",
+                  lineJoin: "round",
+                  ...(line.dashed === true ? { lineDasharray: [1.6, 1.2] } : {}),
+                }}
+              />
+            </ShapeSource>
+          ),
+        )}
         <PointAnnotation id="provider" coordinate={[center.lng, center.lat]}>
-          <View style={styles.me} accessibilityLabel="provider-position" />
+          <View style={styles.me} accessibilityLabel="provider-position">
+            <Ionicons name="navigate" size={12} color="#ffffff" />
+          </View>
         </PointAnnotation>
         {pickup !== null ? (
           <PointAnnotation id="pickup" coordinate={[pickup.lng, pickup.lat]}>
             <View style={styles.pickup} accessibilityLabel="pickup">
-              <Ionicons name="car" size={16} color="#ffffff" />
+              <Ionicons name="person" size={15} color="#ffffff" />
+            </View>
+          </PointAnnotation>
+        ) : null}
+        {destination !== null ? (
+          <PointAnnotation id="destination" coordinate={[destination.lng, destination.lat]}>
+            <View style={styles.destination} accessibilityLabel="destination">
+              <Ionicons name="flag" size={15} color="#ffffff" />
             </View>
           </PointAnnotation>
         ) : null}
@@ -124,56 +215,6 @@ export function MapCanvas({
       <Text style={styles.attribution}>© OpenMapTiles © OpenStreetMap</Text>
     </View>
   );
-}
-
-/** The camera stop: a box around every fit point, or the plain centre at city zoom. */
-function cameraSettings(
-  center: GeoPoint,
-  fit: readonly GeoPoint[] | null,
-):
-  | { centerCoordinate: [number, number]; zoomLevel: number }
-  | {
-      bounds: {
-        ne: [number, number];
-        sw: [number, number];
-        // MapLibre's camera padding is flat, not a nested object.
-        paddingTop: number;
-        paddingBottom: number;
-        paddingLeft: number;
-        paddingRight: number;
-      };
-    } {
-  if (fit === null || fit.length === 0) {
-    return { centerCoordinate: [center.lng, center.lat], zoomLevel: 14 };
-  }
-  if (fit.length === 1) {
-    // Only the pickup is known (no position fix yet): frame the pin instead of the default centre.
-    const only = fit[0];
-    if (only === undefined) return { centerCoordinate: [center.lng, center.lat], zoomLevel: 14 };
-    return { centerCoordinate: [only.lng, only.lat], zoomLevel: 15 };
-  }
-  const lats = fit.map((point) => point.lat);
-  const lngs = fit.map((point) => point.lng);
-  const minLat = Math.min(...lats);
-  const maxLat = Math.max(...lats);
-  const minLng = Math.min(...lngs);
-  const maxLng = Math.max(...lngs);
-  // A minimum span, so a provider standing on the pickup does not zoom to a rooftop.
-  const spanLat = Math.max(maxLat - minLat, 0.01);
-  const spanLng = Math.max(maxLng - minLng, 0.01);
-  const centreLat = (minLat + maxLat) / 2;
-  const centreLng = (minLng + maxLng) / 2;
-  return {
-    bounds: {
-      ne: [centreLng + spanLng / 2, centreLat + spanLat / 2],
-      sw: [centreLng - spanLng / 2, centreLat - spanLat / 2],
-      // The offer sheet covers the lower half; framing under it would hide the pickup.
-      paddingTop: 90,
-      paddingBottom: 330,
-      paddingLeft: 40,
-      paddingRight: 40,
-    },
-  };
 }
 
 const styles = StyleSheet.create({
@@ -199,18 +240,30 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   me: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     backgroundColor: "#1d6ff2",
     borderWidth: 3,
     borderColor: "#ffffff",
+    alignItems: "center",
+    justifyContent: "center",
   },
   pickup: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: "#0e7c66",
+    borderWidth: 3,
+    borderColor: "#ffffff",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  destination: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "#14201c",
     borderWidth: 3,
     borderColor: "#ffffff",
     alignItems: "center",

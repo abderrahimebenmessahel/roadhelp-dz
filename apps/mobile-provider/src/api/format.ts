@@ -71,3 +71,15 @@ export function formatEta(seconds: number, locale: Locale): string {
   const minutes = Math.round(safe / 60);
   return `${group(minutes)}${NBSP}${locale === "ar" ? "د" : "min"}`;
 }
+
+/**
+ * A rate the API returns as a fraction (0.8571), or null below the sample floor.
+ *
+ * NULL IS "—", NOT "0 %". A provider with four offers has no acceptance rate, and showing zero would
+ * be a claim the data cannot support. The API documents the window and the floor.
+ */
+export function formatPercent(rate: number | null, locale: Locale): string {
+  if (rate === null || !Number.isFinite(rate)) return "—";
+  const clamped = Math.max(0, Math.min(1, rate));
+  return `${group(Math.round(clamped * 100))}${NBSP}${locale === "ar" ? "٪" : "%"}`;
+}

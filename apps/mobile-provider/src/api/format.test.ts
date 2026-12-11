@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { formatDistance, formatEta, formatMoney } from "./format";
+import { formatDistance, formatEta, formatMoney, formatPercent } from "./format";
 
 describe("formatDistance", () => {
   it("shows metres below one kilometre", () => {
@@ -55,17 +55,36 @@ describe("formatEta", () => {
 describe("formatMoney", () => {
   it("writes whole dinars, grouped with spaces and the local label", () => {
     // The phone showed "2.176,2 DZD": dot grouping, a decimal nobody hands over, ISO in Arabic.
-    expect(formatMoney(217620, "DZD", "ar")).toBe("2 176 دج");
-    expect(formatMoney(218430, "DZD", "fr")).toBe("2 184 DA");
-    expect(formatMoney(4500, "DZD", "ar")).toBe("45 دج");
-    expect(formatMoney(0, "DZD", "fr")).toBe("0 DA");
+    expect(formatMoney(217620, "DZD", "ar")).toBe("2 176\u00A0دج");
+    expect(formatMoney(218430, "DZD", "fr")).toBe("2 184\u00A0DA");
+    expect(formatMoney(4500, "DZD", "ar")).toBe("45\u00A0دج");
+    expect(formatMoney(0, "DZD", "fr")).toBe("0\u00A0DA");
   });
 
   it("rounds centimes to the dinar a provider actually receives", () => {
-    expect(formatMoney(218449, "DZD", "fr")).toBe("2 184 DA");
+    expect(formatMoney(218449, "DZD", "fr")).toBe("2 184\u00A0DA");
   });
 
   it("keeps an unknown currency's ISO code rather than inventing a label", () => {
-    expect(formatMoney(1000, "USD", "fr")).toBe("10 USD");
+    expect(formatMoney(1000, "USD", "fr")).toBe("10\u00A0USD");
+  });
+});
+
+describe("formatPercent", () => {
+  it("turns the API's fraction into the local percent sign", () => {
+    expect(formatPercent(0.8, "ar")).toBe("80\u00A0٪");
+    expect(formatPercent(0.8571, "fr")).toBe("86\u00A0%");
+    expect(formatPercent(1, "fr")).toBe("100\u00A0%");
+  });
+
+  it("prints an em dash below the sample floor, never a zero", () => {
+    // The API sends null under five events; showing "0 %" would be a claim the data cannot support.
+    expect(formatPercent(null, "ar")).toBe("—");
+    expect(formatPercent(Number.NaN, "fr")).toBe("—");
+  });
+
+  it("clamps a malformed fraction instead of printing 140 %", () => {
+    expect(formatPercent(-0.2, "fr")).toBe("0\u00A0%");
+    expect(formatPercent(1.4, "fr")).toBe("100\u00A0%");
   });
 });

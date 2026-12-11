@@ -85,6 +85,9 @@ export async function acceptOfferIdempotently(
               requestId: detail.id,
               status: detail.status,
               pickup: offer.pickup,
+              // The fallback path has only the offer's coarsened point. It exists for an older server
+              // or a lost response; the normal accept answer carries the exact destination.
+              destination: offer.destination,
             },
           };
         }

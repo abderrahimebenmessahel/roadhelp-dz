@@ -10,6 +10,7 @@
 import { describe, expect, it } from "vitest";
 import {
   currentMonth,
+  formatDayMonth,
   formatMinorUnits,
   isEmptyMonth,
   isLaterMonth,
@@ -87,5 +88,16 @@ describe("the waiting points", () => {
     };
 
     expect(rankedCells(suggestions).map((cell) => cell.requests)).toEqual([12, 8, 5]);
+  });
+});
+
+describe("the trip's day", () => {
+  it("is the phone's local day, as DD/MM with Latin digits", () => {
+    // Noon local, so no timezone can move the date to the day before or after.
+    expect(formatDayMonth(new Date(2026, 10, 5, 12).toISOString())).toBe("05/11");
+  });
+
+  it("prints an em dash instead of NaN for an unparseable timestamp", () => {
+    expect(formatDayMonth("not a date")).toBe("—");
   });
 });

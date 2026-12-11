@@ -34,6 +34,18 @@ jest.mock("expo-audio", () => ({
   })),
 }));
 jest.mock("expo-keep-awake", () => ({ useKeepAwake: () => undefined }));
+jest.mock("expo-location", () => ({
+  getForegroundPermissionsAsync: jest.fn(() => Promise.resolve({ granted: true })),
+  getBackgroundPermissionsAsync: jest.fn(() => Promise.resolve({ granted: true })),
+  requestForegroundPermissionsAsync: jest.fn(() => Promise.resolve({ granted: true })),
+  requestBackgroundPermissionsAsync: jest.fn(() => Promise.resolve({ granted: true })),
+  watchPositionAsync: jest.fn(() => Promise.resolve({ remove: jest.fn() })),
+  LocationAccuracy: { High: 3 },
+}));
+jest.mock("expo-speech", () => ({
+  speak: jest.fn(),
+  stop: jest.fn(() => Promise.resolve()),
+}));
 jest.mock("@maplibre/maplibre-react-native", () => {
   const host = (): null => null;
   const wrapper = ({ children }: { children?: unknown }): unknown =>
@@ -70,12 +82,14 @@ const OFFER: ProviderOffer = {
   vehicleClass: "POIDS_LOURD",
   price: { totalMinor: 218430, currency: "DZD", distanceMeters: 2181, capApplied: false },
   pickup: { lat: 36.20435, lng: 5.42778 },
+  destination: null,
 };
 
 const ACCEPTED: AcceptedOffer = {
   requestId: "req-1",
   status: "ACCEPTED",
   pickup: OFFER.pickup,
+  destination: null,
 };
 
 const PROVIDER = { lat: 36.19, lng: 5.41 };
@@ -100,7 +114,7 @@ describe("offer -> accept -> job -> done", () => {
     // ---- offer ----
     let acceptedByApp: { offer: ProviderOffer; accepted: AcceptedOffer } | null = null;
     mockApiRequest.mockImplementation((call: (api: unknown) => unknown) =>
-      Promise.resolve(
+      Promise.resolve().then(() =>
         call({
           listProviderOffers: () => Promise.resolve({ offers: [OFFER] }),
           acceptOffer: () => Promise.resolve(ACCEPTED),
@@ -114,9 +128,7 @@ describe("offer -> accept -> job -> done", () => {
         locale="ar"
         verified={true}
         online={true}
-        availabilityBusy={false}
-        availabilityFailed={false}
-        onToggleAvailability={() => undefined}
+        onOpenAccount={() => undefined}
         provider={PROVIDER}
         onAccepted={(offer, accepted) => {
           acceptedByApp = { offer, accepted };
@@ -138,7 +150,7 @@ describe("offer -> accept -> job -> done", () => {
       },
     );
     mockApiRequest.mockImplementation((call: (api: unknown) => unknown) =>
-      Promise.resolve(
+      Promise.resolve().then(() =>
         call({
           readRequest: () => Promise.resolve(detail(current)),
           updateProviderJobStatus,
@@ -153,7 +165,8 @@ describe("offer -> accept -> job -> done", () => {
         locale="ar"
         providerClass="TOW_TRUCK"
         requestId="req-1"
-        pickup={ACCEPTED.pickup}
+        pickup={OFFER.pickup}
+        destination={null}
         provider={PROVIDER}
         onStatusChange={() => undefined}
         onFinished={onFinished}

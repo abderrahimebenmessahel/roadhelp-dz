@@ -1,31 +1,29 @@
 /**
- * The provider app: three tabs, one session, one duty switch.
+ * The provider app: four tabs, one session, ONE power control.
  *
  * THE FLOW (docs/ROADMAP.md Phase 4, docs/DESIGN.md):
- *   sign in → verification (Account) → online (Home) → offer sheet → active job → earnings
+ *   sign in → verification (Account) → on duty (bottom bar) → offer sheet → job → trips/earnings
  *
  * The rules that shape this file:
  *
- *  1. **A provider is not dispatched until an administrator has reviewed their documents.** The
- *     PENDING state is a real answer (Account shows what is owed), and the Home switch stays off
+ *  1. **A provider is not dispatched until an administrator has reviewed their documents.** The PENDING
+ *     state is a real answer (Account shows what is owed), and the raised power control stays disabled
  *     while it applies.
  *  2. **Position follows the job, not the screen.** `useTracking` owns the subscription, and this file
- *     only tells it whether a job is held — so fine tracking stops when the job does, whichever tab
- *     is on top (docs/SECURITY.md §5).
- *  3. **Every number on screen is the server's.** Earnings and prices are the API's own; nothing here
- *     computes either (AGENTS.md §6, ADR-0010).
- *  4. **Three tabs, no navigation library.** Home/earnings/account is one stack's worth of choices; a
- *     routing dependency for a `useState` would be a dependency for nothing. Waiting points is a
- *     sub-screen of Account, reached by a row, not a fourth tab.
+ *     only tells it whether a job is held — so fine tracking stops when the job does, whichever tab is
+ *     on top (docs/SECURITY.md §5).
+ *  3. **Every number on screen is the server's.** Earnings, prices and rates are the API's own; nothing
+ *     here computes any of them (AGENTS.md §6, ADR-0010).
+ *  4. **The chrome is the bar, not a header.** There is no app header: the status screen's map owns the
+ *     top of the screen, and the raised centre button is the only online control in the app.
  *
  * SAFE AREAS: `react-native-safe-area-context` supplies the real insets on Android edge-to-edge and
- * iOS. The old app reserved `StatusBar.currentHeight`, which is Android-only and wrong on a notch.
+ * iOS, and the bottom bar adds the gesture inset under its labels.
  */
 
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
-import { Ionicons } from "@expo/vector-icons";
 import type { Locale, ProviderClass, RequestStatus } from "@roadhelp/shared";
 import { DEFAULT_LOCALE } from "./i18n/messages";
 import type { AcceptedOffer, ProviderOffer } from "@roadhelp/api-client";
@@ -47,12 +45,13 @@ import { useTracking } from "./tracking/useTracking";
 import { AuthScreen } from "./screens/AuthScreen";
 import { HomeScreen } from "./screens/HomeScreen";
 import { ActiveJobScreen } from "./screens/ActiveJobScreen";
+import { TripsScreen } from "./screens/TripsScreen";
 import { MoneyScreen } from "./screens/MoneyScreen";
 import { AccountScreen } from "./screens/AccountScreen";
 import { DevDiagnosticsScreen } from "./screens/DevDiagnosticsScreen";
 import { WaitingPointsScreen } from "./screens/WaitingPointsScreen";
 import type { Tab } from "./tabs";
-import { TabBar } from "./components/TabBar";
+import { BottomBar } from "./components/BottomBar";
 
 /** The root, with the provider that makes `useSafeAreaInsets` real. */
 export function App(): ReactElement {
@@ -66,7 +65,7 @@ export function App(): ReactElement {
 function AppShell(): ReactElement {
   const insets = useSafeAreaInsets();
   const [session, setSession] = useState<Session | null>(currentSession);
-  const [tab, setTab] = useState<Tab>("home");
+  const [tab, setTab] = useState<Tab>("status");
   const [locale] = useState<Locale>(DEFAULT_LOCALE);
   const t = useMemo(() => translatorFor(locale), [locale]);
 
@@ -157,7 +156,7 @@ function AppShell(): ReactElement {
   function finishJob(): void {
     setHeld(null);
     setHeldStatus(null);
-    setTab("home");
+    setTab("status");
   }
 
   async function openWaitingNavigation(lat: number, lng: number): Promise<void> {
@@ -169,35 +168,28 @@ function AppShell(): ReactElement {
   // server's answer sets `heldStatus` in the same batch, but a slow read must never leave the
   // provider staring at the offer sheet for a job they already own.
   const inJob = held !== null;
-  const providerPosition = tracking.last === null ? null : tracking.last.stored;
+  const providerPosition = tracking.lastFix;
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
-      <View style={styles.header}>
-        <View style={styles.brand}>
-          <Ionicons name="shield-checkmark" size={22} color="#ffffff" />
-          <Text style={styles.title} accessibilityRole="header">
-            {t("app.title")}
-          </Text>
-        </View>
-        <View
-          style={[styles.pill, online ? styles.pillOn : styles.pillOff]}
-          accessibilityLabel={online ? t("status.online") : t("status.offline")}
-        >
-          <View style={[styles.dot, online ? styles.dotOn : styles.dotOff]} />
-          <Text style={styles.pillText}>{online ? t("status.online") : t("status.offline")}</Text>
-        </View>
-      </View>
-
-      {tracking.denied ? <Text style={styles.warning}>{t("job.locationOff")}</Text> : null}
+      {tracking.denied ? (
+        <Text style={styles.warning} testID="tracking-denied">
+          {t("job.locationOff")}
+        </Text>
+      ) : null}
       {navigationFailed ? (
         <Text style={styles.warning} accessibilityLiveRegion="polite" testID="navigation-failed">
           {t("job.navigateUnavailable")}
         </Text>
       ) : null}
+      {availabilityFailed ? (
+        <Text style={styles.warning} accessibilityLiveRegion="polite" testID="availability-failed">
+          {t("status.availabilityFailed")}
+        </Text>
+      ) : null}
 
       <View style={styles.body}>
-        {tab === "home" ? (
+        {tab === "status" ? (
           inJob ? (
             <ActiveJobScreen
               t={t}
@@ -205,6 +197,7 @@ function AppShell(): ReactElement {
               providerClass={providerClass}
               requestId={held.requestId}
               pickup={held.pickup}
+              destination={held.destination}
               provider={providerPosition}
               onStatusChange={setHeldStatus}
               onFinished={finishJob}
@@ -215,20 +208,24 @@ function AppShell(): ReactElement {
               locale={locale}
               verified={verified}
               online={online}
-              availabilityBusy={availabilityBusy}
-              availabilityFailed={availabilityFailed}
-              onToggleAvailability={(next) => void toggleAvailability(next)}
               provider={providerPosition}
+              onOpenAccount={() => setTab("account")}
               onAccepted={(offer: ProviderOffer, accepted: AcceptedOffer) => {
                 // The accept ANSWER is the job: its status opens the job screen in the same render,
-                // and its pickup is the server's own (never a value the app recomputed).
-                setHeld({ ...offer, pickup: accepted.pickup ?? offer.pickup });
+                // and its exact points are the server's own (the offer's were coarsened).
+                setHeld({
+                  ...offer,
+                  pickup: accepted.pickup ?? offer.pickup,
+                  destination: accepted.destination ?? offer.destination,
+                });
                 setHeldStatus(accepted.status);
-                setTab("home");
+                setTab("status");
               }}
             />
           )
         ) : null}
+
+        {tab === "trips" ? <TripsScreen t={t} locale={locale} /> : null}
 
         {tab === "earnings" ? <MoneyScreen t={t} locale={locale} /> : null}
 
@@ -255,9 +252,13 @@ function AppShell(): ReactElement {
         ) : null}
       </View>
 
-      <TabBar
+      <BottomBar
         t={t}
         active={tab}
+        online={online}
+        powerBusy={availabilityBusy}
+        powerDisabled={!verified}
+        onTogglePower={(next) => void toggleAvailability(next)}
         bottomInset={insets.bottom}
         onSelect={(entry) => {
           setTab(entry);
@@ -273,31 +274,12 @@ function AppShell(): ReactElement {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#f6f5f1" },
-  header: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    backgroundColor: "#075e4e",
-  },
-  brand: { flexDirection: "row", alignItems: "center", gap: 8 },
-  title: { fontSize: 18, fontWeight: "800", color: "#ffffff" },
-  pill: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 30,
-    minWidth: 38,
-    paddingHorizontal: 12,
-    borderRadius: 999,
-  },
-  pillOn: { backgroundColor: "rgba(255,255,255,0.16)" },
-  pillOff: { backgroundColor: "rgba(0,0,0,0.20)" },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  dotOn: { backgroundColor: "#7fe3c8" },
-  dotOff: { backgroundColor: "#ffb4a8" },
-  pillText: { fontSize: 12, fontWeight: "700", color: "#ffffff" },
-  warning: { padding: 10, backgroundColor: "#fff3dc", color: "#8a5200", textAlign: "center" },
   body: { flex: 1 },
+  warning: {
+    padding: 8,
+    backgroundColor: "#fff3dc",
+    color: "#8a5200",
+    textAlign: "center",
+    fontSize: 12,
+  },
 });

@@ -33,12 +33,14 @@ const OFFER: ProviderOffer = {
   vehicleClass: "POIDS_LOURD",
   price: { totalMinor: 218430, currency: "DZD", distanceMeters: 3040, capApplied: false },
   pickup: { lat: 36.204, lng: 5.427 },
+  destination: null,
 };
 
 const ACCEPTED: AcceptedOffer = {
   requestId: "req-1",
   status: "ACCEPTED",
   pickup: { lat: 36.204, lng: 5.427 },
+  destination: null,
 };
 
 function detail(status: RequestDetail["status"]): RequestDetail {
@@ -89,7 +91,12 @@ describe("acceptOfferIdempotently", () => {
     expect(result).toEqual({
       ok: true,
       via: "already-held",
-      accepted: { requestId: "req-1", status: "EN_ROUTE", pickup: OFFER.pickup },
+      accepted: {
+        requestId: "req-1",
+        status: "EN_ROUTE",
+        pickup: OFFER.pickup,
+        destination: OFFER.destination,
+      },
     });
     expect(readRequest).toHaveBeenCalledWith("req-1");
   });

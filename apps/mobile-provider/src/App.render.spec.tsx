@@ -84,9 +84,9 @@ describe("the root component", () => {
   it("mounts with the real providers and reaches the sign-in screen", async () => {
     render(<App />);
 
-    // The catalog's Arabic default: auth.title is "الدخول". Finding it means App rendered, the
-    // session effect ran and the first screen is the operator sign-in, not a blank/red screen.
-    expect(await screen.findByText("الدخول")).toBeTruthy();
+    // The catalog's Arabic default: the sign-in screen. Finding it means App rendered, the session
+    // effect ran and the first screen is the operator sign-in, not a blank/red screen.
+    expect(await screen.findByText("تسجيل الدخول")).toBeTruthy();
     expect(screen.getByPlaceholderText("رقم الهاتف")).toBeTruthy();
   });
 });
