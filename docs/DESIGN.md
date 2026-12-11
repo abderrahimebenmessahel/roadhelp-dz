@@ -73,8 +73,12 @@ iOS already carry a Naskh face, and a font download is a blank screen on a bad c
 | Micro      | 11 / 16     | 700    | chip labels, step names        |
 
 Numbers are `font-variant-numeric: tabular-nums` (`--num`): a countdown that shifts width is a
-countdown that looks broken. Prices always show the currency from the API (`2 400 DZD`), never a bare
-number.
+countdown that looks broken.
+
+**Units and money (one formatter, `api/format.ts`):** Arabic `4 د` · `3,1 كم` · `2 184 دج`; French
+`4 min` · `3,1 km` · `2 184 DA`. Latin digits, comma decimals, a plain space between thousands and a
+non-breaking space before the unit; prices are whole dinars from the frozen snapshot. `2.184,3 DZD`
+is the defect this rule replaces.
 
 ## 4. Space, radius, touch
 
@@ -91,8 +95,9 @@ number.
   `StatusBar.currentHeight`; iOS uses the safe area.
 - **Top bar**: avatar initial, name, class/city, and the online pill. It is the only persistent
   identity surface.
-- **Duty card** (home, bottom): title, one-line promise ("fixed price, no negotiation"), and the big
-  online/offline control. The control is a button, not a switch alone: the whole 64 dp row is tappable.
+- **Duty card** (home, bottom): one line of promise ("fixed price, no negotiation") and ONE 64 dp
+  button whose label is the action — `اتصل` when offline, `أوقف الاتصال` when online (`Se connecter` /
+  `Se déconnecter`). The header carries a status DOT only; there is no second or third "متصل" label.
 - **Offer sheet**: bottom sheet with a grabber, a 64 px countdown ring (SVG, 20 s), three facts
   (distance / ETA / price), one green Accept and one outline Decline. Fixed-price line under the
   buttons. The sheet is dismissible by the scrim, the Decline button, or expiry.

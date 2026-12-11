@@ -6,7 +6,7 @@ drive the job, read what it earned, and keep the documents that let the platform
 ## Status
 
 **In the pnpm workspace and gated.** `typecheck`, `lint` and `test:unit` run in `pnpm verify:quick`
-from the repository root; 62 vitest tests plus 14 Jest render tests cover the logic AND the screens
+from the repository root; 77 vitest tests plus 22 Jest render tests cover the logic AND the screens
 (React Native's own renderer, native modules mocked).
 
 **Never run on a device or emulator.** This environment has no Android SDK, phone, emulator or Metro
@@ -17,17 +17,20 @@ crash on the first native import.
 
 ## What is here
 
-| Concern                                   | Where                   | Tested by                |
-| ----------------------------------------- | ----------------------- | ------------------------ |
-| Session (OTP, keystore, rotating refresh) | `src/api/session.ts`    | `session.test.ts` (8)    |
-| Offer deadline, lost race                 | `src/api/offers.ts`     | `offers.test.ts` (9)     |
-| Next job step, tow vs on-site             | `src/api/job.ts`        | `job.test.ts` (5)        |
-| Tracking policy (precision + cadence)     | `src/api/location.ts`   | `location.test.ts` (7)   |
-| Navigation hand-off URLs + failure path   | `src/api/navigation.ts` | `navigation.test.ts` (7) |
-| Month arithmetic, money, cell order       | `src/api/history.ts`    | `history.test.ts` (6)    |
-| Distance + ETA formatting                 | `src/api/format.ts`     | `format.test.ts` (6)     |
-| Customer call (holding-only contact)      | `src/api/contact.ts`    | `contact.test.ts` (5)    |
-| Catalogue completeness in both locales    | `src/i18n/messages.ts`  | `messages.test.ts` (5)   |
+| Concern                                   | Where                    | Tested by                 |
+| ----------------------------------------- | ------------------------ | ------------------------- |
+| Session (OTP, keystore, rotating refresh) | `src/api/session.ts`     | `session.test.ts` (8)     |
+| Offer deadline, lost race                 | `src/api/offers.ts`      | `offers.test.ts` (9)      |
+| Next job step, tow vs on-site             | `src/api/job.ts`         | `job.test.ts` (5)         |
+| Tracking policy (precision + cadence)     | `src/api/location.ts`    | `location.test.ts` (7)    |
+| Navigation hand-off URLs + failure path   | `src/api/navigation.ts`  | `navigation.test.ts` (7)  |
+| Month arithmetic, money, cell order       | `src/api/history.ts`     | `history.test.ts` (6)     |
+| Distance + ETA formatting                 | `src/api/format.ts`      | `format.test.ts` (6)      |
+| Customer call (holding-only contact)      | `src/api/contact.ts`     | `contact.test.ts` (5)     |
+| Catalogue completeness in both locales    | `src/i18n/messages.ts`   | `messages.test.ts` (5)    |
+| Accept once, idempotent, failure named    | `src/api/acceptance.ts`  | `acceptance.test.ts` (6)  |
+| Failure categories (network/expired/...)  | `src/api/failure.ts`     | via acceptance + screens  |
+| Dev call log + connection check           | `src/api/diagnostics.ts` | `diagnostics.test.ts` (6) |
 
 Screens: `AuthScreen`, `HomeScreen` (MapLibre map + online control), `OfferSheet` (countdown ring,
 distance, ETA, fixed price, haptics + sound), `ActiveJobScreen` (map, progress, one primary action,

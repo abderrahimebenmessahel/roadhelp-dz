@@ -475,3 +475,35 @@ These belong to the owner. The register records the absence of an answer on purp
   (port 8083/8081 on the PC's IPv4) or emulator (`10.0.2.2`). Without them the app shows an honest
   "map needs local tiles" card and never contacts a public server. If wrong: the map is empty while
   every other screen works; the PWA's PMTiles path is independent.
+- **A72 — A repeat accept from the provider who already holds the job is an idempotent SUCCESS, not
+  a lost race.** The guarded UPDATE cannot match an offer that is no longer `OFFERED`, so the engine
+  now reads that offer's own status under the request lock: if it is `ACCEPTED` and the request is in
+  a `PROVIDER_HELD_STATUSES` status, the attempt returns `won: true, idempotent: true` without a
+  second transition. A different provider's attempt is still the 409 — the invariant "two providers
+  never accept one job" is unchanged and the integration suite asserts one ACCEPTED offer and one
+  history row. The client also resolves a 409 by reading the request: that route is holder-only, so a
+  readable held request is the same job, while a refused read is a real loss. _If wrong_: a
+  double-tapping provider could be told they lost a job they hold — the phone bug this change exists
+  for — and the integration test names it.
+- **A73 — A failure is a named category, never silence.** `api/failure.ts` classifies network (no
+  HTTP status), expired/refused (409 problem codes), unauthorized (401), server (5xx) and unknown;
+  the screen renders the matching Arabic/French sentence and the caller logs `{kind, code, status}`.
+  The accept sheet keeps the offer on a network failure (retryable) and removes it only when the
+  server says the offer is gone. _If wrong_: the wording is a catalog edit, not a flow change.
+- **A74 — The app records the last 30 API calls in development only.** The recorder wraps the
+  `fetchImpl` passed to the API client, so every authenticated call is covered; it stores method,
+  path (query stripped), status, RFC 7807 code and duration — never a header, token, body or phone
+  number. The screen lives in Account and exists only when `__DEV__` is true. _If wrong_: a
+  production build would show a diagnostics row and collect records; the guard is `__DEV__` in both
+  the recorder and the Account row.
+- **A75 — One formatter for money, distance and ETA, with locale units.** Arabic: `2 184 دج`,
+  `3,1 كم`, `4 د`; French: `2 184 DA`, `3,1 km`, `4 min`. Latin digits, comma decimals, a plain space
+  between thousands and a non-breaking space before the unit; prices are whole dinars (a frozen
+  snapshot in centimes, rounded for display). `Intl.NumberFormat("fr-DZ")` produced `2.184,3` and is
+  gone. _If wrong_: the checklist is in `api/format.test.ts`, and every screen uses the same module.
+- **A76 — Windows firewall is checked per port, and the Android toolchain installer is opt-in.**
+  `pnpm device:prepare` reads the machine's enabled inbound allow rules and reports 4000 (API), 8082
+  (Metro), 8083 (tiles) and 8081 (glyphs), then prints ONE elevated `New-NetFirewallRule` for the
+  missing ones — the tile port can no longer fail silently. `scripts/device/install-android-tools.ps1`
+  prints each package and its approximate size (about 2 GB) and does nothing without `-Confirm`; it
+  was dry-run here and not executed.
