@@ -42,10 +42,49 @@ Read the two distance columns:
 | 10,796 m — **approach** to the customer | 2,501 m — **customer trip**      |
 
 2 501 m and 2 902 m both bill **3 km** (`ceil(distance / 1000)`, `docs/DATA-MODEL.md`, tariff engine in
-`packages/shared`). Same billable km, same base fare, same vehicle class ⇒ same frozen total. The
-absolute total in this seed is 262 116 minor (2 621,16 DA); the screenshot's 2 184 DA came from the
-tariff/vehicle combination active when it was taken. The equality being audited — same total for a
-3.1 km approach and a 10.8 km approach — is reproduced exactly.
+`packages/shared`). Same billable km, same base fare, same vehicle class ⇒ same frozen total.
+
+### 1.1 The exact 2 184 DA is reproducible
+
+The active tariff is version 22: `base_fare_minor = 120000`, `per_km_minor = 450`; `POIDS_LOURD` has a
+`18000` bp multiplier and the night surcharge is `2000` bp (`22:00–06:00 Africa/Algiers`). Both audited
+jobs are `POIDS_LOURD` (their frozen totals are exactly the tow-truck arithmetic):
+
+```sql
+SELECT 120000 + 3*450 AS base_plus_km,
+       ((120000 + 3*450) * 1.8)::int AS poids_lourd,
+       (((120000 + 3*450) * 1.8) * 1.2)::int AS night_surcharge;
+```
+
+```
+ base_plus_km | poids_lourd | night_surcharge
+--------------+-------------+-----------------
+       121350 |      218430 |          262116
+```
+
+`218430` minor is **2 184,30 DA — the number on the owner's screenshot**. The two rows in this seed
+read `262116` because both completed at **02:54 local**, inside the night window; the extra 20 % is a
+time-of-day surcharge, not a distance effect. The timestamps:
+
+```sql
+SELECT request_id, to_status, created_at AT TIME ZONE 'Africa/Algiers' AS local_time
+  FROM request_status_history
+ WHERE request_id IN ('e9943a91-52bb-4705-a8c6-0c4088f4a06c',
+                      '548cad89-2993-4f70-8c08-311daad3b47d')
+   AND to_status = 'DONE';
+```
+
+```
+              request_id              | to_status |         local_time
+--------------------------------------+-----------+----------------------------
+ 548cad89-2993-4f70-8c08-311daad3b47d | DONE      | 2026-12-11 02:54:09.65957
+ e9943a91-52bb-4705-a8c6-0c4088f4a06c | DONE      | 2026-12-11 02:55:09.461146
+(2 rows)
+```
+
+So the audit reproduces BOTH numbers exactly: 2 184 DA for these two trips by day (as the screenshot
+showed), 2 621 DA for the same two trips at night. The distance was never ignored, and the fact that
+the two offers show the same total is the `ceil` rule, not a broken tariff.
 
 ## 2. Where the wrong impression came from
 
