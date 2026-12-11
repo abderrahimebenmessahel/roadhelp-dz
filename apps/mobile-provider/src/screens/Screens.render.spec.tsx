@@ -14,7 +14,7 @@
  */
 
 import * as mockReact from "react";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { Dimensions, Linking } from "react-native";
 
 import { AccountScreen } from "./AccountScreen";
@@ -22,6 +22,7 @@ import { ActiveJobScreen } from "./ActiveJobScreen";
 import { MoneyScreen } from "./MoneyScreen";
 import { apiRequest } from "../api/session";
 import { translatorFor } from "../i18n/messages";
+import { apiFailure } from "../test/apiFailure";
 
 jest.mock("../api/session", () => ({ apiRequest: jest.fn() }));
 jest.mock("expo-document-picker", () => ({
@@ -210,6 +211,7 @@ describe("the active job screen", () => {
         providerClass="TOW_TRUCK"
         requestId="req-1"
         pickup={{ lat: 36.19, lng: 5.41 }}
+        provider={null}
         onStatusChange={() => undefined}
         onFinished={() => undefined}
       />,
@@ -225,6 +227,69 @@ describe("the active job screen", () => {
 
     openURL.mockRestore();
     openSpy.mockRestore();
+  });
+});
+
+describe("calling the customer", () => {
+  it("reads the holder-only number and opens the dialer", async () => {
+    mockApiRequest.mockImplementation((call: (api: unknown) => unknown) =>
+      Promise.resolve(
+        call({
+          readRequest: () => Promise.resolve(JOB),
+          readJobCustomerContact: () => Promise.resolve({ phone: "+213555000001" }),
+        }),
+      ),
+    );
+    const openURL = jest.spyOn(Linking, "openURL").mockResolvedValue(true);
+
+    render(
+      <ActiveJobScreen
+        t={t}
+        locale="ar"
+        providerClass="TOW_TRUCK"
+        requestId="req-1"
+        pickup={{ lat: 36.19, lng: 5.41 }}
+        provider={null}
+        onStatusChange={() => undefined}
+        onFinished={() => undefined}
+      />,
+    );
+
+    fireEvent.press(await screen.findByTestId("job-call"));
+
+    await waitFor(() => expect(openURL).toHaveBeenCalledWith("tel:+213555000001"));
+    openURL.mockRestore();
+  });
+
+  it("shows a visible message when the number cannot be read", async () => {
+    mockApiRequest.mockImplementation((call: (api: unknown) => unknown) =>
+      Promise.resolve(
+        call({
+          readRequest: () => Promise.resolve(JOB),
+          readJobCustomerContact: () => Promise.reject(apiFailure(403, "forbidden")),
+        }),
+      ),
+    );
+    const openURL = jest.spyOn(Linking, "openURL").mockResolvedValue(true);
+
+    render(
+      <ActiveJobScreen
+        t={t}
+        locale="ar"
+        providerClass="TOW_TRUCK"
+        requestId="req-1"
+        pickup={{ lat: 36.19, lng: 5.41 }}
+        provider={null}
+        onStatusChange={() => undefined}
+        onFinished={() => undefined}
+      />,
+    );
+
+    fireEvent.press(await screen.findByTestId("job-call"));
+
+    expect(await screen.findByTestId("job-call-failed")).toBeTruthy();
+    expect(openURL).not.toHaveBeenCalled();
+    openURL.mockRestore();
   });
 });
 
@@ -250,6 +315,7 @@ describe("advancing the job", () => {
         providerClass="TOW_TRUCK"
         requestId="req-1"
         pickup={{ lat: 36.19, lng: 5.41 }}
+        provider={null}
         onStatusChange={() => undefined}
         onFinished={() => undefined}
       />,

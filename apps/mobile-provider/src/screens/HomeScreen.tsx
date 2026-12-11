@@ -16,11 +16,13 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useNetInfo } from "@react-native-community/netinfo";
 import { Ionicons } from "@expo/vector-icons";
 import type { Locale } from "@roadhelp/shared";
-import type { ProviderOffer } from "@roadhelp/api-client";
+import type { AcceptedOffer, GeoPoint, ProviderOffer } from "@roadhelp/api-client";
 import { apiRequest } from "../api/session";
-import { firstAnswerable, isLostRace } from "../api/offers";
+import { acceptOfferIdempotently } from "../api/acceptance";
+import { failureLog, type FailureKind } from "../api/failure";
+import { firstAnswerable } from "../api/offers";
 import { alertNewOffer, loadOfferSound } from "../api/feedback";
-import { MapCanvas } from "../map/MapCanvas";
+import { DEFAULT_MAP_CENTER, MapCanvas } from "../map/MapCanvas";
 import { OfferSheet } from "./OfferSheet";
 import type { Translator } from "../i18n/messages";
 import { align } from "../components/Screen";
@@ -37,7 +39,9 @@ export interface HomeScreenProps {
   readonly availabilityBusy: boolean;
   readonly availabilityFailed: boolean;
   readonly onToggleAvailability: (next: boolean) => void;
-  readonly onAccepted: (offer: ProviderOffer) => void;
+  readonly onAccepted: (offer: ProviderOffer, accepted: AcceptedOffer) => void;
+  /** The provider's last accepted position, so the map frames the driver and the pickup together. */
+  readonly provider: GeoPoint | null;
 }
 
 export function HomeScreen({
@@ -49,12 +53,14 @@ export function HomeScreen({
   availabilityFailed,
   onToggleAvailability,
   onAccepted,
+  provider,
 }: HomeScreenProps): ReactElement {
   const [offers, setOffers] = useState<readonly ProviderOffer[]>([]);
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [lost, setLost] = useState(false);
-  const [failed, setFailed] = useState(false);
+  /** The last failure, named. A failed accept never silently closes the sheet. */
+  const [failure, setFailure] = useState<FailureKind | null>(null);
   const net = useNetInfo();
   const lastAlerted = useRef<string | null>(null);
 
@@ -107,31 +113,38 @@ export function HomeScreen({
 
   async function accept(offer: ProviderOffer): Promise<void> {
     setBusy(true);
-    setFailed(false);
-    try {
-      await apiRequest((api) => api.acceptOffer(offer.offerId));
-      onAccepted(offer);
-    } catch (cause) {
-      if (isLostRace(cause)) {
+    setFailure(null);
+    // The accept answer is the job: navigate with it immediately instead of waiting for a refresh.
+    const result = await acceptOfferIdempotently(offer, {
+      accept: (offerId, key) => apiRequest((api) => api.acceptOffer(offerId, key)),
+      readRequest: (requestId) => apiRequest((api) => api.readRequest(requestId)),
+    });
+    if (result.ok) {
+      setOffers((previous) => previous.filter((entry) => entry.offerId !== offer.offerId));
+      onAccepted(offer, result.accepted);
+    } else {
+      // NEVER swallowed: the category is logged for the diagnostics screen and shown on the sheet.
+      console.warn("[offer] accept failed", { kind: result.kind, code: result.code });
+      setFailure(result.kind);
+      if (result.kind === "expired") {
         setOffers((previous) => previous.filter((entry) => entry.offerId !== offer.offerId));
         setLost(true);
-      } else {
-        setFailed(true);
       }
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   }
 
   async function decline(offer: ProviderOffer): Promise<void> {
     setBusy(true);
-    setFailed(false);
+    setFailure(null);
     try {
       await apiRequest((api) => api.declineOffer(offer.offerId, { reason: "OTHER" }));
       setOffers((previous) => previous.filter((entry) => entry.offerId !== offer.offerId));
     } catch (cause) {
-      if (isLostRace(cause)) setLost(true);
-      else setFailed(true);
+      const log = failureLog(cause);
+      console.warn("[offer] decline failed", { kind: log.kind, code: log.code });
+      if (log.kind === "expired") setLost(true);
+      else setFailure(log.kind);
     } finally {
       setBusy(false);
     }
@@ -140,8 +153,16 @@ export function HomeScreen({
   return (
     <View style={styles.screen}>
       <MapCanvas
+        center={provider ?? DEFAULT_MAP_CENTER}
         pickup={current?.offer.pickup ?? null}
         connector={current?.offer.pickup ?? null}
+        fit={
+          current === null
+            ? null
+            : provider === null
+              ? [current.offer.pickup]
+              : [provider, current.offer.pickup]
+        }
         unavailableLabel={t("map.unavailable")}
       />
 
@@ -167,9 +188,6 @@ export function HomeScreen({
 
       <View style={styles.overlayBottom} pointerEvents="box-none">
         <View style={styles.dutyCard}>
-          <Text style={styles.dutyTitle} accessibilityRole="header">
-            {online ? t("home.onDutyTitle") : t("home.offDutyTitle")}
-          </Text>
           <Text style={styles.dutyHint}>{t("home.dutyHint")}</Text>
           <Pressable
             accessibilityRole="switch"
@@ -191,7 +209,7 @@ export function HomeScreen({
                 color="#ffffff"
               />
               <Text style={styles.dutyLabel}>
-                {online ? t("status.online") : t("status.offline")}
+                {online ? t("home.disconnect") : t("home.connect")}
               </Text>
             </View>
             <View style={styles.switch} accessibilityElementsHidden>
@@ -213,7 +231,7 @@ export function HomeScreen({
           t={t}
           locale={locale}
           busy={busy}
-          failed={failed}
+          failure={failure}
           onAccept={(offer) => void accept(offer)}
           onDecline={(offer) => void decline(offer)}
         />
@@ -248,7 +266,6 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 10,
   },
-  dutyTitle: { fontSize: 17, fontWeight: "800", color: "#14201c", textAlign: align() },
   dutyHint: { fontSize: 12, color: "#5b6863", lineHeight: 18, textAlign: align() },
   dutyButton: {
     minHeight: 64,

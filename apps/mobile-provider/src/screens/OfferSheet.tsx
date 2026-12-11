@@ -15,6 +15,7 @@ import { StyleSheet, Text, View } from "react-native";
 import type { Locale } from "@roadhelp/shared";
 import type { ProviderOffer } from "@roadhelp/api-client";
 import { countdownLabel, type OpenOffer } from "../api/offers";
+import { failureMessageKey, type FailureKind } from "../api/failure";
 import { formatDistance, formatEta } from "../api/format";
 import { formatMinorUnits } from "../api/history";
 import { CountdownRing } from "../components/CountdownRing";
@@ -26,7 +27,8 @@ export interface OfferSheetProps {
   readonly t: Translator;
   readonly locale: Locale;
   readonly busy: boolean;
-  readonly failed: boolean;
+  /** The named failure, so the sheet says network vs expired vs refused, not a generic silence. */
+  readonly failure: FailureKind | null;
   readonly onAccept: (offer: ProviderOffer) => void;
   readonly onDecline: (offer: ProviderOffer) => void;
   /** The window the ring starts full at. The API's own offers expire in 20 s. */
@@ -38,7 +40,7 @@ export function OfferSheet({
   t,
   locale,
   busy,
-  failed,
+  failure,
   onAccept,
   onDecline,
   windowMs = 20_000,
@@ -92,11 +94,11 @@ export function OfferSheet({
         {t("offers.expiresIn")} {countdownLabel(offer.remainingMs)}
       </Text>
 
-      {failed ? (
+      {failure === null ? null : (
         <Text style={styles.failure} accessibilityLiveRegion="polite" testID="offer-failed">
-          {t("common.offline")}
+          {t(failureMessageKey(failure))}
         </Text>
-      ) : null}
+      )}
 
       <View style={styles.actions}>
         <Text
@@ -109,7 +111,7 @@ export function OfferSheet({
           }}
           style={[styles.accept, busy || offer.expired ? styles.disabled : undefined]}
         >
-          {t("offers.accept")}
+          {busy ? t("offers.accepting") : t("offers.accept")}
         </Text>
         <Text
           accessibilityRole="button"

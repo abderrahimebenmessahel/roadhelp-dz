@@ -25,11 +25,12 @@ import { apiRequest } from "../api/session";
 import { isHeld, nextStatus, shouldOfferNavigation } from "../api/job";
 import { coordinateLabel, openNavigation } from "../api/navigation";
 import { callCustomer } from "../api/contact";
-import { MapCanvas } from "../map/MapCanvas";
+import { DEFAULT_MAP_CENTER, MapCanvas } from "../map/MapCanvas";
 import { FactRow, EmptyState, Screen, align } from "../components/Screen";
 import type { Translator } from "../i18n/messages";
 import type { Locale } from "@roadhelp/shared";
 import { formatMinorUnits } from "../api/history";
+import { failureLog, failureMessageKey, type FailureKind } from "../api/failure";
 
 export interface ActiveJobScreenProps {
   readonly t: Translator;
@@ -40,6 +41,8 @@ export interface ActiveJobScreenProps {
   readonly requestId: string | null;
   /** The pickup, from the offer that was accepted. Null until one arrives. */
   readonly pickup: GeoPoint | null;
+  /** The provider's last accepted position, so the map can frame driver and pickup together. */
+  readonly provider: GeoPoint | null;
   /** Reports the request's own status, so the app stops fine-tracking once the job is done. */
   readonly onStatusChange: (status: RequestStatus) => void;
   /** Called once the job is no longer held (DONE or released), so the app returns to the map. */
@@ -61,6 +64,7 @@ export function ActiveJobScreen({
   providerClass,
   requestId,
   pickup,
+  provider,
   onStatusChange,
   onFinished,
 }: ActiveJobScreenProps): ReactElement {
@@ -68,21 +72,26 @@ export function ActiveJobScreen({
   useKeepAwake();
 
   const [request, setRequest] = useState<RequestDetail | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<FailureKind | null>(null);
   const [busy, setBusy] = useState(false);
   const [navigationFailed, setNavigationFailed] = useState(false);
   const [callFailed, setCallFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = async (id: string): Promise<void> => {
-    setFailed(false);
     try {
       const detail = await apiRequest((api) => api.readRequest(id));
-      setRequest(detail);
       onStatusChange(detail.status);
-      if (!isHeld(detail.status)) onFinished();
-    } catch {
-      setFailed(true);
+      if (!isHeld(detail.status)) {
+        // A job that ended while the phone was away belongs on the map, not on a dead job screen.
+        onFinished();
+        return;
+      }
+      setRequest(detail);
+    } catch (cause) {
+      const log = failureLog(cause);
+      console.warn("[job] load failed", { kind: log.kind, code: log.code });
+      setFailure(log.kind);
     }
   };
 
@@ -107,7 +116,7 @@ export function ActiveJobScreen({
   if (requestId === null || request === null) {
     return (
       <Screen title={t("job.title")} onRefresh={refresh} refreshing={refreshing}>
-        <EmptyState body={failed ? t("common.offline") : t("job.none")} t={t} />
+        <EmptyState body={failure === null ? t("job.none") : t(failureMessageKey(failure))} t={t} />
       </Screen>
     );
   }
@@ -120,15 +129,20 @@ export function ActiveJobScreen({
   async function advance(): Promise<void> {
     if (next === null) return;
     setBusy(true);
-    setFailed(false);
+    setFailure(null);
     try {
       await apiRequest((api) => api.updateProviderJobStatus(heldId, { status: next }));
       const detail = await apiRequest((api) => api.readRequest(heldId));
-      setRequest(detail);
       onStatusChange(detail.status);
-      if (!isHeld(detail.status)) onFinished();
-    } catch {
-      setFailed(true);
+      if (!isHeld(detail.status)) {
+        onFinished();
+        return;
+      }
+      setRequest(detail);
+    } catch (cause) {
+      const log = failureLog(cause);
+      console.warn("[job] status update failed", { kind: log.kind, code: log.code });
+      setFailure(log.kind);
     } finally {
       setBusy(false);
     }
@@ -136,12 +150,14 @@ export function ActiveJobScreen({
 
   async function release(): Promise<void> {
     setBusy(true);
-    setFailed(false);
+    setFailure(null);
     try {
       await apiRequest((api) => api.updateProviderJobStatus(heldId, { status: "CANCELLED" }));
       onFinished();
-    } catch {
-      setFailed(true);
+    } catch (cause) {
+      const log = failureLog(cause);
+      console.warn("[job] release failed", { kind: log.kind, code: log.code });
+      setFailure(log.kind);
     } finally {
       setBusy(false);
     }
@@ -163,8 +179,10 @@ export function ActiveJobScreen({
   return (
     <View style={styles.screen}>
       <MapCanvas
+        center={provider ?? DEFAULT_MAP_CENTER}
         pickup={pickup}
         connector={pickup}
+        fit={pickup === null ? null : provider === null ? [pickup] : [provider, pickup]}
         unavailableLabel={t("map.unavailable")}
         testID="job-map"
       />
@@ -269,11 +287,12 @@ export function ActiveJobScreen({
               {t("job.callUnavailable")}
             </Text>
           ) : null}
-          {failed ? (
-            <Text style={styles.failure} accessibilityLiveRegion="polite">
-              {t("common.offline")}
+          {failure === null ? null : (
+            <Text style={styles.failure} accessibilityLiveRegion="polite" testID="job-failure">
+              {t(failureMessageKey(failure))}
             </Text>
-          ) : null}
+          )}
+          <Text style={styles.note}>{t("job.connectorNote")}</Text>
           <Text style={styles.note}>{t("job.locationHint")}</Text>
         </View>
       </View>

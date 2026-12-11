@@ -28,7 +28,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-cont
 import { Ionicons } from "@expo/vector-icons";
 import type { Locale, ProviderClass, RequestStatus } from "@roadhelp/shared";
 import { DEFAULT_LOCALE } from "./i18n/messages";
-import type { ProviderOffer } from "@roadhelp/api-client";
+import type { AcceptedOffer, ProviderOffer } from "@roadhelp/api-client";
 
 import { applyDirection } from "./components/Screen";
 import { translatorFor } from "./i18n/messages";
@@ -49,8 +49,10 @@ import { HomeScreen } from "./screens/HomeScreen";
 import { ActiveJobScreen } from "./screens/ActiveJobScreen";
 import { MoneyScreen } from "./screens/MoneyScreen";
 import { AccountScreen } from "./screens/AccountScreen";
+import { DevDiagnosticsScreen } from "./screens/DevDiagnosticsScreen";
 import { WaitingPointsScreen } from "./screens/WaitingPointsScreen";
-import { TABS, type Tab } from "./tabs";
+import type { Tab } from "./tabs";
+import { TabBar } from "./components/TabBar";
 
 /** The root, with the provider that makes `useSafeAreaInsets` real. */
 export function App(): ReactElement {
@@ -83,6 +85,8 @@ function AppShell(): ReactElement {
   const [waiting, setWaiting] = useState(false);
   /** A navigation hand-off from the waiting-points list that could not open anything. */
   const [navigationFailed, setNavigationFailed] = useState(false);
+  /** The development diagnostics sub-screen (last calls + connection check). */
+  const [diagnostics, setDiagnostics] = useState(false);
 
   useEffect(() => {
     applyDirection(locale);
@@ -161,7 +165,11 @@ function AppShell(): ReactElement {
     setNavigationFailed(outcome === "failed");
   }
 
-  const inJob = held !== null && heldStatus !== null && isHeld(heldStatus);
+  // The JOB SCREEN IS DRIVEN BY `held`, not by a status that has not loaded yet. After accept the
+  // server's answer sets `heldStatus` in the same batch, but a slow read must never leave the
+  // provider staring at the offer sheet for a job they already own.
+  const inJob = held !== null;
+  const providerPosition = tracking.last === null ? null : tracking.last.stored;
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
@@ -197,6 +205,7 @@ function AppShell(): ReactElement {
               providerClass={providerClass}
               requestId={held.requestId}
               pickup={held.pickup}
+              provider={providerPosition}
               onStatusChange={setHeldStatus}
               onFinished={finishJob}
             />
@@ -209,9 +218,12 @@ function AppShell(): ReactElement {
               availabilityBusy={availabilityBusy}
               availabilityFailed={availabilityFailed}
               onToggleAvailability={(next) => void toggleAvailability(next)}
-              onAccepted={(offer: ProviderOffer) => {
-                setHeld(offer);
-                setHeldStatus(null);
+              provider={providerPosition}
+              onAccepted={(offer: ProviderOffer, accepted: AcceptedOffer) => {
+                // The accept ANSWER is the job: its status opens the job screen in the same render,
+                // and its pickup is the server's own (never a value the app recomputed).
+                setHeld({ ...offer, pickup: accepted.pickup ?? offer.pickup });
+                setHeldStatus(accepted.status);
                 setTab("home");
               }}
             />
@@ -221,7 +233,9 @@ function AppShell(): ReactElement {
         {tab === "earnings" ? <MoneyScreen t={t} locale={locale} /> : null}
 
         {tab === "account" ? (
-          waiting ? (
+          diagnostics ? (
+            <DevDiagnosticsScreen t={t} onBack={() => setDiagnostics(false)} />
+          ) : waiting ? (
             <WaitingPointsScreen
               t={t}
               onBack={() => setWaiting(false)}
@@ -234,49 +248,25 @@ function AppShell(): ReactElement {
               t={t}
               locale={locale}
               onOpenWaiting={() => setWaiting(true)}
+              onOpenDiagnostics={() => setDiagnostics(true)}
               onSignOut={() => void leave()}
             />
           )
         ) : null}
       </View>
 
-      <View style={[styles.tabs, { paddingBottom: Math.max(insets.bottom, 6) }]}>
-        {TABS.map((entry) => (
-          <Text
-            key={entry}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: tab === entry }}
-            accessibilityLabel={t(`tab.${entry}`)}
-            onPress={() => {
-              setTab(entry);
-              if (entry !== "account") setWaiting(false);
-            }}
-            testID={`tab-${entry}`}
-            style={[styles.tab, tab === entry ? styles.tabActive : undefined]}
-          >
-            <Ionicons
-              name={
-                entry === "home"
-                  ? tab === entry
-                    ? "home"
-                    : "home-outline"
-                  : entry === "earnings"
-                    ? tab === entry
-                      ? "wallet"
-                      : "wallet-outline"
-                    : tab === entry
-                      ? "person"
-                      : "person-outline"
-              }
-              size={22}
-              color={tab === entry ? "#075e4e" : "#5b6863"}
-            />
-            <Text style={[styles.tabLabel, tab === entry ? styles.tabLabelActive : undefined]}>
-              {t(`tab.${entry}`)}
-            </Text>
-          </Text>
-        ))}
-      </View>
+      <TabBar
+        t={t}
+        active={tab}
+        bottomInset={insets.bottom}
+        onSelect={(entry) => {
+          setTab(entry);
+          if (entry !== "account") {
+            setWaiting(false);
+            setDiagnostics(false);
+          }
+        }}
+      />
     </View>
   );
 }
@@ -296,9 +286,10 @@ const styles = StyleSheet.create({
   pill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    justifyContent: "center",
     minHeight: 30,
-    paddingHorizontal: 10,
+    minWidth: 38,
+    paddingHorizontal: 12,
     borderRadius: 999,
   },
   pillOn: { backgroundColor: "rgba(255,255,255,0.16)" },
@@ -309,22 +300,4 @@ const styles = StyleSheet.create({
   pillText: { fontSize: 12, fontWeight: "700", color: "#ffffff" },
   warning: { padding: 10, backgroundColor: "#fff3dc", color: "#8a5200", textAlign: "center" },
   body: { flex: 1 },
-  tabs: {
-    flexDirection: "row",
-    backgroundColor: "#ffffff",
-    borderTopWidth: 1,
-    borderTopColor: "#dcd8ce",
-    paddingTop: 6,
-  },
-  tab: {
-    flex: 1,
-    minHeight: 54,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 2,
-    borderRadius: 12,
-  },
-  tabActive: { backgroundColor: "#e3f2ee" },
-  tabLabel: { fontSize: 11, fontWeight: "700", color: "#5b6863" },
-  tabLabelActive: { color: "#075e4e" },
 });
