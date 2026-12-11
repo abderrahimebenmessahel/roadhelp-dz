@@ -244,6 +244,74 @@ function Invoke-Psql([string]$Sql) {
     return ,$result
 }
 
+# ---------------------------------------------------------------------------------------------------
+# Windows Firewall: which of the ports this app needs are already allowed, and by which rule.
+#
+# The tile port was the failure nobody saw: the API worked, the map stayed empty, and `prepare` had
+# only ever talked about ports 4000 and 8082. Every port is checked now — API, Metro, tiles, glyphs —
+# and the exact elevated command lists all the missing ones in one line.
+# ---------------------------------------------------------------------------------------------------
+
+function Get-AllowedInboundPorts {
+    param([Parameter(Mandatory = $true)][int[]]$Ports)
+
+    $allowed = @{}
+    $rules = Get-NetFirewallRule -Direction Inbound -Action Allow -Enabled True -ErrorAction SilentlyContinue |
+        Where-Object { $_.Profile -match "Any|Private" }
+    foreach ($rule in $rules) {
+        $filters = Get-NetFirewallPortFilter -AssociatedNetFirewallRule $rule -ErrorAction SilentlyContinue
+        foreach ($filter in $filters) {
+            if ($filter.Protocol -ne "TCP" -and $filter.Protocol -ne "6" -and $filter.Protocol -ne "Any") { continue }
+            foreach ($entry in @($filter.LocalPort)) {
+                foreach ($port in $Ports) {
+                    if ($allowed.ContainsKey($port)) { continue }
+                    if ($entry -eq "Any") {
+                        $allowed[$port] = [string]$rule.DisplayName
+                        continue
+                    }
+                    foreach ($part in ([string]$entry -split ",")) {
+                        if ($part -match "^\s*(\d+)\s*-\s*(\d+)\s*$") {
+                            if ($port -ge [int]$Matches[1] -and $port -le [int]$Matches[2]) {
+                                $allowed[$port] = [string]$rule.DisplayName
+                            }
+                        } elseif ($part.Trim() -eq [string]$port) {
+                            $allowed[$port] = [string]$rule.DisplayName
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return $allowed
+}
+
+function Write-FirewallReport {
+    param([Parameter(Mandatory = $true)][int[]]$Ports)
+
+    $allowed = Get-AllowedInboundPorts -Ports $Ports
+    $missing = @()
+    Write-Host ""
+    Write-Host "Windows Firewall, inbound TCP (Private profile):"
+    foreach ($port in $Ports) {
+        if ($allowed.ContainsKey($port)) {
+            Write-Host "  $port allowed by '$($allowed[$port])'"
+        } else {
+            Write-Host "  $port MISSING" -ForegroundColor Yellow
+            $missing += $port
+        }
+    }
+    if ($missing.Count -gt 0) {
+        Write-Host ""
+        Write-Host "Run this in an ELEVATED PowerShell (Run as administrator), copy-paste as one line:"
+        Write-Host ""
+        Write-Host "  New-NetFirewallRule -DisplayName `"$script:FirewallRuleName`" -Direction Inbound -Protocol TCP -LocalPort $($missing -join ',') -Action Allow -Profile Private"
+        Write-Host ""
+        Write-Host "The scripts never elevate themselves and never change firewall rules silently."
+    } else {
+        Write-Host "All four ports are already open to the private network."
+    }
+}
+
 function Test-FirewallRule {
     $rule = Get-NetFirewallRule -DisplayName $script:FirewallRuleName -ErrorAction SilentlyContinue
     return ($null -ne $rule)

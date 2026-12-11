@@ -140,11 +140,9 @@ if ($Emulator) {
     exit 0
 }
 
-if (-not (Test-FirewallRule)) {
-    Write-FirewallInstructions
-} else {
-    Write-Host "Firewall rule already present: $script:FirewallRuleName"
-}
+# Every port this app needs from the phone: API, Metro, the Z/X/Y tiles and the glyph ranges.
+Write-FirewallReport -Ports @(4000, 8082, 8083, 8081)
+
 
 Write-Host ""
 Write-Host "Phone checklist before scanning:"
