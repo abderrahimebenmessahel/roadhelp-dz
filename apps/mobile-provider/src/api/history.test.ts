@@ -42,8 +42,8 @@ describe("what the server already computed", () => {
   it("formats a minor-unit amount in the locale, with the currency the API sent", () => {
     // The currency comes with the amount: a total across two currencies would be a number nobody can
     // act on, so the app shows what the API grouped rather than inventing an exchange rate.
-    expect(formatMinorUnits(4500, "DZD", "fr")).toContain("DZD");
-    expect(formatMinorUnits(4500, "DZD", "ar")).toContain("DZD");
+    expect(formatMinorUnits(4500, "DZD", "fr")).toBe("45 DA");
+    expect(formatMinorUnits(4500, "DZD", "ar")).toBe("45 دج");
   });
 
   it("calls an empty month an empty history, not a zero", () => {

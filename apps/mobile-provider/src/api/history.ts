@@ -13,6 +13,7 @@
  */
 
 import type { ProviderEarnings, StagingSuggestions } from "@roadhelp/api-client";
+import { formatMoney } from "./format";
 
 /**
  * The month a provider is looking at, as `YYYY-MM`.
@@ -47,10 +48,8 @@ export function isLaterMonth(month: string, than: string): boolean {
  * month that carried two currencies would show both rather than a total that quietly added them.
  */
 export function formatMinorUnits(amountMinor: number, currency: string, locale: string): string {
-  const value = new Intl.NumberFormat(locale === "ar" ? "ar-DZ" : "fr-DZ").format(
-    amountMinor / 100,
-  );
-  return `${value} ${currency}`;
+  // One formatter for the whole app: "2 184 دج" / "2 184 DA", never "2.184,3 DZD".
+  return formatMoney(amountMinor, currency, locale === "ar" ? "ar" : "fr");
 }
 
 /** True when the month's history is empty, and the screen should say so rather than show a zero. */

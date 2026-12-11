@@ -1,54 +1,73 @@
 /**
- * Distances and durations, formatted the way a provider reads them on a roadside.
+ * The one place a number becomes words, for both languages.
  *
- * WHY THIS IS NOT `metres / 1000` IN THE SCREEN: the offer card used to print `Math.round(m / 100) / 10`
- * and hard-coded a " km" suffix, so a pickup 400 m away read "0 km" and a 3 km job read "3 km" — a
- * number that is wrong at the only scale where the decision is made. The rule here is the one the
- * card needs:
+ * THE RULES (from the owner's real phone):
  *
- *   - below 1 km, METRES ("450 m"), because "0.4 km" is not how anyone judges a walk;
- *   - from 1 km up, KM with exactly one decimal ("3.0 km", "12.5 km").
+ *   Arabic   "4 د"     "3,1 كم"     "2 184 دج"
+ *   French   "4 min"   "3,1 km"     "2 184 DA"
  *
- * Numbers are locale-formatted (AGENTS.md §8): Algerian Arabic and French both use the comma as the
- * decimal separator, and `Intl` is the authority rather than a hand-written string. The units stay
- * Latin ("m", "km", "min") because that is what the road signs and every maps app use.
+ * Which is: Latin digits (Algeria uses them), a COMMA decimal separator, a plain SPACE between
+ * thousands, the unit after the number with a non-breaking space, and the currency as the local
+ * abbreviation. What it replaces:
+ *
+ *  - `Intl.NumberFormat("fr-DZ")` produced "2.184,3" — dot grouping and a decimal in a price whose
+ *    minor unit nobody uses;
+ *  - the old distance formatter printed "0 km" for 450 m;
+ *  - distances and durations were Latin-only, so an Arabic screen said "3,1 km" and "7 min".
+ *
+ * Grouping is done by hand rather than by `Intl` because the two locales disagree about separators
+ * and this app wants ONE look on both. Prices are whole dinars: `totalMinor` is a frozen snapshot in
+ * centimes, and centimes are not a thing anyone hands over at a roadside.
  */
 
 import type { Locale } from "@roadhelp/shared";
 
-/** The `Intl` locale for the app's two languages. Both use Latin digits in Algeria. */
-function intlLocale(locale: Locale): string {
-  return locale === "ar" ? "ar-DZ" : "fr-DZ";
+/** U+00A0 keeps "2 184" from wrapping between the digits and the unit. */
+const NBSP = "\u00A0";
+
+/** Group an integer with plain spaces: 2184 → "2 184". */
+function group(integer: number): string {
+  return String(Math.abs(Math.trunc(integer))).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+}
+
+/** One decimal, comma separator, integer part grouped: 3040 → "3,0". */
+function decimalOne(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  const [integer, fraction] = rounded.toFixed(1).split(".");
+  return `${group(Number(integer))},${fraction ?? "0"}`;
+}
+
+/** The local currency label. An unknown currency keeps its ISO code rather than guessing. */
+function currencyLabel(currency: string, locale: Locale): string {
+  if (currency === "DZD") return locale === "ar" ? "دج" : "DA";
+  return currency;
+}
+
+/** A price in minor units, as a provider reads money: whole dinars, grouped, local label. */
+export function formatMoney(amountMinor: number, currency: string, locale: Locale): string {
+  const safe = Number.isFinite(amountMinor) ? amountMinor : 0;
+  const dinars = Math.round(Math.abs(safe) / 100);
+  const sign = safe < 0 ? "-" : "";
+  return `${sign}${group(dinars)}${NBSP}${currencyLabel(currency, locale)}`;
 }
 
 /**
- * A distance in metres, at the precision that matters at that scale.
+ * A distance: metres below 1 km, kilometres with one decimal above.
  *
- * A non-finite or negative input is clamped to zero rather than rendering "NaN m": the API's distance
- * is nullable, and the CALLER decides to show "unknown" for null; this function only formats a number
- * it was actually given.
+ * `null` is the caller's business (it shows "unknown"); this function only formats a number.
  */
 export function formatDistance(meters: number, locale: Locale): string {
   const safe = Number.isFinite(meters) ? Math.max(0, meters) : 0;
   const rounded = Math.round(safe);
   if (rounded < 1000) {
-    return `${new Intl.NumberFormat(intlLocale(locale), { maximumFractionDigits: 0 }).format(rounded)} m`;
+    return `${group(rounded)}${NBSP}${locale === "ar" ? "م" : "m"}`;
   }
-  return `${new Intl.NumberFormat(intlLocale(locale), {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  }).format(safe / 1000)} km`;
+  return `${decimalOne(safe / 1000)}${NBSP}${locale === "ar" ? "كم" : "km"}`;
 }
 
-/**
- * An ETA in seconds as whole minutes.
- *
- * Rounded, not floored: 89 seconds is "1 min" to a driver, and flooring would say "1 min" for 119
- * seconds too. A zero or negative value stays "0 min" — the server said zero, and inventing a minimum
- * would be a number the platform made up.
- */
+/** An ETA in seconds as whole minutes: 89 s → "1 min", 420 s → "7 min". */
 export function formatEta(seconds: number, locale: Locale): string {
   const safe = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
   const minutes = Math.round(safe / 60);
-  return `${new Intl.NumberFormat(intlLocale(locale), { maximumFractionDigits: 0 }).format(minutes)} min`;
+  return `${group(minutes)}${NBSP}${locale === "ar" ? "د" : "min"}`;
 }
