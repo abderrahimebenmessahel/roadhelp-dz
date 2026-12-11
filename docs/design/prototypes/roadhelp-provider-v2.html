@@ -1,0 +1,1889 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-zcode-design data-lang="ar">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>RoadHelp DZ — النموذج التفاعلي (v2)</title>
+    <style>
+      :root {
+        --ink: #14201c;
+        --ink2: #3d4a45;
+        --muted: #5b6863;
+        --surface: #f6f5f1;
+        --card: #fff;
+        --line: #dcd8ce;
+        --brand: #0e7c66;
+        --brand-strong: #075e4e;
+        --brand-soft: #e3f2ee;
+        --amber: #8a5200;
+        --amber-soft: #fff3dc;
+        --danger: #b3261e;
+        --danger-soft: #fdeceb;
+        --rose: #7a1d18;
+        --rose-soft: #fdeceb;
+        --shadow: 0 10px 26px rgba(11, 20, 18, 0.18);
+        --space-1: 4px;
+        --space-2: 8px;
+        --space-3: 12px;
+        --space-4: 16px;
+        --space-5: 24px;
+        --touch: 48px;
+        --radius: 16px;
+        --num: ui-monospace, "SFMono-Regular", Consolas, monospace;
+        --font: "Noto Naskh Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      body {
+        background: #e9e7df;
+        font-family: var(--font);
+        color: var(--ink);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 34px;
+        padding: 24px;
+      }
+      .stage {
+        display: flex;
+        align-items: center;
+        gap: 34px;
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+      .phone {
+        position: relative;
+        inline-size: 390px;
+        block-size: 844px;
+        background: #dde3d8;
+        border-radius: 44px;
+        overflow: hidden;
+        box-shadow: 0 28px 70px rgba(11, 20, 18, 0.3);
+        isolation: isolate;
+      }
+      .status {
+        position: absolute;
+        inset-block-start: 0;
+        inset-inline: 0;
+        height: 36px;
+        direction: ltr;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-inline: 22px;
+        font-size: 12px;
+        font-weight: 700;
+        color: #14201c;
+        z-index: 30;
+        pointer-events: none;
+      }
+      .status .sig {
+        display: flex;
+        gap: 5px;
+        align-items: center;
+      }
+      .dot {
+        inline-size: 8px;
+        block-size: 8px;
+        border-radius: 50%;
+        background: var(--brand);
+      }
+      .screen {
+        position: absolute;
+        inset: 0;
+        display: none;
+      }
+      .screen.active {
+        display: block;
+      }
+      .map {
+        position: absolute;
+        inset: 0;
+        inline-size: 100%;
+        block-size: 100%;
+      }
+      .overlay {
+        position: absolute;
+        inset-block-start: 44px;
+        inset-inline: 12px;
+        direction: ltr;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        z-index: 12;
+      }
+      .round {
+        inline-size: var(--touch);
+        block-size: var(--touch);
+        border-radius: 50%;
+        background: var(--card);
+        border: 0;
+        display: grid;
+        place-items: center;
+        box-shadow: var(--shadow);
+        position: relative;
+        cursor: pointer;
+        color: var(--ink);
+      }
+      .badge {
+        position: absolute;
+        inset-block-start: 5px;
+        inset-inline-end: 5px;
+        min-inline-size: 18px;
+        block-size: 18px;
+        border-radius: 9px;
+        background: var(--danger);
+        color: #fff;
+        font-size: 10px;
+        font-weight: 800;
+        display: grid;
+        place-items: center;
+        padding-inline: 4px;
+      }
+      .earnings {
+        min-inline-size: 132px;
+        block-size: var(--touch);
+        border-radius: 999px;
+        background: var(--ink);
+        color: #fff;
+        display: grid;
+        place-items: center;
+        box-shadow: var(--shadow);
+        line-height: 1.1;
+      }
+      .earnings b {
+        font-size: 16px;
+        font-weight: 800;
+      }
+      .earnings small {
+        font-size: 10px;
+        color: #c9c4b8;
+        font-weight: 700;
+      }
+      .notice {
+        position: absolute;
+        inset-inline: 12px;
+        border-radius: 14px;
+        padding: 10px 12px;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 12px;
+        z-index: 13;
+      }
+      .notice.warn {
+        background: var(--amber-soft);
+        border: 1px solid #f0cf97;
+        color: var(--amber);
+      }
+      .notice.spaced {
+        inset-block-start: 210px;
+      }
+      .perm {
+        position: absolute;
+        inset-block-start: 102px;
+        inset-inline: 12px;
+        background: var(--rose-soft);
+        border: 1px solid #f2b8b4;
+        border-radius: 16px;
+        padding: 14px;
+        z-index: 13;
+        display: grid;
+        gap: 6px;
+      }
+      .perm h3 {
+        margin: 0;
+        font-size: 15px;
+        color: var(--rose);
+      }
+      .perm p {
+        margin: 0;
+        font-size: 12px;
+        line-height: 18px;
+        color: #5b2a26;
+      }
+      .perm button {
+        justify-self: start;
+        min-block-size: 40px;
+        border: 0;
+        border-radius: 999px;
+        background: var(--ink);
+        color: #fff;
+        font: 800 12px var(--font);
+        padding-inline: 16px;
+        cursor: pointer;
+      }
+      .perm .x {
+        position: absolute;
+        inset-block-start: 8px;
+        inset-inline-end: 8px;
+        border: 0;
+        background: transparent;
+        color: var(--rose);
+        cursor: pointer;
+        padding: 6px;
+      }
+      .locate {
+        position: absolute;
+        left: 16px;
+        right: auto;
+        inset-block-end: calc(78px + 300px + 16px);
+        inline-size: var(--touch);
+        block-size: var(--touch);
+        border-radius: 50%;
+        background: var(--card);
+        border: 0;
+        display: grid;
+        place-items: center;
+        box-shadow: var(--shadow);
+        z-index: 11;
+        cursor: pointer;
+      }
+      .sheet {
+        position: absolute;
+        inset-inline: 0;
+        inset-block-end: 78px;
+        block-size: 300px;
+        background: var(--card);
+        border-radius: 28px 28px 0 0;
+        box-shadow: 0 -8px 30px rgba(11, 20, 18, 0.18);
+        padding: 8px 16px 34px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        z-index: 14;
+        transition: block-size 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+        overflow: hidden;
+      }
+      .sheet.expanded {
+        block-size: 540px;
+      }
+      .grab {
+        inline-size: 44px;
+        block-size: 5px;
+        border-radius: 3px;
+        background: #c9c4b8;
+        margin: 0 auto;
+      }
+      .statusrow {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        justify-content: center;
+      }
+      .statusrow b {
+        font-size: 17px;
+        font-weight: 800;
+      }
+      .hint {
+        margin: 0;
+        text-align: center;
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .orders {
+        min-block-size: 58px;
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding-inline: 12px;
+        background: none;
+        cursor: pointer;
+        font-family: var(--font);
+        text-align: start;
+        color: var(--ink);
+        inline-size: 100%;
+      }
+      .orders .txt {
+        flex: 1;
+        display: grid;
+        gap: 2px;
+      }
+      .orders b {
+        font-size: 15px;
+      }
+      .orders small {
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .orders .ico {
+        inline-size: 38px;
+        block-size: 38px;
+        border-radius: 10px;
+        background: var(--brand-soft);
+        display: grid;
+        place-items: center;
+        color: var(--brand);
+      }
+      .stats {
+        display: flex;
+        gap: 10px;
+      }
+      .stat {
+        flex: 1;
+        border-radius: 16px;
+        padding: 12px;
+        text-align: center;
+        display: grid;
+        gap: 2px;
+      }
+      .stat.green {
+        background: var(--brand-soft);
+      }
+      .stat.rose {
+        background: var(--rose-soft);
+      }
+      .stat small {
+        font-size: 11px;
+        color: var(--ink2);
+      }
+      .stat b {
+        font-size: 26px;
+        font-weight: 800;
+      }
+      .caption {
+        margin: -6px 0 0;
+        text-align: center;
+        font-size: 10px;
+        color: var(--muted);
+      }
+      .notifs {
+        display: none;
+        border-top: 1px solid #eeeae2;
+        padding-top: 10px;
+        gap: 8px;
+        overflow: auto;
+      }
+      .sheet.expanded .notifs {
+        display: grid;
+      }
+      .notifs h4 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 800;
+      }
+      .notif {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding-block: 6px;
+        font-size: 12px;
+      }
+      .notif .ico {
+        inline-size: 34px;
+        block-size: 34px;
+        border-radius: 10px;
+        background: var(--brand-soft);
+        display: grid;
+        place-items: center;
+        color: var(--brand);
+      }
+      .nav {
+        position: absolute;
+        inset-block-end: 0;
+        inset-inline: 0;
+        block-size: 78px;
+        background: var(--card);
+        border-top: 1px solid var(--line);
+        display: flex;
+        align-items: flex-start;
+        padding-block-start: 6px;
+        z-index: 20;
+      }
+      .nav button {
+        flex: 1;
+        min-block-size: 56px;
+        border: 0;
+        background: none;
+        display: grid;
+        justify-items: center;
+        align-content: center;
+        gap: 3px;
+        color: var(--muted);
+        font: 700 11px var(--font);
+        border-radius: 12px;
+        cursor: pointer;
+      }
+      .nav button.active {
+        background: var(--brand-soft);
+        color: var(--brand-strong);
+      }
+      .power {
+        flex: 0 0 78px;
+        display: grid;
+        justify-items: center;
+        gap: 2px;
+      }
+      .power .btn {
+        inline-size: 64px;
+        block-size: 64px;
+        border-radius: 50%;
+        border: 4px solid #fff;
+        display: grid;
+        place-items: center;
+        color: #fff;
+        margin-block-start: -24px;
+        box-shadow: 0 8px 18px rgba(11, 20, 18, 0.25);
+        cursor: pointer;
+        background: var(--danger);
+      }
+      .power .btn.on {
+        background: var(--brand);
+      }
+      .power small {
+        font-size: 10px;
+        font-weight: 800;
+        color: var(--danger);
+      }
+      .power .btn.on + small {
+        color: var(--brand);
+      }
+      /* offer */
+      .scrim {
+        position: absolute;
+        inset: 0;
+        background: rgba(11, 20, 18, 0.38);
+        z-index: 24;
+        display: none;
+      }
+      .scrim.show {
+        display: block;
+      }
+      .offer {
+        position: absolute;
+        inset-inline: 0;
+        inset-block-end: 78px;
+        background: var(--surface);
+        border-radius: 28px 28px 0 0;
+        padding: 10px 18px 18px;
+        display: none;
+        flex-direction: column;
+        gap: 10px;
+        z-index: 25;
+        max-block-size: 660px;
+        overflow: auto;
+        box-shadow: 0 -12px 34px rgba(11, 20, 18, 0.28);
+      }
+      .offer.show {
+        display: flex;
+      }
+      .offer .head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+      }
+      .offer h2 {
+        margin: 0;
+        font-size: 19px;
+        font-weight: 800;
+      }
+      .offer .sub {
+        margin: 0;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .ring {
+        inline-size: 62px;
+        block-size: 62px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: conic-gradient(var(--brand) 0 64%, #e4e0d6 64% 100%);
+        position: relative;
+      }
+      .ring::before {
+        content: "";
+        position: absolute;
+        inset: 7px;
+        border-radius: 50%;
+        background: var(--surface);
+      }
+      .ring b {
+        position: relative;
+        font-family: var(--num);
+        font-size: 16px;
+      }
+      .legs {
+        display: flex;
+        gap: 8px;
+      }
+      .leg {
+        flex: 1;
+        border-radius: 14px;
+        padding: 10px;
+        display: grid;
+        gap: 2px;
+      }
+      .leg.green {
+        background: var(--brand-soft);
+        border: 1px solid #b9ded4;
+      }
+      .leg.ink {
+        background: #eceae4;
+        border: 1px solid #d8d3c8;
+      }
+      .leg .lab {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        font-size: 11px;
+        color: var(--ink2);
+      }
+      .leg .val {
+        font-size: 17px;
+        font-weight: 800;
+      }
+      .leg .eta {
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .price {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      .price b {
+        font-size: 26px;
+        color: var(--brand-strong);
+      }
+      .break {
+        background: #fff;
+        border: 1px solid #e3dfd5;
+        border-radius: 12px;
+        padding: 8px 12px;
+        display: grid;
+        gap: 4px;
+        font-size: 12px;
+      }
+      .break div {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        color: var(--muted);
+      }
+      .break div b {
+        color: var(--ink);
+        font-size: 12px;
+      }
+      .break .total {
+        border-top: 1px solid #e3dfd5;
+        padding-top: 6px;
+        color: var(--ink);
+        font-weight: 800;
+      }
+      .count {
+        margin: 0;
+        text-align: center;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .accept {
+        min-block-size: 60px;
+        border: 0;
+        border-radius: 18px;
+        background: var(--brand);
+        color: #fff;
+        font: 800 18px var(--font);
+        cursor: pointer;
+      }
+      .decline {
+        min-block-size: 48px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: #fff;
+        color: var(--ink);
+        font: 700 16px var(--font);
+        cursor: pointer;
+      }
+      .fixed {
+        margin: 0;
+        text-align: center;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      /* job */
+      .jobtop {
+        position: absolute;
+        inset-block-start: 44px;
+        inset-inline: 12px;
+        display: grid;
+        gap: 8px;
+        z-index: 12;
+      }
+      .card {
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 20px;
+        padding: 14px;
+        display: grid;
+        gap: 10px;
+      }
+      .card .row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+      }
+      .card h3 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 800;
+      }
+      .chip {
+        border-radius: 999px;
+        background: var(--brand-soft);
+        color: var(--brand-strong);
+        font-size: 10px;
+        font-weight: 800;
+        padding: 3px 10px;
+      }
+      .progress {
+        display: flex;
+        gap: 4px;
+      }
+      .progress i {
+        flex: 1;
+        block-size: 6px;
+        border-radius: 3px;
+        background: #e4e0d6;
+      }
+      .progress i.done {
+        background: var(--brand);
+      }
+      .progress i.now {
+        background: var(--brand);
+        opacity: 0.55;
+      }
+      .maneuver {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        background: var(--ink);
+        color: #fff;
+        border-radius: 18px;
+        padding: 12px;
+        box-shadow: var(--shadow);
+      }
+      .maneuver .ico {
+        inline-size: 46px;
+        block-size: 46px;
+        border-radius: 14px;
+        background: var(--brand);
+        display: grid;
+        place-items: center;
+        flex: 0 0 auto;
+      }
+      .maneuver b {
+        display: block;
+        font-size: 20px;
+        font-weight: 800;
+      }
+      .maneuver span {
+        font-size: 13px;
+        color: #e8e4da;
+      }
+      .jobbottom {
+        position: absolute;
+        inset-inline: 12px;
+        inset-block-end: 88px;
+        z-index: 12;
+      }
+      .remain {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .remain span {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .remain b {
+        flex: 1;
+        font-size: 20px;
+      }
+      .remain em {
+        font-style: normal;
+        font-weight: 700;
+        color: var(--brand-strong);
+      }
+      .primary {
+        min-block-size: 60px;
+        border: 0;
+        border-radius: 18px;
+        background: var(--brand);
+        color: #fff;
+        font: 800 18px var(--font);
+        cursor: pointer;
+      }
+      .manual {
+        display: grid;
+        gap: 1px;
+        border: 0;
+        background: none;
+        cursor: pointer;
+        font-family: var(--font);
+        color: var(--brand-strong);
+      }
+      .manual b {
+        font-size: 13px;
+      }
+      .manual small {
+        font-size: 10px;
+        color: var(--muted);
+      }
+      .actions {
+        display: flex;
+        gap: 8px;
+      }
+      .actions button {
+        flex: 1;
+        display: grid;
+        justify-items: center;
+        gap: 4px;
+        border: 0;
+        background: none;
+        font: 700 10px var(--font);
+        color: var(--muted);
+        cursor: pointer;
+      }
+      .actions .box {
+        inline-size: 100%;
+        min-block-size: 48px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: var(--surface);
+        display: grid;
+        place-items: center;
+        color: var(--ink);
+      }
+      .prompt {
+        background: var(--brand-soft);
+        border: 1px solid #b9ded4;
+        border-radius: 14px;
+        padding: 12px;
+        display: grid;
+        gap: 8px;
+      }
+      .prompt p {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 700;
+      }
+      .prompt div {
+        display: flex;
+        gap: 10px;
+      }
+      .prompt button {
+        flex: 1;
+        min-block-size: 44px;
+        border-radius: 12px;
+        font: 800 14px var(--font);
+        cursor: pointer;
+      }
+      .prompt .later {
+        background: transparent;
+        border: 1px solid #b9ded4;
+        color: var(--brand-strong);
+      }
+      .prompt .go {
+        background: var(--brand);
+        border: 0;
+        color: #fff;
+      }
+      /* reading screens */
+      .read {
+        padding: 88px 16px 100px;
+        overflow: auto;
+        block-size: 100%;
+      }
+      .read h1 {
+        margin: 0 0 14px;
+        font-size: 22px;
+        font-weight: 800;
+      }
+      .monthbar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        background: #fff;
+        border-radius: 14px;
+        padding: 10px 12px;
+        margin-block-end: 10px;
+      }
+      .monthbar b {
+        color: var(--brand-strong);
+      }
+      .summary {
+        display: flex;
+        gap: 10px;
+        margin-block-end: 10px;
+      }
+      .summary .cell {
+        flex: 1;
+        background: #fff;
+        border-radius: 14px;
+        padding: 12px;
+        text-align: center;
+        display: grid;
+        gap: 4px;
+      }
+      .summary small {
+        color: var(--ink2);
+        font-size: 12px;
+      }
+      .summary b {
+        font-size: 20px;
+      }
+      .trip {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        background: #fff;
+        border-radius: 14px;
+        padding: 10px 12px;
+        margin-block-end: 8px;
+        min-block-size: 56px;
+      }
+      .trip .d {
+        min-inline-size: 54px;
+        min-block-size: 34px;
+        border-radius: 10px;
+        background: var(--brand-soft);
+        color: var(--brand);
+        display: grid;
+        place-items: center;
+        font: 800 12px var(--num);
+      }
+      .trip span {
+        flex: 1;
+        font-size: 14px;
+      }
+      .trip b {
+        font-size: 15px;
+        color: var(--brand-strong);
+      }
+      .note {
+        font-size: 13px;
+        color: var(--ink2);
+        margin-block-start: 12px;
+      }
+      .verified {
+        border: 1px solid #f0cf97;
+        background: var(--amber-soft);
+        border-radius: 14px;
+        padding: 12px;
+        display: grid;
+        gap: 4px;
+        margin-block-end: 12px;
+      }
+      .verified b {
+        color: var(--amber);
+      }
+      .verified p {
+        margin: 0;
+        font-size: 12px;
+        line-height: 18px;
+        color: #5b4a23;
+      }
+      .doc {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        background: #fff;
+        border-radius: 14px;
+        padding: 12px;
+        margin-block-end: 8px;
+      }
+      .doc span {
+        flex: 1;
+      }
+      .doc small {
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .doc .state {
+        font-size: 10px;
+        font-weight: 800;
+        border-radius: 999px;
+        padding: 3px 8px;
+        background: var(--brand-soft);
+        color: var(--brand-strong);
+      }
+      .doc .state.pending {
+        background: var(--amber-soft);
+        color: var(--amber);
+      }
+      /* side panel */
+      .panel {
+        inline-size: 250px;
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 20px;
+        padding: 18px;
+        display: grid;
+        gap: 10px;
+        align-content: start;
+      }
+      .panel h2 {
+        margin: 0;
+        font-size: 16px;
+      }
+      .panel p {
+        margin: 0;
+        font-size: 12px;
+        line-height: 18px;
+        color: var(--ink2);
+      }
+      .panel button {
+        min-block-size: 42px;
+        border-radius: 12px;
+        border: 1px solid var(--line);
+        background: var(--surface);
+        font: 700 13px var(--font);
+        cursor: pointer;
+        color: var(--ink);
+      }
+      .panel button.primary2 {
+        background: var(--ink);
+        color: #fff;
+        border: 0;
+      }
+      .panel .lang {
+        display: flex;
+        gap: 6px;
+      }
+      .panel .lang button {
+        flex: 1;
+      }
+      .panel .lang button[aria-pressed="true"] {
+        background: var(--brand-soft);
+        border-color: var(--brand);
+        color: var(--brand-strong);
+      }
+      @media (max-width: 760px) {
+        body {
+          padding: 8px;
+        }
+        .panel {
+          inline-size: 390px;
+        }
+      }
+      @media (max-height: 900px) and (min-width: 761px) {
+        .phone {
+          zoom: 0.82;
+        }
+        .panel {
+          zoom: 0.9;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="stage">
+      <aside class="panel" aria-label="Demo controls">
+        <h2>نموذج تفاعلي</h2>
+        <p>
+          شاشة الحالة، عرض الطلب بمسارين، والملاحة داخل التطبيق. البيانات توضيحية: 2 621 دج، 3 كم، 7
+          دقائق.
+        </p>
+        <div class="lang">
+          <button type="button" id="lang-responsive" aria-pressed="true" onclick="setLang('ar')">
+            العربية
+          </button>
+          <button type="button" aria-pressed="false" onclick="setLang('fr')">Français</button>
+        </div>
+        <button type="button" class="primary2" onclick="showOffer()">عرض طلب جديد</button>
+        <button type="button" onclick="toggleDuty()">تبديل الحالة (متصل / خارج الخدمة)</button>
+        <button type="button" onclick="showScreen('job')">شاشة المهمة والملاحة</button>
+        <button type="button" onclick="expandSheet()">إظهار الإشعارات</button>
+        <p>الهاتف 390×844 كما في المرجع. الأيقونات SVG مرسومة داخل الملف.</p>
+      </aside>
+
+      <div class="phone" id="phone">
+        <div class="status">
+          <span class="num">9:41</span>
+          <span class="sig"
+            ><i class="dot"></i><span class="num">4G</span><span class="num">86%</span></span
+          >
+        </div>
+
+        <!-- HOME -->
+        <section class="screen active" id="s-home" aria-label="الحالة">
+          <svg class="map" viewBox="0 0 390 844" aria-hidden="true">
+            <rect width="390" height="844" fill="#DDE3D8" />
+            <g stroke="#C7D0C2" stroke-width="16" fill="none" stroke-linecap="round">
+              <path d="M-20 160 H420" />
+              <path d="M-20 420 H420" />
+              <path d="M-20 700 H420" />
+              <path d="M80 -20 V860" />
+              <path d="M300 -20 V860" />
+            </g>
+            <g stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round" opacity=".85">
+              <path d="M-20 160 H420" />
+              <path d="M-20 420 H420" />
+              <path d="M-20 700 H420" />
+            </g>
+            <path
+              d="M96 512 C140 470 150 360 210 330 C255 308 292 260 312 196"
+              stroke="#0E7C66"
+              stroke-width="7"
+              fill="none"
+              stroke-linecap="round"
+            />
+            <path
+              d="M96 512 C60 470 70 420 120 400 C190 372 250 386 312 340"
+              stroke="#14201C"
+              stroke-width="7"
+              fill="none"
+              stroke-linecap="round"
+            />
+            <circle cx="96" cy="512" r="9" fill="#1D6FF2" stroke="#fff" stroke-width="4" />
+            <g transform="translate(312 196)">
+              <circle r="16" fill="#0E7C66" stroke="#fff" stroke-width="3" />
+              <path d="M0-7c-4 0-7 3-7 7 0 5 7 12 7 12s7-7 7-12c0-4-3-7-7-7z" fill="#fff" />
+            </g>
+            <g transform="translate(312 340)">
+              <circle r="16" fill="#14201C" stroke="#fff" stroke-width="3" />
+              <path d="M-4-8v16M4-8v16M-4-8h8" stroke="#fff" stroke-width="2.4" fill="none" />
+            </g>
+            <text
+              x="378"
+              y="820"
+              text-anchor="end"
+              font-size="9"
+              fill="#45514B"
+              font-family="sans-serif"
+            >
+              © OpenStreetMap
+            </text>
+          </svg>
+
+          <div class="overlay">
+            <button class="round" aria-label="الإشعارات" onclick="expandSheet()">
+              <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              >
+                <path d="M6 9a6 6 0 1 1 12 0c0 5 2 6 2 6H4s2-1 2-6" />
+                <path d="M10 20a2 2 0 0 0 4 0" />
+              </svg>
+              <span class="badge num">2</span>
+            </button>
+            <div class="earnings">
+              <b class="num" id="earningsValue">12 345 دج</b>
+              <small data-i18n="today">أرباح اليوم</small>
+            </div>
+            <button class="round" aria-label="القائمة" onclick="showScreen('account')">
+              <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              >
+                <path d="M4 7h16M4 12h16M4 17h16" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="perm" id="permCard">
+            <button class="x" aria-label="إغلاق" onclick="this.parentElement.remove()">
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              >
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+            <h3 data-i18n="actionRequired">إجراء مطلوب</h3>
+            <p data-i18n="permBody">
+              فعّل الموقع دائماً ومنع تحسين البطارية حتى تصلك الطلبات والتتبع أثناء المهمة.
+            </p>
+            <button type="button" onclick="this.closest('.perm').remove()" data-i18n="enable">
+              تفعيل الأذونات
+            </button>
+          </div>
+
+          <button class="locate" aria-label="تحديد موقعي" onclick="recenter()">
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+            </svg>
+          </button>
+
+          <div class="sheet" id="sheet">
+            <div class="grab"></div>
+            <div class="statusrow">
+              <span class="dot" id="dutyDot"></span
+              ><b id="dutyTitle" data-i18n="onDuty">في الخدمة</b>
+            </div>
+            <p class="hint" data-i18n="sheetHint">اسحب للأعلى لعرض جميع الإشعارات</p>
+            <button class="orders" onclick="expandSheet()">
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                style="color: var(--muted)"
+              >
+                <path d="M15 18l-6-6 6-6" />
+              </svg>
+              <span class="txt"
+                ><b data-i18n="orders">الطلبات</b
+                ><small data-i18n="basedOn">بناءً على آخر 100 طلب</small></span
+              >
+              <span class="ico"
+                ><svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                >
+                  <path d="M6 3h9l4 4v14H6z" />
+                  <path d="M9 9h6M9 13h6M9 17h4" /></svg
+              ></span>
+            </button>
+            <div class="stats">
+              <div class="stat green">
+                <small data-i18n="acceptance">نسبة القبول</small><b class="num">84٪</b>
+              </div>
+              <div class="stat rose">
+                <small data-i18n="cancellation">نسبة الإلغاء</small><b class="num">3٪</b>
+              </div>
+            </div>
+            <p class="caption" data-i18n="basedOn">بناءً على آخر 100 طلب</p>
+            <div class="notifs">
+              <h4 data-i18n="notifications">الإشعارات</h4>
+              <div class="notif">
+                <span class="ico"
+                  ><svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                  >
+                    <path d="M12 3l7 3v6c0 5-3 8-7 9-4-1-7-4-7-9V6z" /></svg></span
+                ><span data-i18n="notifVerify">وثائقك قيد المراجعة.</span>
+              </div>
+              <div class="notif">
+                <span class="ico"
+                  ><svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                  >
+                    <path d="M6 3h9l4 4v14H6z" /></svg></span
+                ><span data-i18n="notifOffer">طلب جديد قريب منك وينتهي قريباً.</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- JOB -->
+        <section class="screen" id="s-job" aria-label="المهمة">
+          <svg class="map" viewBox="0 0 390 844" aria-hidden="true">
+            <rect width="390" height="844" fill="#DDE3D8" />
+            <g stroke="#C7D0C2" stroke-width="16" fill="none" stroke-linecap="round">
+              <path d="M-20 140H420" />
+              <path d="M-20 410H420" />
+              <path d="M-20 690H420" />
+              <path d="M90-20V860" />
+              <path d="M310-20V860" />
+            </g>
+            <g stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round" opacity=".85">
+              <path d="M-20 140H420" />
+              <path d="M-20 410H420" />
+            </g>
+            <path
+              d="M70 640 C120 600 120 500 170 470 C220 440 240 380 246 300"
+              stroke="#0E7C66"
+              stroke-width="7"
+              fill="none"
+              stroke-linecap="round"
+            />
+            <circle cx="70" cy="640" r="11" fill="#1D6FF2" stroke="#fff" stroke-width="4" />
+            <g transform="translate(246 300)">
+              <circle r="16" fill="#0E7C66" stroke="#fff" stroke-width="3" />
+              <path d="M-4-5a4 4 0 1 1 8 0c0 4-4 8-4 8s-4-4-4-8z" fill="#fff" />
+            </g>
+          </svg>
+          <div class="jobtop">
+            <div class="card">
+              <div class="row">
+                <h3 id="jobStatus">في الطريق إلى العميل</h3>
+                <span class="chip" id="jobLeg">إلى العميل</span>
+              </div>
+              <div class="progress" id="jobProgress">
+                <i class="done"></i><i class="now"></i><i></i><i></i><i></i>
+              </div>
+            </div>
+            <div class="maneuver">
+              <span class="ico"
+                ><svg
+                  width="26"
+                  height="26"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="#fff"
+                  stroke-width="2.4"
+                  stroke-linecap="round"
+                >
+                  <path d="M9 20V9a4 4 0 0 1 4-4h4" />
+                  <path d="M14 2l4 3-4 3" /></svg
+              ></span>
+              <div>
+                <b class="num">180 م</b
+                ><span data-i18n="maneuver">بعد 180 م، انعطف يميناً إلى شارع الاستقلال.</span>
+              </div>
+            </div>
+          </div>
+          <div class="jobbottom">
+            <div class="card">
+              <div class="remain">
+                <span data-i18n="remaining">المتبقي</span><b class="num">2,4 كم</b
+                ><em class="num">6 د</em>
+              </div>
+              <div class="prompt" id="finishPrompt" hidden>
+                <p data-i18n="finishPrompt">أنت قريب من الوجهة. هل أنهيت الخدمة؟</p>
+                <div>
+                  <button
+                    class="later"
+                    onclick="document.getElementById('finishPrompt').hidden=true"
+                    data-i18n="notNow"
+                  >
+                    ليس الآن</button
+                  ><button class="go" onclick="finishJob()" data-i18n="finish">إنهاء الخدمة</button>
+                </div>
+              </div>
+              <button class="primary" id="jobAction" onclick="advanceJob()">وصلت إلى العميل</button>
+              <button class="manual" id="manualArrival" onclick="manualArrive()">
+                <b data-i18n="manual">تأكيد الوصول يدوياً</b
+                ><small data-i18n="manualHint">استخدمه إذا كان تحديد الموقع غير دقيق.</small>
+              </button>
+              <div class="actions">
+                <button type="button">
+                  <span class="box"
+                    ><svg
+                      width="20"
+                      height="20"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    >
+                      <path
+                        d="M5 4h4l2 5-2 1a12 12 0 0 0 5 5l1-2 5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"
+                      /></svg></span
+                  ><span data-i18n="call">الاتصال بالعميل</span>
+                </button>
+                <button type="button" onclick="toggleVoice()">
+                  <span class="box"
+                    ><svg
+                      width="20"
+                      height="20"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    >
+                      <path d="M4 9h4l5-4v14l-5-4H4z" />
+                      <path d="M17 9a4 4 0 0 1 0 6" /></svg></span
+                  ><span id="voiceLabel" data-i18n="voiceOn">إيقاف الصوت</span>
+                </button>
+                <button type="button">
+                  <span class="box"
+                    ><svg
+                      width="20"
+                      height="20"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    >
+                      <circle cx="5" cy="12" r="1" />
+                      <circle cx="12" cy="12" r="1" />
+                      <circle cx="19" cy="12" r="1" /></svg></span
+                  ><span data-i18n="more">خيارات إضافية</span>
+                </button>
+                <button type="button" onclick="showScreen('home')">
+                  <span class="box" style="color: var(--danger)"
+                    ><svg
+                      width="20"
+                      height="20"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                    >
+                      <path d="M6 6l12 12M18 6L6 18" /></svg></span
+                  ><span data-i18n="release">إلغاء المهمة</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TRIPS -->
+        <section class="screen read" id="s-trips" aria-label="الرحلات">
+          <h1 data-i18n="trips">الرحلات</h1>
+          <div class="monthbar">
+            <span class="num">2026-12</span><b data-i18n="monthTotal">مجموع الشهر: 9 000 دج</b>
+          </div>
+          <div class="summary">
+            <div class="cell"><small data-i18n="tripCount">رحلتان</small><b class="num">2</b></div>
+            <div class="cell">
+              <small data-i18n="monthTotal">مجموع الشهر</small><b class="num">9 000 دج</b>
+            </div>
+          </div>
+          <div class="trip">
+            <span class="d">04/12</span><span data-i18n="trip">رحلة</span
+            ><b class="num">4 500 دج</b>
+          </div>
+          <div class="trip">
+            <span class="d">02/12</span><span data-i18n="trip">رحلة</span
+            ><b class="num">4 500 دج</b>
+          </div>
+          <p class="note" data-i18n="informational">
+            معلومات فقط: المنصة لا تأخذ عمولة ولا تحوّل أموالاً.
+          </p>
+        </section>
+
+        <!-- EARNINGS -->
+        <section class="screen read" id="s-earnings" aria-label="الأرباح">
+          <h1 data-i18n="earnings">الأرباح</h1>
+          <div class="monthbar"><span class="num">2026-12</span><b class="num">9 000 دج</b></div>
+          <div class="summary">
+            <div class="cell"><small data-i18n="jobs">الوظائف</small><b class="num">2</b></div>
+            <div class="cell">
+              <small data-i18n="monthTotal">مجموع الشهر</small><b class="num">9 000 دج</b>
+            </div>
+          </div>
+          <div class="trip">
+            <span class="d">04/12</span><span data-i18n="trip">رحلة</span
+            ><b class="num">4 500 دج</b>
+          </div>
+          <div class="trip">
+            <span class="d">02/12</span><span data-i18n="trip">رحلة</span
+            ><b class="num">4 500 دج</b>
+          </div>
+          <p class="note" data-i18n="informational">
+            معلومات فقط: المنصة لا تأخذ عمولة ولا تحوّل أموالاً.
+          </p>
+        </section>
+
+        <!-- ACCOUNT -->
+        <section class="screen read" id="s-account" aria-label="الحساب">
+          <h1 data-i18n="account">الحساب</h1>
+          <div class="verified">
+            <b data-i18n="pendingTitle">التحقق قيد المراجعة</b>
+            <p data-i18n="pendingBody">لم تتم مراجعة وثائقك بعد. أكمل الوثائق الناقصة.</p>
+          </div>
+          <div class="doc">
+            <span
+              ><b data-i18n="licence">رخصة السياقة</b><br /><small data-i18n="approved"
+                >مقبولة</small
+              ></span
+            ><span class="state" data-i18n="approved">مقبولة</span>
+          </div>
+          <div class="doc">
+            <span
+              ><b data-i18n="registration">البطاقة الرمادية</b><br /><small data-i18n="missing"
+                >ناقصة</small
+              ></span
+            ><span class="state pending" data-i18n="missing">ناقصة</span>
+          </div>
+          <div class="doc">
+            <span
+              ><b data-i18n="waitingPoints">نقاط الانتظار</b><br /><small data-i18n="waitingHint"
+                >أين يكثر الطلب قربك</small
+              ></span
+            ><span class="state" data-i18n="open">فتح</span>
+          </div>
+        </section>
+
+        <div class="nav" role="tablist">
+          <button class="active" id="tab-status" onclick="showScreen('home')">
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <circle cx="12" cy="12" r="2" />
+              <path d="M7 7a7 7 0 0 0 0 10M17 7a7 7 0 0 1 0 10" /></svg
+            ><span data-i18n="tabStatus">الحالة</span>
+          </button>
+          <button id="tab-trips" onclick="showScreen('trips')">
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" />
+              <path d="M9 8h6M9 12h6" /></svg
+            ><span data-i18n="tabTrips">الرحلات</span>
+          </button>
+          <div class="power">
+            <button class="btn on" id="powerBtn" aria-label="أوقف الاتصال" onclick="toggleDuty()">
+              <svg
+                width="28"
+                height="28"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.4"
+                stroke-linecap="round"
+              >
+                <path d="M12 3v8" />
+                <path d="M6.5 6.5a8 8 0 1 0 11 0" />
+              </svg>
+            </button>
+            <small id="powerLabel" data-i18n="online">متصل</small>
+          </div>
+          <button id="tab-earnings" onclick="showScreen('earnings')">
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <path d="M3 7h18v12H3z" />
+              <path d="M3 10h18M16 15h2" /></svg
+            ><span data-i18n="tabEarnings">الأرباح</span>
+          </button>
+          <button id="tab-account" onclick="showScreen('account')">
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg
+            ><span data-i18n="tabAccount">الحساب</span>
+          </button>
+        </div>
+
+        <!-- OFFER OVERLAY -->
+        <div class="scrim" id="scrim" onclick="hideOffer()"></div>
+        <div class="offer" id="offer" role="dialog" aria-modal="true" aria-label="طلب جديد">
+          <div class="grab"></div>
+          <div class="head">
+            <div>
+              <h2 data-i18n="incoming">طلب جديد قريب منك</h2>
+              <p class="sub" data-i18n="problem">سحب · شاحنة إنقاذ</p>
+            </div>
+            <div class="ring"><b class="num" id="ringSec">14</b></div>
+          </div>
+          <div class="legs">
+            <div class="leg green">
+              <div class="lab">
+                <span class="dot" style="background: var(--brand)"></span
+                ><span data-i18n="approach">المسافة إلى العميل</span>
+              </div>
+              <b class="val num">3,1 كم</b><small class="eta num">8 د</small>
+            </div>
+            <div class="leg ink">
+              <div class="lab">
+                <span class="dot" style="background: var(--ink)"></span
+                ><span data-i18n="tripDistance">مسافة الرحلة</span>
+              </div>
+              <b class="val num">3,0 كم</b><small class="eta num">10 د</small>
+            </div>
+          </div>
+          <div class="price"><span data-i18n="price">السعر</span><b class="num">2 621 دج</b></div>
+          <div class="break">
+            <div><span data-i18n="base">الأجرة الأساسية</span><b class="num">1 200 دج</b></div>
+            <div>
+              <span data-i18n="distanceFare">أجرة المسافة (3 كم)</span><b class="num">1 350 دج</b>
+            </div>
+            <div><span data-i18n="remote">رسوم المنطقة النائية</span><b class="num">71 دج</b></div>
+            <div class="total">
+              <span data-i18n="total">المجموع</span><b class="num">2 621 دج</b>
+            </div>
+          </div>
+          <p class="count">
+            <span data-i18n="expiresIn">ينتهي العرض بعد</span>
+            <span class="num" id="ringText">0:14</span>
+          </p>
+          <button class="accept" onclick="acceptOffer()" data-i18n="accept">قبول</button>
+          <button class="decline" onclick="hideOffer()" data-i18n="decline">رفض</button>
+          <p class="fixed" data-i18n="fixedPrice">السعر ثابت قبل القبول ولا يتغير بعده.</p>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const dict = {
+        ar: {
+          today: "أرباح اليوم",
+          actionRequired: "إجراء مطلوب",
+          permBody: "فعّل الموقع دائماً ومنع تحسين البطارية حتى تصلك الطلبات والتتبع أثناء المهمة.",
+          enable: "تفعيل الأذونات",
+          onDuty: "في الخدمة",
+          offDuty: "خارج الخدمة",
+          sheetHint: "اسحب للأعلى لعرض جميع الإشعارات",
+          orders: "الطلبات",
+          basedOn: "بناءً على آخر 100 طلب",
+          acceptance: "نسبة القبول",
+          cancellation: "نسبة الإلغاء",
+          notifications: "الإشعارات",
+          notifVerify: "وثائقك قيد المراجعة.",
+          notifOffer: "طلب جديد قريب منك وينتهي قريباً.",
+          maneuver: "بعد 180 م، انعطف يميناً إلى شارع الاستقلال.",
+          remaining: "المتبقي",
+          finishPrompt: "أنت قريب من الوجهة. هل أنهيت الخدمة؟",
+          notNow: "ليس الآن",
+          finish: "إنهاء الخدمة",
+          manual: "تأكيد الوصول يدوياً",
+          manualHint: "استخدمه إذا كان تحديد الموقع غير دقيق.",
+          call: "الاتصال بالعميل",
+          voiceOn: "إيقاف الصوت",
+          voiceOff: "تشغيل الصوت",
+          more: "خيارات إضافية",
+          release: "إلغاء المهمة",
+          trips: "الرحلات",
+          earnings: "الأرباح",
+          account: "الحساب",
+          monthTotal: "مجموع الشهر",
+          tripCount: "رحلتان",
+          trip: "رحلة",
+          jobs: "الوظائف",
+          informational: "معلومات فقط: المنصة لا تأخذ عمولة ولا تحوّل أموالاً.",
+          pendingTitle: "التحقق قيد المراجعة",
+          pendingBody: "لم تتم مراجعة وثائقك بعد. أكمل الوثائق الناقصة.",
+          licence: "رخصة السياقة",
+          registration: "البطاقة الرمادية",
+          approved: "مقبولة",
+          missing: "ناقصة",
+          waitingPoints: "نقاط الانتظار",
+          waitingHint: "أين يكثر الطلب قربك",
+          open: "فتح",
+          tabStatus: "الحالة",
+          tabTrips: "الرحلات",
+          tabEarnings: "الأرباح",
+          tabAccount: "الحساب",
+          online: "متصل",
+          offline: "غير متصل",
+          incoming: "طلب جديد قريب منك",
+          problem: "سحب · شاحنة إنقاذ",
+          approach: "المسافة إلى العميل",
+          tripDistance: "مسافة الرحلة",
+          price: "السعر",
+          base: "الأجرة الأساسية",
+          distanceFare: "أجرة المسافة (3 كم)",
+          remote: "رسوم المنطقة النائية",
+          total: "المجموع",
+          expiresIn: "ينتهي العرض بعد",
+          accept: "قبول",
+          decline: "رفض",
+          fixedPrice: "السعر ثابت قبل القبول ولا يتغير بعده.",
+        },
+        fr: {
+          today: "Gains du jour",
+          actionRequired: "Action requise",
+          permBody:
+            "Autorisez la localisation en permanence et désactivez l'optimisation de la batterie pour recevoir les demandes et le suivi.",
+          enable: "Activer les autorisations",
+          onDuty: "En service",
+          offDuty: "Hors service",
+          sheetHint: "Tirez vers le haut pour voir toutes les notifications",
+          orders: "Demandes",
+          basedOn: "Sur les 100 dernières demandes",
+          acceptance: "Taux d'acceptation",
+          cancellation: "Taux d'annulation",
+          notifications: "Notifications",
+          notifVerify: "Vos documents sont en cours d'examen.",
+          notifOffer: "Nouvelle demande proche, elle expire bientôt.",
+          maneuver: "Dans 180 m, tournez à droite sur la rue de l'Indépendance.",
+          remaining: "Restant",
+          finishPrompt: "Vous êtes proche de la destination. Terminer l'intervention ?",
+          notNow: "Pas maintenant",
+          finish: "Terminer",
+          manual: "Confirmer l'arrivée à la main",
+          manualHint: "À utiliser si la position GPS est imprécise.",
+          call: "Appeler le client",
+          voiceOn: "Couper le son",
+          voiceOff: "Activer le son",
+          more: "Plus d'options",
+          release: "Annuler l'intervention",
+          trips: "Trajets",
+          earnings: "Revenus",
+          account: "Compte",
+          monthTotal: "Total du mois",
+          tripCount: "Deux trajets",
+          trip: "Trajet",
+          jobs: "Interventions",
+          informational:
+            "Informatif : la plateforme ne prend aucune commission et ne transfère pas d'argent.",
+          pendingTitle: "Vérification en cours",
+          pendingBody: "Vos documents n'ont pas encore été examinés. Complétez les manquants.",
+          licence: "Permis de conduire",
+          registration: "Carte grise",
+          approved: "Accepté",
+          missing: "Manquant",
+          waitingPoints: "Points d'attente",
+          waitingHint: "Où la demande est forte près de vous",
+          open: "Ouvrir",
+          tabStatus: "État",
+          tabTrips: "Trajets",
+          tabEarnings: "Revenus",
+          tabAccount: "Compte",
+          online: "En ligne",
+          offline: "Hors ligne",
+          incoming: "Nouvelle demande proche",
+          problem: "Remorquage · Dépanneuse",
+          approach: "Vers le client",
+          tripDistance: "Trajet client",
+          price: "Prix",
+          base: "Tarif de base",
+          distanceFare: "Tarif distance (3 km)",
+          remote: "Majoration zone éloignée",
+          total: "Total",
+          expiresIn: "L'offre expire dans",
+          accept: "Accepter",
+          decline: "Refuser",
+          fixedPrice: "Le prix est fixé avant l'acceptation et ne change pas.",
+        },
+      };
+      let lang = "ar";
+      function setLang(next) {
+        lang = next;
+        document.documentElement.lang = next;
+        document.documentElement.dir = next === "ar" ? "rtl" : "ltr";
+        document.querySelectorAll("[data-i18n]").forEach((el) => {
+          const key = el.dataset.i18n;
+          if (dict[next][key]) el.textContent = dict[next][key];
+        });
+        document
+          .querySelectorAll(".panel .lang button")
+          .forEach((b) =>
+            b.setAttribute(
+              "aria-pressed",
+              String(b.textContent.trim() === (next === "ar" ? "العربية" : "Français")),
+            ),
+          );
+        document.getElementById("earningsValue").textContent =
+          next === "ar" ? "12 345 دج" : "12 345 DA";
+      }
+      let duty = true;
+      function toggleDuty() {
+        duty = !duty;
+        document.getElementById("dutyTitle").textContent = duty
+          ? dict[lang].onDuty
+          : dict[lang].offDuty;
+        document.getElementById("dutyDot").style.background = duty
+          ? "var(--brand)"
+          : "var(--danger)";
+        document.getElementById("powerBtn").classList.toggle("on", duty);
+        document.getElementById("powerLabel").textContent = duty
+          ? dict[lang].online
+          : dict[lang].offline;
+        document.getElementById("powerLabel").style.color = duty ? "var(--brand)" : "var(--danger)";
+        document
+          .getElementById("powerBtn")
+          .setAttribute(
+            "aria-label",
+            duty
+              ? lang === "ar"
+                ? "أوقف الاتصال"
+                : "Se déconnecter"
+              : lang === "ar"
+                ? "اتصل"
+                : "Se connecter",
+          );
+      }
+      function showScreen(name) {
+        document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
+        const el = document.getElementById("s-" + name);
+        if (el) el.classList.add("active");
+        document.querySelectorAll(".nav > button").forEach((b) => b.classList.remove("active"));
+        const tab = document.getElementById(
+          name === "job" ? "status" : name === "home" ? "status" : name,
+        );
+        if (tab) document.getElementById("tab-" + tab)?.classList.add("active");
+      }
+      function expandSheet() {
+        const s = document.getElementById("sheet");
+        s.classList.toggle("expanded");
+      }
+      function recenter() {
+        document
+          .getElementById("phone")
+          .animate([{ opacity: 0.85 }, { opacity: 1 }], { duration: 220 });
+      }
+      function showOffer() {
+        document.getElementById("offer").classList.add("show");
+        document.getElementById("scrim").classList.add("show");
+        let left = 14;
+        clearInterval(window.offerTimer);
+        window.offerTimer = setInterval(() => {
+          left -= 1;
+          document.getElementById("ringSec").textContent = String(Math.max(0, left)).padStart(
+            2,
+            "0",
+          );
+          document.getElementById("ringText").textContent =
+            "0:" + String(Math.max(0, left)).padStart(2, "0");
+          if (left <= 0) hideOffer();
+        }, 1000);
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        document
+          .getElementById("offer")
+          .animate([{ transform: "translateY(40px)" }, { transform: "translateY(0)" }], {
+            duration: 260,
+            easing: "cubic-bezier(.2,.8,.2,1)",
+          });
+      }
+      function hideOffer() {
+        document.getElementById("offer").classList.remove("show");
+        document.getElementById("scrim").classList.remove("show");
+        clearInterval(window.offerTimer);
+      }
+      let jobStep = 0;
+      const jobCopy = [
+        {
+          ar: "في الطريق إلى العميل",
+          fr: "En route vers le client",
+          arBtn: "وصلت إلى العميل",
+          frBtn: "Je suis arrivé",
+          leg: "إلى العميل",
+          legFr: "Vers le client",
+        },
+        {
+          ar: "في الطريق إلى العميل",
+          fr: "En route vers le client",
+          arBtn: "تأكيد الوصول",
+          frBtn: "Confirmer l'arrivée",
+          leg: "إلى العميل",
+          legFr: "Vers le client",
+        },
+        {
+          ar: "وصلت إلى العميل",
+          fr: "Arrivé chez le client",
+          arBtn: "تم تحميل المركبة",
+          frBtn: "Véhicule chargé",
+          leg: "إلى العميل",
+          legFr: "Vers le client",
+        },
+        {
+          ar: "جارٍ تحميل المركبة",
+          fr: "Chargement du véhicule",
+          arBtn: "بدء الخدمة",
+          frBtn: "Commencer l'intervention",
+          leg: "إلى العميل",
+          legFr: "Vers le client",
+        },
+        {
+          ar: "الخدمة قيد التنفيذ",
+          fr: "Intervention en cours",
+          arBtn: "إنهاء الخدمة",
+          frBtn: "Terminer",
+          leg: "إلى الوجهة",
+          legFr: "Vers la destination",
+        },
+      ];
+      function applyJob() {
+        const c = jobCopy[jobStep];
+        setLang(lang);
+        document.getElementById("jobStatus").textContent = lang === "ar" ? c.ar : c.fr;
+        document.getElementById("jobAction").textContent = lang === "ar" ? c.arBtn : c.frBtn;
+        document.getElementById("jobLeg").textContent = lang === "ar" ? c.leg : c.legFr;
+        document.getElementById("manualArrival").hidden = jobStep !== 0 && jobStep !== 1;
+        const segs = document.querySelectorAll("#jobProgress i");
+        segs.forEach((s, i) => {
+          s.className = i < jobStep ? "done" : i === jobStep ? "now" : "";
+        });
+        if (jobStep >= 3) document.getElementById("finishPrompt").hidden = false;
+      }
+      function advanceJob() {
+        jobStep = Math.min(4, jobStep + 1);
+        applyJob();
+        if (jobStep === 4) setTimeout(finishJob, 2200);
+      }
+      function manualArrive() {
+        jobStep = 2;
+        applyJob();
+      }
+      function finishJob() {
+        jobStep = 0;
+        document.getElementById("finishPrompt").hidden = true;
+        showScreen("home");
+      }
+      let voice = true;
+      function toggleVoice() {
+        voice = !voice;
+        document.getElementById("voiceLabel").textContent = voice
+          ? dict[lang].voiceOn
+          : dict[lang].voiceOff;
+      }
+      function acceptOffer() {
+        hideOffer();
+        showScreen("job");
+        applyJob();
+      }
+      applyJob();
+      if (location.hash === "#offer") showOffer();
+      if (location.hash === "#job") {
+        showScreen("job");
+        applyJob();
+      }
+      if (location.hash === "#notifications") {
+        showScreen("home");
+        expandSheet();
+      }
+    </script>
+  </body>
+</html>

@@ -4,14 +4,19 @@ The provider app is used one-handed, in gloves, in Algerian sunlight, next to a 
 document is the written form of the tokens and rules the HTML prototype uses; the prototype is the
 spec, and both the React Native app and the customer PWA should converge on it.
 
-- **Prototype**: [`docs/design/prototypes/roadhelp-provider-interactive-prototype.html`](design/prototypes/roadhelp-provider-interactive-prototype.html)
-  — open it directly in a browser (`file://` works; no network, no external font, no tiles).
-- **Scope of the prototype**: home with the live map and the online control, the incoming offer sheet,
-  the active job, earnings, and account with documents/verification. It is interactive: the AR/FR
-  switch, the online toggle, the offer countdown, accept/decline, the four job steps, the month
-  switcher and the document states all work.
-- **Data in the prototype is illustrative** (3 km, 7 min, 2 400 DZD, 9 jobs). The product never
-  invents these: distance and ETA come from OSRM through the API, the price is the frozen snapshot.
+- **Prototype (current)**: [`docs/design/prototypes/roadhelp-provider-v2.html`](design/prototypes/roadhelp-provider-v2.html)
+  — the redesigned status screen, the two-leg offer and in-app navigation. Open it directly in a
+  browser (`file://` works; no network, no external font, no tiles). The earlier prototype
+  (`roadhelp-provider-interactive-prototype.html`) is kept as history; its header, three-tab bar and
+  Darija wording are superseded.
+- **Scope of the prototype**: home with the map, top overlay, permissions card, draggable sheet and
+  five-slot bar; the incoming offer with both legs, its frozen breakdown and the countdown; the active
+  job with the manoeuvre banner, remaining distance/ETA, auto/manual arrival and finish prompt; trips,
+  earnings and account as reading screens. The AR/FR switch, the power control, the offer flow and the
+  job steps all work.
+- **Data in the prototype is illustrative** (3 km, 7 min, 2 621 DZD, 84 % / 3 %). The product never
+  invents these: distance and ETA come from OSRM through the API, the price is the frozen snapshot, and
+  the rates are the dashboard's own last-100 counts.
 
 ## 1. Direction
 
@@ -24,7 +29,11 @@ Preserved identity: the Arabic-first voice, the fixed-price promise, the "review
 administrator, never 'valid'" wording for documents, and the absence of commission.
 
 What made the old screens weak: they were a vertical form with a status header. Nothing on screen said
-"work is happening near you", the offer was one more card in a list, and the map was absent.
+"work is happening near you", the offer was one more card in a list, the map was absent, and going on
+duty was repeated in three places. The redesign keeps the map but makes it the status screen's whole
+background: a top overlay for notifications and today's earnings, one raised power control in the bar,
+a draggable sheet that expands from the two rates into the notification list, and an offer that shows
+the approach and the customer's trip as two distinct legs — the price-audit finding made visible.
 
 ## 2. Colour tokens
 
@@ -43,8 +52,9 @@ Measured with the WCAG relative-luminance formula; every pair below is the one u
 | `--brand-soft`   | `#E3F2EE` | selected tab, "approved" chip            | `#075E4E` 6.69:1         |
 | `--amber`        | `#8A5200` | countdown, "in review" chip              | 5.81:1 on `--amber-soft` |
 | `--amber-soft`   | `#FFF3DC` | pending-verification banner              | —                        |
-| `--danger`       | `#B3261E` | release/destructive, errors              | white text 6.54:1        |
-| `--danger-soft`  | `#FDECEB` | error banner                             | `#B3261E` 5.72:1         |
+| `--danger`       | `#B3261E` | power control off duty, release, errors  | white text 6.54:1        |
+| `--danger-soft`  | `#FDECEB` | permission card, cancellation rate card  | —                        |
+| `--rose`         | `#7A1D18` | rose card headings, permission title     | 9.11:1 on danger-soft    |
 | `--offline`      | `#2A3330` | the offline control (deliberately heavy) | white text 13.01:1       |
 
 Rules:
@@ -91,25 +101,43 @@ is the defect this rule replaces.
 
 ## 5. Components
 
-- **Status bar** (app chrome): deep green, 34 px, time + signal + battery. The Android build reserves
-  `StatusBar.currentHeight`; iOS uses the safe area.
-- **Top bar**: avatar initial, name, class/city, and the online pill. It is the only persistent
-  identity surface.
-- **Duty card** (home, bottom): one line of promise ("fixed price, no negotiation") and ONE 64 dp
-  button whose label is the action — `اتصل` when offline, `أوقف الاتصال` when online (`Se connecter` /
-  `Se déconnecter`). The header carries a status DOT only; there is no second or third "متصل" label.
-- **Offer sheet**: bottom sheet with a grabber, a 64 px countdown ring (SVG, 20 s), three facts
-  (distance / ETA / price), one green Accept and one outline Decline. Fixed-price line under the
-  buttons. The sheet is dismissible by the scrim, the Decline button, or expiry.
-- **Active job**: map with the route, a progress card (four segments + step names), one primary button
-  whose label is the state's own verb, and three secondary buttons (call, navigate, release). When no
-  navigation app opens, an inline error is shown; the coordinates stay visible.
-- **Earnings**: month bar, total card, job rows, the informational note. Empty month shows an
-  explanation, not a bare zero: gains appear after the first **completed** job.
+- **Status bar** (app chrome): the map/sheet start below the phone's own status area; the app root
+  applies the top safe-area inset. There is no coloured app header.
+- **Top overlay** (status screen): three round/ pill controls over the map — a white bell with a red
+  count badge (leading/left), a dark pill with today's earnings and its label (centre), a white menu
+  (trailing/right). The overlay is laid out LTR inside so the bell stays on the physical left in both
+  languages; the pill is symmetric and its text follows the locale.
+- **Permissions card** ("إجراء مطلوب"): rose surface, dismissible X, one sentence naming both the
+  "always" location permission and the battery setting, one dark button that asks the OS. It appears
+  only when a permission is actually missing — it is a fact, not an onboarding ad.
+- **Bottom sheet**: white, 260 px collapsed, drag handle; status dot + `في الخدمة` / `خارج الخدمة`;
+  hint "اسحب للأعلى…"; an orders row (receipt icon, "الطلبات", "بناءً على آخر 100 طلب", chevron); two
+  rate cards (green acceptance / rose cancellation) and their sample caption. Swiping up or tapping
+  the bell/orders row expands it to show the notification list. The status shown is the server's.
+- **Locate-me**: one white round button on the map's leading edge, above the sheet; it re-centres the
+  camera, nothing else.
+- **Bottom bar**: five slots — الحالة، الرحلات، **power**, الأرباح، الحساب. The power is a 64 px circle
+  raised 24 px above the bar, red off duty and green on duty, disabled until verification; its label
+  under it only READS the state. Icons sit above their labels as separate text nodes. There is no other
+  online control in the app.
+- **Offer sheet**: grabber, title and problem/vehicle, a 62 px countdown ring (20 s); two leg cards
+  with a coloured dot — green `المسافة إلى العميل` (approach), ink `مسافة الرحلة` (customer trip),
+  each with its own distance and ETA; the frozen price; a breakdown card (base, distance fare with the
+  billable km, surcharges, min-fare/cap, total); one green Accept and one outline Decline; the
+  fixed-price line. When the snapshot has no breakdown the card says so. The trip card reads the
+  priced distance, never the dispatch distance.
+- **Active job**: full-screen map following the driver heading-up with the active leg; a compact
+  status card (state, leg chip, five progress segments) and a dark manoeuvre banner (direction icon,
+  distance, Arabic sentence); a bottom card with remaining distance/ETA, the finish prompt near the
+  destination, ONE primary action whose label is the state's verb, the manual-arrival link only while
+  `EN_ROUTE`, and four quiet actions: call, voice, overflow (external map), release. The external map
+  lives only in the overflow.
+- **Trips / Earnings**: month bar, summary cells, one row per completed job with `DD/MM` and the
+  frozen price the customer paid, and the informational note. Empty months explain themselves.
 - **Account**: verification banner (amber pending / green approved), document rows with a state chip
   and an upload action, vehicle row, waiting-points row, sign out.
-- **Tab bar**: three tabs only — **Home, Earnings, Account**. Documents and verification live inside
-  Account; there is no separate "status" tab. Waiting points live inside Account as a link.
+- **Tabs**: four reading tabs plus the raised power. Documents, verification and waiting points live
+  inside Account; there is no separate "status" page beyond the map.
 
 ## 6. States
 
@@ -139,24 +167,33 @@ provider took it — not "something went wrong".
 - Arabic is the default (`lang="ar" dir="rtl"`); French is a switch, not a separate layout. The app
   flips via `I18nManager.forceRTL`.
 - Layout uses logical properties (`inset-inline`, `padding-inline`) so one stylesheet serves both
-  directions. In React Native, `start/end` are unavailable in 0.76, so `textAlign` is chosen from
+  directions — except the two overlays whose physical side is part of the reference (the bell stays
+  left, the power stays centre), which set `direction: ltr` explicitly.
+- In React Native, `start/end` are unavailable in 0.76, so `textAlign` is chosen from
   `I18nManager.isRTL` at render time.
-- Numbers stay Latin (`3,0 km`, `2 400 DZD`) in both languages, because that is what the road signs
+- Numbers stay Latin (`3,0 km`, `2 621 دج`) in both languages, because that is what the road signs
   and maps show. Decimal comma for both `ar-DZ` and `fr-DZ`.
-- Wording is Darija-friendly Arabic, short sentences, no bureaucratic vocabulary: «راك في الخدمة؟»,
-  «عيّط», «نطلق». French is close to spoken Algerian French: «Je pars», «Véhicule chargé».
+- **Wording is Modern Standard Arabic**, one term per concept, in [`docs/GLOSSARY.ar.md`](GLOSSARY.ar.md).
+  No Darija: the old «راك في الخدمة؟», «عيّط», «نطلق» are banned; use «في الخدمة», «الاتصال بالعميل»,
+  «بدء التوجه». French is the second product language, not a translation of a Darija sentence.
+- Percentages are `80٪` / `80 %`; a rate below the sample floor is `—`, never `0 %`.
 
 ## 9. Motion
 
-- Sheet: 260 ms `cubic-bezier(.2,.8,.2,1)` transform; scrim 200 ms opacity.
+- Sheet: the RN sheet follows the finger (PanResponder) and lands on the nearest snap point without a
+  timed animation, so an interrupted gesture can never leave it mid-flight. The prototype shows the
+  same two stops with a 260 ms CSS transition for feel; that is presentation, not the app's contract.
 - Countdown ring: linear per second; the number and the arc always agree.
 - No looping animation on a working screen. The only loop is the loading shimmer, and it stops when
-  data arrives. Respect `prefers-reduced-motion` in the app by dropping the sheet transform.
+  data arrives. Respect `prefers-reduced-motion` in the app by dropping the sheet transition.
+- Voice: one sentence per manoeuvre, keyed by step; re-renders on the same step say nothing.
 
 ## 10. What is deliberately not here
 
 - No customer PWA redesign in this pass; it keeps its current screens and should be brought to these
-  tokens next (see the final report).
+  tokens and the glossary next.
 - No dark theme: the provider app is light-only for sunlight legibility, and the prototype keeps the
   project's light default.
 - The prototype's map is illustrative geometry, not the real Sétif road network; the app's map is.
+- The earlier prototype (`roadhelp-provider-interactive-prototype.html`) is kept for comparison. Its
+  three-tab bar, header and Darija strings are superseded by v2 and by `docs/GLOSSARY.ar.md`.

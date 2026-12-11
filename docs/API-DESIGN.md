@@ -122,24 +122,38 @@ The fee is displayed in the cancel confirmation dialog before the request is sen
 ## 4. Provider job flow
 
 ```http
-GET   /v1/providers/offers            # open offers, sorted by arrival
-POST  /v1/offers/{id}/accept          # ADR-0015: single conditional update
-POST  /v1/offers/{id}/decline         { "reason": "TOO_FAR" | "BUSY" | "OTHER" }
-PATCH /v1/providers/me/availability   { "isOnline": true }
-POST  /v1/providers/me/location       { "lat": …, "lng": …, "accuracy": 12, "speed": 8.4 }
-POST  /v1/jobs/{id}/transition        { "to": "EN_ROUTE" | "ARRIVED" | "LOADING" | "DONE" }
+GET   /v1/providers/me/offers              # open offers, nearest first; points COARSENED (~110 m)
+POST  /v1/offers/{id}/accept               # ADR-0015: single conditional update; Idempotency-Key
+POST  /v1/offers/{id}/decline              { "reason": "TOO_FAR" | "BUSY" | "OTHER" }
+GET   /v1/providers/me/offers/{id}/route   # both legs + OSRM steps; coarsened until ACCEPTED
+PATCH /v1/providers/me/availability        { "isOnline": true }
+POST  /v1/providers/me/location            { "lat": …, "lng": …, "accuracy": 12, "speed": 8.4 }
+POST  /v1/providers/me/jobs/{id}/status    { "status": "ARRIVED", "manual": true }
+GET   /v1/providers/me/jobs/{id}/route     # active leg from the live position; held-offer proof
+GET   /v1/providers/me/dashboard           # today, acceptance, cancellation, notifications
 GET   /v1/providers/me/earnings?month=2026-11
 GET   /v1/providers/me/staging-suggestions
 ```
 
 - `POST /v1/offers/{id}/accept` returns **`200` to exactly one caller** and **`409 offer_already_taken`**
-  to every other caller, in the same millisecond. Integration tests: `apps/api/test/dispatch.integration.spec.ts`
-  (two providers racing on two offers of one request) and `apps/api/test/simulator.integration.spec.ts`
-  (500 requests, zero double acceptance).
-- `POST /v1/jobs/{id}/transition` validates the transition against the shared state machine and returns
-  `409 invalid_state_transition` with the legal next states listed.
+  to every other caller, in the same millisecond; a repeat from the provider already holding it is the
+  same `200` (idempotent, ADR-0015). Integration tests: `apps/api/test/dispatch.integration.spec.ts`
+  (two providers racing on two offers of one request), `apps/api/test/simulator.integration.spec.ts`
+  (500 requests, zero double acceptance) and `apps/api/test/requests-http.integration.spec.ts`.
+- `POST /v1/providers/me/jobs/{id}/status` validates the transition against the shared state machine
+  and returns `409 invalid_state_transition`. An `ARRIVED` is re-validated against the provider's stored
+  position: `409 arrival_too_far` beyond `ARRIVAL_RADIUS_METERS` (default 150 m), or beyond
+  `ARRIVAL_MANUAL_RADIUS_METERS` (default 500 m) when `manual: true`; a manual arrival writes an
+  `audit_log` row. `409 position_unavailable` when the platform has no fix for the provider.
 - Provider push location is throttled to at most 1 update / 5 s, and `FINE` precision is only kept
-  while en route.
+  while en route. Offer points are coarsened to three decimals until acceptance; the accept answer and
+  both route endpoints return exact points, and the job route is holder-only.
+- `GET /v1/providers/me/dashboard` computes acceptance over the last 100 answered offers
+  (ACCEPTED / (ACCEPTED + DECLINED + EXPIRED)) and cancellation over the last 100 won jobs (provider
+  `CANCELLED` history); a rate below five events is `null`. Notifications are derived from
+  verification status, open offers and the held job — there is no stored read/unread state.
+- `GET /v1/providers/me/{offers|jobs}/{id}/route` returns OSRM geometry (`[lng, lat]`) and steps;
+  `503 routing_unavailable` when OSRM cannot answer, never a straight line passed off as a road.
 - `GET /v1/providers/me/staging-suggestions` reads the coarse demand heatmap; it never exposes
   another provider's exact position.
 

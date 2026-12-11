@@ -507,3 +507,53 @@ These belong to the owner. The register records the absence of an answer on purp
   missing ones — the tile port can no longer fail silently. `scripts/device/install-android-tools.ps1`
   prints each package and its approximate size (about 2 GB) and does nothing without `-Confirm`; it
   was dry-run here and not executed.
+- **A77 — The home screen's rates are the API's, over its documented window, and null below five
+  events.** `GET /providers/me/dashboard` computes acceptance = ACCEPTED / (ACCEPTED + DECLINED +
+  EXPIRED) over the last 100 answered offers, and cancellation = provider releases / jobs won over the
+  last 100 accepted offers. The app renders the fraction with `formatPercent`; a null rate is "—",
+  never 0 %. _If wrong_: the formula is in one controller and one test; the card wording is one key.
+- **A78 — Notifications are DERIVED, not stored.** Verification status, open offers and the held job
+  are the only facts a provider must act on right now, and they are already rows; the dashboard builds
+  the list on read. There is no read/unread state to drift, and a notification disappears when the
+  underlying fact does. _If wrong_: a stored notification table would be a migration, not a screen
+  change; the client consumes the same shape.
+- **A79 — Pre-accept coordinates are coarsened to three decimals (~110 m).** `offers` returns the
+  coarsened pickup/destination; the accept answer and both route endpoints return the exact points,
+  and the job route is holder-only. The route preview for an OPEN offer is coarsened too, and says so
+  in `coarsened`. _If wrong_: a provider could see a house before winning the job — the privacy
+  boundary in `docs/SECURITY.md` §5 and the integration assertions on coarsened offers.
+- **A80 — The offer's two distances are different numbers and are labelled as such.** The approach
+  (`offers.distance_m`, provider → pickup) ranks the offer; the trip (`price_snapshot.distanceMeters`,
+  pickup → destination) is what the price is computed from. The card shows both, each with its own ETA,
+  in the map's two colours. The audit that found the confusion is `docs/PRICE-AUDIT.md`. _If wrong_:
+  the card is a rendering of two server fields; the price never depends on the approach.
+- **A81 — The frozen snapshot now carries the engine's breakdown, with no pricing change.** Base,
+  distance fare, billable km, multiplier, subtotal, surcharges, min-fare/cap flags and tariff version
+  are copied from the quote the engine already produced. Old snapshots have no breakdown and the card
+  says so rather than recomputing. The pricing model itself is a pending product decision and was not
+  changed in this goal. _If wrong_: the breakdown is additive data; removing it changes no total.
+- **A82 — In-app navigation replaces the external hand-off as the primary path.** The job screen
+  follows the driver heading-up on the OSRM geometry, shows the next manoeuvre and the remaining
+  distance/ETA, re-routes after 50 m off-route for 5 s (throttled to one request per 15 s), and speaks
+  the manoeuvre through `expo-speech`. The external map is an overflow action for when routing is
+  unavailable. Background tracking is unchanged and still stops with the job. _If wrong_: the overflow
+  still opens a map, so a provider is never stranded.
+- **A83 — Arrival is detected on the phone and VALIDATED on the server.** The app sends ARRIVED after
+  75 m for 10 s; the server re-measures against `ARRIVAL_RADIUS_METERS` (default 150 m) using the
+  stored provider position. The manual button sends `manual: true`, which uses
+  `ARRIVAL_MANUAL_RADIUS_METERS` (default 500 m) and writes an `audit_log` entry. A refusal
+  (`arrival_too_far`, `position_unavailable`) is shown and does not loop. _If wrong_: the env limits
+  are the tuning point; the state machine's legal edges do not change.
+- **A84 — The bottom bar has five slots and ONE power control.** Status / trips / raised power /
+  earnings / account; the power is red off duty and green on duty, disabled until verification. There
+  is no app header and no second online switch, so "am I working?" has one answer. Labels sit under
+  the icons as their own text nodes. _If wrong_: `BottomBar.render.spec.tsx` names the five slots and
+  the power contract.
+- **A85 — Modern Standard Arabic only, in one glossary.** `docs/GLOSSARY.ar.md` is the single term per
+  concept (and the banned Darija list); the catalog uses it, French is the second column, and later
+  apps reuse the file. _If wrong_: wording is a catalog edit, not a flow change; the banned list is
+  reviewable line by line.
+- **A86 — `expo-speech` is the only new native dependency of this goal.** It is SDK 52's bundled
+  version (`~13.0.1`), imported lazily so a build without it stays silent rather than crashing. Every
+  other screen works by reloading JS; the voice toggle needs the next native build. _If wrong_: the
+  toggle is one button and KL-54 records the build requirement.
