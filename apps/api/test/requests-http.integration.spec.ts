@@ -254,9 +254,9 @@ describe("the request routes against a real database", () => {
       }>(clean).price;
       const breakdown = priced?.breakdown;
       expect(breakdown).toBeDefined();
-      expect(breakdown?.billableKm).toBe(
-        Math.max(1, Math.ceil((priced?.distanceMeters ?? 0) / 1000)),
-      );
+      // This request has no destination, so the priced distance is 0 and the engine's billable km is
+      // 0 (the minimum fare covers it). The assertion mirrors the engine's ceil rule, not a second one.
+      expect(breakdown?.billableKm).toBe(Math.ceil((priced?.distanceMeters ?? 0) / 1000));
       expect((breakdown?.baseFareMinor ?? 0) + (breakdown?.distanceFareMinor ?? 0)).toBe(
         breakdown?.subtotalMinor,
       );
