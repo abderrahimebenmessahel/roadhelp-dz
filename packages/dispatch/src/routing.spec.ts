@@ -75,6 +75,152 @@ describe("OsrmRouting", () => {
     expect(urls[0]).toBe("http://osrm:5000/route/v1/driving/5.41,36.19;4.76,36.07?overview=false");
   });
 
+  it("returns geometry and steps for the navigation screen", async () => {
+    const { fetchImpl, urls } = recordingFetch({
+      code: "Ok",
+      routes: [
+        {
+          distance: 3040,
+          duration: 420,
+          geometry: {
+            coordinates: [
+              [5.41, 36.19],
+              [5.42, 36.2],
+              [5.43, 36.21],
+            ],
+          },
+          legs: [
+            {
+              steps: [
+                {
+                  distance: 1200,
+                  duration: 180,
+                  name: "شارع 8 ماي 1945",
+                  maneuver: { type: "depart", location: [5.41, 36.19] },
+                },
+                {
+                  distance: 1840,
+                  duration: 240,
+                  name: "طريق العلمة",
+                  maneuver: {
+                    type: "turn",
+                    modifier: "right",
+                    location: [5.42, 36.2],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    const detail = await new OsrmRouting({ baseUrl: "http://osrm:5000", fetchImpl }).routeDetailed({
+      from: SETIF,
+      to: BBA,
+    });
+
+    expect(urls[0]).toContain("overview=full");
+    expect(urls[0]).toContain("geometries=geojson");
+    expect(urls[0]).toContain("steps=true");
+    expect(detail.geometry).toHaveLength(3);
+    expect(detail.steps).toHaveLength(2);
+    expect(detail.steps[1]).toEqual({
+      distanceMeters: 1840,
+      durationSeconds: 240,
+      name: "طريق العلمة",
+      maneuver: {
+        type: "turn",
+        modifier: "right",
+        location: { lat: 36.2, lng: 5.42 },
+      },
+    });
+  });
+
+  it("refuses a detailed route with a non-Ok code or no distance", async () => {
+    const noRoute = recordingFetch({ code: "NoRoute", routes: [] });
+    await expect(
+      new OsrmRouting({ baseUrl: "http://osrm:5000", fetchImpl: noRoute.fetchImpl }).routeDetailed({
+        from: SETIF,
+        to: BBA,
+      }),
+    ).rejects.toThrow(/NoRoute/);
+
+    const noDistance = recordingFetch({
+      code: "Ok",
+      routes: [
+        {
+          duration: 10,
+          geometry: {
+            coordinates: [
+              [5.41, 36.19],
+              [5.42, 36.2],
+            ],
+          },
+        },
+      ],
+    });
+    await expect(
+      new OsrmRouting({
+        baseUrl: "http://osrm:5000",
+        fetchImpl: noDistance.fetchImpl,
+      }).routeDetailed({ from: SETIF, to: BBA }),
+    ).rejects.toThrow(/distance/);
+  });
+
+  it("drops a malformed step and defaults a missing name/modifier", async () => {
+    const { fetchImpl } = recordingFetch({
+      code: "Ok",
+      routes: [
+        {
+          distance: 100,
+          duration: 10,
+          geometry: {
+            coordinates: [
+              [5.41, 36.19],
+              [5.42, 36.2],
+            ],
+          },
+          legs: [
+            {
+              steps: [
+                { duration: 5, name: "بدون مسافة" },
+                {
+                  distance: 50,
+                  duration: 5,
+                  maneuver: { type: "continue", location: [5.41, 36.19] },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    const detail = await new OsrmRouting({ baseUrl: "http://osrm:5000", fetchImpl }).routeDetailed({
+      from: SETIF,
+      to: BBA,
+    });
+
+    expect(detail.steps).toHaveLength(1);
+    expect(detail.steps[0]?.name).toBe("");
+    expect(detail.steps[0]?.maneuver.modifier).toBeNull();
+  });
+
+  it("refuses a detailed route without a usable geometry", async () => {
+    const { fetchImpl } = recordingFetch({
+      code: "Ok",
+      routes: [{ distance: 1, duration: 1 }],
+    });
+
+    await expect(
+      new OsrmRouting({ baseUrl: "http://osrm:5000", fetchImpl }).routeDetailed({
+        from: SETIF,
+        to: BBA,
+      }),
+    ).rejects.toThrow(/geometry/);
+  });
+
   it("does not double the slash when the base url already has one", async () => {
     const { fetchImpl, urls } = recordingFetch({
       code: "Ok",
@@ -151,7 +297,32 @@ describe("OsrmRouting", () => {
   });
 });
 
+describe("FixedRouting", () => {
+  it("returns geometry between the requested points and no steps", async () => {
+    const detail = await new FixedRouting({
+      distanceMeters: 10,
+      durationSeconds: 1,
+      source: "osrm",
+    }).routeDetailed({ from: SETIF, to: BBA });
+    expect(detail.geometry).toEqual([
+      [SETIF.lng, SETIF.lat],
+      [BBA.lng, BBA.lat],
+    ]);
+    expect(detail.steps).toEqual([]);
+  });
+});
+
 describe("StraightLineRouting", () => {
+  it("returns a two-point geometry and a depart step, labelled degraded", async () => {
+    const detail = await new StraightLineRouting().routeDetailed({ from: SETIF, to: BBA });
+    expect(detail.source).toBe("straight-line");
+    expect(detail.geometry).toEqual([
+      [SETIF.lng, SETIF.lat],
+      [BBA.lng, BBA.lat],
+    ]);
+    expect(detail.steps[0]?.maneuver.type).toBe("depart");
+  });
+
   it("labels every result as degraded, so a quote from it is traceable", async () => {
     const result = await new StraightLineRouting().route({ from: SETIF, to: BBA });
     expect(result.source).toBe("straight-line");

@@ -84,9 +84,19 @@ function scriptedPool(handlers: readonly Handler[]): {
 }
 
 function routing(overrides: Partial<RoutingPort> = {}): RoutingPort {
+  const fixed = { distanceMeters: 4_000, durationSeconds: 420, source: "osrm" as const };
   return {
     id: "fake-osrm",
-    route: () => Promise.resolve({ distanceMeters: 4_000, durationSeconds: 420, source: "osrm" }),
+    route: () => Promise.resolve(fixed),
+    routeDetailed: () =>
+      Promise.resolve({
+        ...fixed,
+        geometry: [
+          [5.41, 36.19],
+          [4.76, 36.07],
+        ],
+        steps: [],
+      }),
     ...overrides,
   };
 }
@@ -261,6 +271,7 @@ describe("the candidate query", () => {
     const unavailable: RoutingPort = {
       id: "osrm",
       route: () => Promise.reject(new RoutingUnavailableError("http://osrm:5000", "down")),
+      routeDetailed: () => Promise.reject(new RoutingUnavailableError("http://osrm:5000", "down")),
     };
     const service = new DispatchService(pool, unavailable, recordingState());
 
