@@ -38,6 +38,8 @@ interface FakeRows {
   readonly heldStatus?: string | undefined;
   /** How many dispatch rounds the request has already spent. */
   readonly attempts?: number | undefined;
+  /** Distance from the provider's stored position to the pickup; null = no position. */
+  readonly arrivalMeters?: number | null | undefined;
 }
 
 function fakePool(rows: FakeRows): pg.Pool {
@@ -57,6 +59,13 @@ function fakePool(rows: FakeRows): pg.Pool {
       return Promise.resolve({
         rowCount: rows.heldStatus === undefined ? 0 : 1,
         rows: rows.heldStatus === undefined ? [] : [{ request_id: REQUEST }],
+      });
+    }
+    if (text.includes("ST_Distance(r.pickup")) {
+      const meters = rows.arrivalMeters === undefined ? 10 : rows.arrivalMeters;
+      return Promise.resolve({
+        rowCount: 1,
+        rows: [{ meters }],
       });
     }
     if (text.includes("SELECT r.status")) {
@@ -174,6 +183,7 @@ function controller(
     { shouldAccept: () => true, record: () => undefined } as never,
     state as unknown as RequestStateMachine,
     queue,
+    { ARRIVAL_RADIUS_METERS: 150, ARRIVAL_MANUAL_RADIUS_METERS: 500 } as never,
   );
   return { controller: built, gateway, queue };
 }
@@ -268,6 +278,40 @@ describe("POST /v1/providers/me/jobs/:id/status", () => {
     expect(loaded.status).toBe("LOADING");
     expect(loaded.previousStatus).toBe("ARRIVED");
     expect(state.attempts).toEqual([{ to: "LOADING", reason: null }]);
+  });
+
+  it("refuses an automatic arrival more than the limit from the pickup", async () => {
+    const state = new FakeState("EN_ROUTE");
+    const { controller: built } = controller(
+      { providerId: PROVIDER_ROW, heldStatus: "EN_ROUTE", arrivalMeters: 300 },
+      state,
+    );
+
+    await expect(
+      built.jobStatus(REQUEST, { status: "ARRIVED" }, PROVIDER_CALLER),
+    ).rejects.toMatchObject({
+      code: "conflict",
+      details: { reason: "arrival_too_far", distanceMeters: 300, limitMeters: 150 },
+    });
+    // No transition was attempted: a refused arrival must not move the job.
+    expect(state.attempts).toEqual([]);
+  });
+
+  it("accepts a manual arrival inside the larger limit and audits it", async () => {
+    const state = new FakeState("EN_ROUTE");
+    const { controller: built } = controller(
+      { providerId: PROVIDER_ROW, heldStatus: "EN_ROUTE", arrivalMeters: 300 },
+      state,
+    );
+
+    const result = (await built.jobStatus(
+      REQUEST,
+      { status: "ARRIVED", manual: true },
+      PROVIDER_CALLER,
+    )) as { status: string };
+
+    expect(result.status).toBe("ARRIVED");
+    expect(state.attempts).toEqual([{ to: "ARRIVED", reason: null }]);
   });
 
   it("moves a held job forward and tells the customer's room", async () => {
@@ -414,6 +458,7 @@ describe("POST /v1/providers/me/location", () => {
       positions as never,
       new FakeState("ACCEPTED") as unknown as RequestStateMachine,
       fakeQueue(),
+      { ARRIVAL_RADIUS_METERS: 150, ARRIVAL_MANUAL_RADIUS_METERS: 500 } as never,
     );
     return { controller: built, gateway };
   }

@@ -78,8 +78,18 @@ export class OffersController {
       });
     }
 
-    const request = await this.pool.query<{ id: string; status: string; lat: number; lng: number }>(
-      `SELECT id, status, ST_Y(pickup::geometry) AS lat, ST_X(pickup::geometry) AS lng
+    const request = await this.pool.query<{
+      id: string;
+      status: string;
+      lat: number;
+      lng: number;
+      destination_lat: number | null;
+      destination_lng: number | null;
+    }>(
+      `SELECT id, status,
+              ST_Y(pickup::geometry) AS lat, ST_X(pickup::geometry) AS lng,
+              ST_Y(destination::geometry) AS destination_lat,
+              ST_X(destination::geometry) AS destination_lng
          FROM service_requests WHERE id = $1`,
       [outcome.requestId],
     );
@@ -113,7 +123,12 @@ export class OffersController {
     return {
       requestId: outcome.requestId,
       status: row?.status ?? "ACCEPTED",
+      // EXACT after acceptance: the provider now holds the job and must drive to the door.
       pickup: row === undefined ? null : { lat: Number(row.lat), lng: Number(row.lng) },
+      destination:
+        row?.destination_lat === null || row?.destination_lat === undefined
+          ? null
+          : { lat: Number(row.destination_lat), lng: Number(row.destination_lng) },
     };
   }
 

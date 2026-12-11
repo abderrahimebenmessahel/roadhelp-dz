@@ -36,7 +36,8 @@ import type { DispatchQueuePort, RequestStateMachine } from "@roadhelp/dispatch"
 import { dispatchJobFor } from "@roadhelp/dispatch";
 import { CurrentCaller, requireCaller } from "../audit/caller.decorator.js";
 import type { Caller } from "../audit/audit-log.service.js";
-import { PG_POOL } from "../app.tokens.js";
+import { ENV_TOKEN, PG_POOL } from "../app.tokens.js";
+import type { Env } from "../config/env.schema.js";
 import { RealtimeGateway } from "../realtime/realtime.gateway.js";
 import { PositionIngest } from "../realtime/position.ingest.js";
 import {
@@ -48,6 +49,7 @@ import {
 import { DISPATCH_QUEUE, REQUEST_STATE_MACHINE } from "./tokens.js";
 import { RateLimit, RateLimitGuard } from "./rate-limit.guard.js";
 import { providerIdFor as providerScopeFor } from "./provider-scope.js";
+import { coarsen } from "./coords.js";
 
 const OK = HttpStatus.OK;
 
@@ -83,6 +85,7 @@ export class ProviderJobsController {
     @Inject(PositionIngest) private readonly positions: PositionIngest,
     @Inject(REQUEST_STATE_MACHINE) private readonly state: RequestStateMachine,
     @Inject(DISPATCH_QUEUE) private readonly queue: DispatchQueuePort,
+    @Inject(ENV_TOKEN) private readonly env: Env,
   ) {}
 
   /** The open offers this provider must answer, nearest first. */
@@ -108,11 +111,15 @@ export class ProviderJobsController {
       vehicle_class: string;
       lat: number;
       lng: number;
+      destination_lat: number | null;
+      destination_lng: number | null;
       price_snapshot: unknown;
     }>(
       `SELECT o.id, o.request_id, o.rank, o.expires_at, o.distance_m, o.eta_s, o.status,
               r.problem_type, r.vehicle_class, r.price_snapshot,
-              ST_Y(r.pickup::geometry) AS lat, ST_X(r.pickup::geometry) AS lng
+              ST_Y(r.pickup::geometry) AS lat, ST_X(r.pickup::geometry) AS lng,
+              ST_Y(r.destination::geometry) AS destination_lat,
+              ST_X(r.destination::geometry) AS destination_lng
          FROM offers o JOIN service_requests r ON r.id = o.request_id
         WHERE o.provider_id = $1 AND o.status = 'OFFERED'
         ORDER BY o.distance_m NULLS LAST, o.rank`,
@@ -133,7 +140,13 @@ export class ProviderJobsController {
         // The fixed price is shown to the provider too: an offer that hides its price is an offer
         // that gets declined for the wrong reason (ADR-0010).
         price: row.price_snapshot,
-        pickup: { lat: Number(row.lat), lng: Number(row.lng) },
+        // COARSENED: an unaccepted offer does not reveal the customer's doorway. The accept response
+        // and the held-job routes are where the exact point appears (docs/SECURITY.md §5).
+        pickup: coarsen({ lat: Number(row.lat), lng: Number(row.lng) }),
+        destination:
+          row.destination_lat === null
+            ? null
+            : coarsen({ lat: Number(row.destination_lat), lng: Number(row.destination_lng) }),
       })),
     };
   }
@@ -325,6 +338,17 @@ export class ProviderJobsController {
     const target =
       input.status === "CANCELLED" ? statusAfterProviderCancellation(current) : input.status;
 
+    // ARRIVAL IS THE ONE TRANSITION THE SERVER CHECKS AGAINST THE PHYSICAL WORLD.
+    //
+    // The app detects arrival within 75 m for 10 s and writes ARRIVED automatically; this validates
+    // the stored position against a configurable radius (default 150 m, wider than the client's
+    // trigger so GPS noise cannot refuse a real arrival). The manual fallback uses a larger radius
+    // and writes an audit row, because "I have arrived" from further away is the one claim a driver
+    // could make without evidence.
+    if (target === "ARRIVED") {
+      await this.assertArrival(requestId, providerId, user.userId, input.manual === true);
+    }
+
     const reason =
       input.reason ?? (input.status === "CANCELLED" ? "provider released the job" : null);
 
@@ -426,5 +450,63 @@ export class ProviderJobsController {
    */
   private async providerIdFor(userId: string, role: string): Promise<string> {
     return providerScopeFor(this.pool, userId, role);
+  }
+
+  /**
+   * Validate an arrival against the provider's stored position.
+   *
+   * A missing position is only acceptable through the MANUAL path (a phone that cannot get a fix is
+   * exactly the case the fallback exists for), and that path is audited either way.
+   */
+  private async assertArrival(
+    requestId: string,
+    providerId: string,
+    providerUserId: string,
+    manual: boolean,
+  ): Promise<void> {
+    const result = await this.pool.query<{ meters: number | null }>(
+      `SELECT ST_Distance(r.pickup, p.last_position) AS meters
+         FROM service_requests r JOIN providers p ON p.id = $2
+        WHERE r.id = $1`,
+      [requestId, providerId],
+    );
+    const meters = result.rows[0]?.meters ?? null;
+    const limit = manual ? this.env.ARRIVAL_MANUAL_RADIUS_METERS : this.env.ARRIVAL_RADIUS_METERS;
+
+    if (meters === null) {
+      if (!manual) {
+        throw new DomainError(
+          "conflict",
+          "a current position is required to confirm arrival; use the manual arrival if GPS is unavailable",
+          { reason: "position_unavailable" },
+        );
+      }
+      await this.auditManualArrival(requestId, providerUserId, null, limit);
+      return;
+    }
+    if (meters > limit) {
+      throw new DomainError(
+        "conflict",
+        `the reported position is ${String(Math.round(meters))} m from the pickup; the limit is ${String(limit)} m`,
+        { reason: "arrival_too_far", distanceMeters: Math.round(meters), limitMeters: limit },
+      );
+    }
+    if (manual) {
+      await this.auditManualArrival(requestId, providerUserId, Math.round(meters), limit);
+    }
+  }
+
+  /** Append-only record of a manual arrival: who, how far, against which limit. */
+  private async auditManualArrival(
+    requestId: string,
+    providerUserId: string,
+    distanceMeters: number | null,
+    limitMeters: number,
+  ): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO audit_log (actor_id, actor_role, action, entity_type, entity_id, after)
+       VALUES ($1, 'PROVIDER', 'provider.arrival.manual', 'service_request', $2, $3::jsonb)`,
+      [providerUserId, requestId, JSON.stringify({ distanceMeters, limitMeters })],
+    );
   }
 }

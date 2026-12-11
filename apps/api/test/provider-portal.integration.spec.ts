@@ -104,7 +104,16 @@ async function insertUser(
 const PATH_TO_STATUS: Readonly<Record<string, readonly string[]>> = {
   AWAITING_CONFIRMATION: ["PENDING_PRICING", "AWAITING_CONFIRMATION"],
   SEARCHING: ["PENDING_PRICING", "AWAITING_CONFIRMATION", "SEARCHING"],
+  OFFERED: ["PENDING_PRICING", "AWAITING_CONFIRMATION", "SEARCHING", "OFFERED"],
   ACCEPTED: ["PENDING_PRICING", "AWAITING_CONFIRMATION", "SEARCHING", "OFFERED", "ACCEPTED"],
+  EN_ROUTE: [
+    "PENDING_PRICING",
+    "AWAITING_CONFIRMATION",
+    "SEARCHING",
+    "OFFERED",
+    "ACCEPTED",
+    "EN_ROUTE",
+  ],
   IN_PROGRESS: [
     "PENDING_PRICING",
     "AWAITING_CONFIRMATION",
@@ -137,9 +146,31 @@ const PATH_TO_STATUS: Readonly<Record<string, readonly string[]>> = {
 const ROUTE_SECONDS = 420;
 
 function fakeRouting(): RoutingPort {
+  const summary = { distanceMeters: 1000, durationSeconds: ROUTE_SECONDS, source: "osrm" as const };
   return {
-    route: () => Promise.resolve({ distanceMeters: 1000, durationSeconds: ROUTE_SECONDS }),
-  } as unknown as RoutingPort;
+    id: "fake-osrm",
+    route: () => Promise.resolve(summary),
+    routeDetailed: (request) =>
+      Promise.resolve({
+        ...summary,
+        geometry: [
+          [request.from.lng, request.from.lat],
+          [request.to.lng, request.to.lat],
+        ],
+        steps: [
+          {
+            distanceMeters: 1000,
+            durationSeconds: ROUTE_SECONDS,
+            name: "طريق العلمة",
+            maneuver: {
+              type: "depart",
+              modifier: null,
+              location: request.from,
+            },
+          },
+        ],
+      }),
+  };
 }
 
 /** One request, with the ACCEPTED offer that says which class served it.
@@ -200,8 +231,8 @@ async function insertDispatchedRequest(
     ]);
   }
   await client.query(
-    `INSERT INTO offers (request_id, provider_id, rank, status, expires_at)
-     VALUES ($1, $2, 1, 'ACCEPTED', now() + interval '5 minutes')`,
+    `INSERT INTO offers (request_id, provider_id, rank, status, responded_at, expires_at)
+     VALUES ($1, $2, 1, 'ACCEPTED', now(), now() + interval '5 minutes')`,
     [requestId, options.providerId],
   );
   if (options.completedAt !== undefined) {
@@ -421,6 +452,258 @@ describe("the provider portal against a real database", () => {
       await stopStack(stack);
     }
   });
+
+  it("computes the two rates over their documented windows and sums today's earnings", async () => {
+    const stack = await startStack();
+    try {
+      // Five won jobs today; one is released by the provider (cancellation 1/5).
+      const wonIds: string[] = [];
+      for (let index = 0; index < 5; index += 1) {
+        wonIds.push(
+          await insertDispatchedRequest(stack.db.client, {
+            customerId: stack.fixture.customerId,
+            providerId: stack.fixture.providerId,
+            lat: 36.753291,
+            lng: 3.058741,
+            status: "DONE",
+            totalMinor: 1000,
+            completedAt: new Date().toISOString(),
+          }),
+        );
+      }
+      // A sixth accepted job that the provider released. It is not one of today's DONE jobs, so the
+      // cancellation denominator is 6 (five completed + one released) while today stays 5.
+      const releasedId = await insertDispatchedRequest(stack.db.client, {
+        customerId: stack.fixture.customerId,
+        providerId: stack.fixture.providerId,
+        lat: 36.753291,
+        lng: 3.058741,
+        status: "ACCEPTED",
+        totalMinor: 1000,
+      });
+      await stack.db.client.query(`UPDATE offers SET status = 'CANCELLED' WHERE request_id = $1`, [
+        releasedId,
+      ]);
+      await stack.db.client.query(
+        `INSERT INTO request_status_history (request_id, from_status, to_status, actor_role)
+         VALUES ($1, 'ACCEPTED', 'CANCELLED', 'PROVIDER')`,
+        [releasedId],
+      );
+
+      // One declined and one expired offer: the acceptance denominator becomes 7.
+      for (const status of ["DECLINED", "EXPIRED"] as const) {
+        const requestId = await insertDispatchedRequest(stack.db.client, {
+          customerId: stack.fixture.customerId,
+          providerId: stack.fixture.providerId,
+          lat: 36.753291,
+          lng: 3.058741,
+          status: "SEARCHING",
+          totalMinor: 1000,
+        });
+        await stack.db.client.query(
+          `UPDATE offers SET status = $2, responded_at = now() WHERE request_id = $1`,
+          [requestId, status],
+        );
+      }
+
+      const response = await stack.app
+        .as(stack.fixture.providerUserId, "PROVIDER")
+        .get("/v1/providers/me/dashboard")
+        .expect(200);
+      const body = bodyOf<{
+        today: { totalMinor: number; jobs: number };
+        acceptance: { rate: number | null; matched: number; total: number };
+        cancellation: { rate: number | null; matched: number; total: number };
+      }>(response);
+
+      expect(body.today).toMatchObject({ totalMinor: 5000, jobs: 5 });
+      // 5 ACCEPTED / (5 + 1 DECLINED + 1 EXPIRED).
+      expect(body.acceptance).toEqual({ rate: 0.7143, matched: 5, total: 7 });
+      // 1 release / (5 completed + 1 released) won.
+      expect(body.cancellation).toEqual({ rate: 0.1667, matched: 1, total: 6 });
+    } finally {
+      await stopStack(stack);
+    }
+  }, 240_000);
+
+  it("returns a null rate below five events and derives notifications", async () => {
+    const stack = await startStack();
+    try {
+      const requestId = await insertDispatchedRequest(stack.db.client, {
+        customerId: stack.fixture.customerId,
+        providerId: stack.fixture.providerId,
+        lat: 36.753291,
+        lng: 3.058741,
+        status: "OFFERED",
+        totalMinor: 1000,
+      });
+      await stack.db.client.query("UPDATE offers SET status = 'OFFERED' WHERE request_id = $1", [
+        requestId,
+      ]);
+
+      const response = await stack.app
+        .as(stack.fixture.providerUserId, "PROVIDER")
+        .get("/v1/providers/me/dashboard")
+        .expect(200);
+      const body = bodyOf<{
+        acceptance: { rate: number | null };
+        cancellation: { rate: number | null };
+        notifications: { kind: string }[];
+      }>(response);
+
+      expect(body.acceptance.rate).toBeNull();
+      expect(body.cancellation.rate).toBeNull();
+      expect(body.notifications.map((item) => item.kind)).toContain("OPEN_OFFER");
+    } finally {
+      await stopStack(stack);
+    }
+  }, 240_000);
+
+  it("returns both legs of an incoming offer, coarsened before acceptance", async () => {
+    const stack = await startStack();
+    try {
+      const requestId = await insertDispatchedRequest(stack.db.client, {
+        customerId: stack.fixture.customerId,
+        providerId: stack.fixture.providerId,
+        lat: 36.753291,
+        lng: 3.058741,
+        status: "OFFERED",
+        totalMinor: 218430,
+      });
+      await stack.db.client.query(
+        `UPDATE service_requests
+            SET destination = ST_SetSRID(ST_MakePoint(3.104321, 36.781234), 4326)::geography,
+                destination_type = 'CUSTOM_PIN'
+          WHERE id = $1`,
+        [requestId],
+      );
+      const offer = await stack.db.client.query<{ id: string }>(
+        "SELECT id FROM offers WHERE request_id = $1",
+        [requestId],
+      );
+      await stack.db.client.query("UPDATE offers SET status = 'OFFERED' WHERE request_id = $1", [
+        requestId,
+      ]);
+      const offerId = offer.rows[0]?.id;
+      if (offerId === undefined) throw new Error("fixture offer missing");
+
+      const response = await stack.app
+        .as(stack.fixture.providerUserId, "PROVIDER")
+        .get(`/v1/providers/me/offers/${offerId}/route`)
+        .expect(200);
+      const body = bodyOf<{
+        coarsened: boolean;
+        pickup: { lat: number; lng: number };
+        destination: { lat: number; lng: number };
+        legs: { toPickup: { geometry: number[][] } | null; toDestination: { steps: unknown[] } };
+      }>(response);
+
+      expect(body.coarsened).toBe(true);
+      // Three decimals: 36.753291 -> 36.753, 3.058741 -> 3.059.
+      expect(body.pickup).toEqual({ lat: 36.753, lng: 3.059 });
+      expect(body.destination).toEqual({ lat: 36.781, lng: 3.104 });
+      expect(body.legs.toPickup?.geometry).toHaveLength(2);
+      expect(body.legs.toDestination.steps).toHaveLength(1);
+    } finally {
+      await stopStack(stack);
+    }
+  }, 240_000);
+
+  it("refuses another provider and a customer the offer route", async () => {
+    const stack = await startStack();
+    try {
+      const requestId = await insertDispatchedRequest(stack.db.client, {
+        customerId: stack.fixture.customerId,
+        providerId: stack.fixture.providerId,
+        lat: 36.753291,
+        lng: 3.058741,
+        status: "OFFERED",
+        totalMinor: 1000,
+      });
+      const offer = await stack.db.client.query<{ id: string }>(
+        "SELECT id FROM offers WHERE request_id = $1",
+        [requestId],
+      );
+      const offerId = offer.rows[0]?.id;
+      if (offerId === undefined) throw new Error("fixture offer missing");
+
+      await stack.app
+        .as(stack.fixture.customerId, "CUSTOMER")
+        .get(`/v1/providers/me/offers/${offerId}/route`)
+        .expect(403);
+    } finally {
+      await stopStack(stack);
+    }
+  }, 240_000);
+
+  it("returns the held job's leg exactly, from the live position", async () => {
+    const stack = await startStack();
+    try {
+      const requestId = await insertDispatchedRequest(stack.db.client, {
+        customerId: stack.fixture.customerId,
+        providerId: stack.fixture.providerId,
+        lat: 36.753291,
+        lng: 3.058741,
+        status: "EN_ROUTE",
+        totalMinor: 218430,
+      });
+      await stack.db.client.query(
+        `UPDATE service_requests
+            SET destination = ST_SetSRID(ST_MakePoint(3.104321, 36.781234), 4326)::geography,
+                destination_type = 'CUSTOM_PIN'
+          WHERE id = $1`,
+        [requestId],
+      );
+
+      const response = await stack.app
+        .as(stack.fixture.providerUserId, "PROVIDER")
+        .get(`/v1/providers/me/jobs/${requestId}/route`)
+        .query({ fromLat: 36.75, fromLng: 3.05, leg: "toPickup" })
+        .expect(200);
+      const body = bodyOf<{
+        leg: string;
+        from: { lat: number; lng: number };
+        to: { lat: number; lng: number };
+        geometry: number[][];
+      }>(response);
+      expect(body.leg).toBe("toPickup");
+      expect(body.from).toEqual({ lat: 36.75, lng: 3.05 });
+      // EXACT pickup, not coarsened: this provider holds the job.
+      expect(body.to).toEqual({ lat: 36.753291, lng: 3.058741 });
+      expect(body.geometry).toHaveLength(2);
+
+      const toDestination = await stack.app
+        .as(stack.fixture.providerUserId, "PROVIDER")
+        .get(`/v1/providers/me/jobs/${requestId}/route`)
+        .query({ leg: "toDestination" })
+        .expect(200);
+      expect(bodyOf<{ to: { lat: number } }>(toDestination).to.lat).toBe(36.781234);
+    } finally {
+      await stopStack(stack);
+    }
+  }, 240_000);
+
+  it("refuses the job route to a provider who does not hold it", async () => {
+    const stack = await startStack();
+    try {
+      const otherUserId = await insertUser(stack.db.client, "PROVIDER", "00005555");
+      const requestId = await insertDispatchedRequest(stack.db.client, {
+        customerId: stack.fixture.customerId,
+        providerId: stack.fixture.providerId,
+        lat: 36.753291,
+        lng: 3.058741,
+        status: "EN_ROUTE",
+        totalMinor: 1000,
+      });
+
+      await stack.app
+        .as(otherUserId, "PROVIDER")
+        .get(`/v1/providers/me/jobs/${requestId}/route`)
+        .expect(403);
+    } finally {
+      await stopStack(stack);
+    }
+  }, 240_000);
 
   it("refuses a customer caller before any provider row is read", async () => {
     const stack = await startStack();

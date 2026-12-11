@@ -112,6 +112,13 @@ export const PROVIDER_JOB_STATUSES = [
 export const ProviderJobStatusSchema = z.object({
   status: z.enum(PROVIDER_JOB_STATUSES),
   reason: z.string().max(500).optional(),
+  /**
+   * True only when the provider pressed the manual "I have arrived" button.
+   *
+   * The server applies a LARGER radius and writes an audit row: a manual arrival is a legitimate
+   * poor-GPS path, and it is also the path someone could use to claim an arrival they did not make.
+   */
+  manual: z.boolean().optional(),
 });
 
 /** Parse the idempotency key the client minted on its device, from the header. */
@@ -195,6 +202,7 @@ export function parseAvailability(raw: unknown): { isOnline: boolean } {
 export function parseProviderJobStatus(raw: unknown): {
   status: (typeof PROVIDER_JOB_STATUSES)[number];
   reason?: string | undefined;
+  manual?: boolean | undefined;
 } {
   const parsed = ProviderJobStatusSchema.safeParse(raw);
   if (!parsed.success) reject(parsed.error);

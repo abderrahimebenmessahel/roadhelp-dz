@@ -476,11 +476,29 @@ export class RequestsController {
             })
           ).distanceMeters;
     const quote = await this.tariffs.compute({ distanceMeters, vehicleClass: input.vehicleClass });
+    const result = quote.result;
     return {
       totalMinor: quote.total.amountMinor,
       currency: quote.total.currency,
       distanceMeters,
-      capApplied: quote.result.capApplied,
+      capApplied: result.capApplied,
+      // The breakdown the engine already computed, frozen with the total. No second calculation and
+      // no pricing change: it makes "base + km × trip km + surcharges, capped" explainable later.
+      breakdown: {
+        baseFareMinor: result.baseFareMinor,
+        distanceFareMinor: result.distanceFareMinor,
+        billableKm: result.billableKm,
+        vehicleMultiplierBp: result.vehicleMultiplierBp,
+        subtotalMinor: result.subtotalMinor,
+        surcharges: result.surcharges.map((surcharge) => ({
+          code: surcharge.code,
+          amountMinor: surcharge.amountMinor,
+          rateBp: surcharge.rateBp,
+          labelKey: surcharge.labelKey,
+        })),
+        minFareApplied: result.minFareApplied,
+        tariffVersion: result.tariffVersion,
+      },
     };
   }
 

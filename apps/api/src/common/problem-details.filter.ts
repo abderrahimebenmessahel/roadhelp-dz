@@ -77,6 +77,10 @@ export class ProblemDetailsFilter implements ExceptionFilter {
         detail: exception.message,
         code: exception.code,
         requestId,
+        // Developer-authored machine details only (`reason`, `distanceMeters`, `limitMeters`, …).
+        // The filter's rule is that a message not safe to show must not reach it; the same applies
+        // to these, and no route puts a stack, SQL or credential in them.
+        ...(Object.keys(exception.details).length === 0 ? {} : { details: exception.details }),
       });
       return;
     }

@@ -235,6 +235,32 @@ describe("the request routes against a real database", () => {
       expect(bodyOf<{ price?: { totalMinor?: number } }>(clean).price?.totalMinor).toBeGreaterThan(
         100,
       );
+
+      // The frozen snapshot now carries the engine's breakdown, so the provider card can explain
+      // "base + km × trip km + surcharges" instead of showing a number nobody can audit. This asserts
+      // the breakdown is CONSISTENT with the engine's own result, not a second calculation.
+      const priced = bodyOf<{
+        price?: {
+          totalMinor?: number;
+          distanceMeters?: number;
+          breakdown?: {
+            baseFareMinor?: number;
+            distanceFareMinor?: number;
+            billableKm?: number;
+            subtotalMinor?: number;
+            tariffVersion?: number;
+          };
+        };
+      }>(clean).price;
+      const breakdown = priced?.breakdown;
+      expect(breakdown).toBeDefined();
+      expect(breakdown?.billableKm).toBe(
+        Math.max(1, Math.ceil((priced?.distanceMeters ?? 0) / 1000)),
+      );
+      expect((breakdown?.baseFareMinor ?? 0) + (breakdown?.distanceFareMinor ?? 0)).toBe(
+        breakdown?.subtotalMinor,
+      );
+      expect(breakdown?.tariffVersion).toBeGreaterThan(0);
     } finally {
       await stopStack(stack);
     }
@@ -432,7 +458,39 @@ describe("the request routes against a real database", () => {
       expect(moved.status).toBe(200);
       expect(bodyOf<{ broadcastingTo?: unknown }>(moved).broadcastingTo).toBe(id);
 
-      for (const status of ["EN_ROUTE", "ARRIVED", "IN_PROGRESS", "DONE"]) {
+      // ACCEPTED -> EN_ROUTE first: ARRIVED is only legal from EN_ROUTE in the state machine.
+      const enRoute = await provider
+        .post(`/v1/providers/me/jobs/${id}/status`)
+        .send({ status: "EN_ROUTE" });
+      expect(enRoute.status, JSON.stringify(enRoute.body)).toBe(200);
+
+      // ARRIVAL IS VALIDATED AGAINST THE STORED POSITION. Move the provider ~300 m away: the
+      // automatic radius (150 m) refuses, the manual fallback (500 m) accepts and writes an audit row.
+      await stack.db.client.query(
+        `UPDATE providers SET last_position = ST_SetSRID(ST_MakePoint(5.41, 36.1927), 4326)::geography
+          WHERE id = $1`,
+        [providerId],
+      );
+      const tooFar = await provider
+        .post(`/v1/providers/me/jobs/${id}/status`)
+        .send({ status: "ARRIVED" });
+      expect(tooFar.status).toBe(409);
+      expect(bodyOf<{ details?: { reason?: string } }>(tooFar).details?.reason).toBe(
+        "arrival_too_far",
+      );
+
+      const manual = await provider
+        .post(`/v1/providers/me/jobs/${id}/status`)
+        .send({ status: "ARRIVED", manual: true });
+      expect(manual.status, JSON.stringify(manual.body)).toBe(200);
+      const audit = await stack.db.client.query<{ count: string }>(
+        `SELECT count(*) FROM audit_log
+          WHERE entity_id = $1 AND action = 'provider.arrival.manual'`,
+        [id],
+      );
+      expect(Number(audit.rows[0]?.count)).toBe(1);
+
+      for (const status of ["IN_PROGRESS", "DONE"]) {
         const step = await provider.post(`/v1/providers/me/jobs/${id}/status`).send({ status });
         expect(step.status, `moving to ${status} failed: ${JSON.stringify(step.body)}`).toBe(200);
         expect(bodyOf<{ status?: string }>(step).status).toBe(status);

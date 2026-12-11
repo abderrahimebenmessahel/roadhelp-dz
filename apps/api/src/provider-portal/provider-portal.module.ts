@@ -13,12 +13,20 @@
 import { Module } from "@nestjs/common";
 import { AuthModule } from "../auth/auth.module.js";
 import { RateLimitGuard } from "../dispatch/rate-limit.guard.js";
+import { RoutingModule } from "../routing/routing.module.js";
+import { DashboardController } from "./dashboard.controller.js";
 import { EarningsController } from "./earnings.controller.js";
+import { ProviderRoutesController } from "./routes.controller.js";
 import { StagingController } from "./staging.controller.js";
 
 @Module({
-  imports: [AuthModule],
-  controllers: [EarningsController, StagingController],
+  imports: [AuthModule, RoutingModule],
+  controllers: [
+    DashboardController,
+    EarningsController,
+    ProviderRoutesController,
+    StagingController,
+  ],
   providers: [RateLimitGuard],
 })
 export class ProviderPortalModule {}

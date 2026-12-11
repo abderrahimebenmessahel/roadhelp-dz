@@ -112,6 +112,15 @@ export const envSchema = z.object({
 
   // Dispatch defaults (Phase 2 wires the engine; these are the values the engine will read).
   OFFER_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(45),
+  /**
+   * How close the provider's reported position must be for an AUTOMATIC arrival.
+   *
+   * 150 m is wider than the client's own 75 m trigger on purpose: GPS noise between the app's check
+   * and the write must not refuse an arrival the driver legitimately reached.
+   */
+  ARRIVAL_RADIUS_METERS: z.coerce.number().int().positive().default(150),
+  /** The manual "وصلت" fallback for poor GPS, wider and audited (docs/DECISIONS in ASSUMPTIONS). */
+  ARRIVAL_MANUAL_RADIUS_METERS: z.coerce.number().int().positive().default(500),
   MAX_DISPATCH_ROUNDS: z.coerce.number().int().positive().default(5),
 
   RATE_LIMIT_GLOBAL_RPM: z.coerce.number().int().positive().default(600),
