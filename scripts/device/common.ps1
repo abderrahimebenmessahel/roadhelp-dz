@@ -245,6 +245,92 @@ function Invoke-Psql([string]$Sql) {
 }
 
 # ---------------------------------------------------------------------------------------------------
+# node_modules readability.
+#
+# Metro's FallbackWatcher (used when watchman is absent, which is the normal case on Windows) walks
+# node_modules with `walker` and calls `lstat` on each entry. If Windows refuses that call — a file
+# held while pnpm was still linking, antivirus scanning, or an ACL inherited from a sandbox — the
+# watch fails with EACCES and the dev server exits. The failure names one path and hides the cause.
+#
+# This walk reports every entry whose attributes or directory listing cannot be read. It does NOT
+# follow junctions: pnpm's links to the .pnpm store would otherwise be visited repeatedly (and could
+# cycle). Limiting the walk is explicit; a truncated scan is reported as such, never as "clean".
+# ---------------------------------------------------------------------------------------------------
+
+function Test-NodeModulesReadable {
+    param(
+        [string]$Root = (Join-Path $script:RepoRoot "node_modules"),
+        [int]$MaxEntries = 250000
+    )
+    $unreadable = New-Object System.Collections.Generic.List[string]
+    $stack = New-Object System.Collections.Stack
+    $stack.Push($Root)
+    $count = 0
+    $truncated = $false
+
+    while ($stack.Count -gt 0) {
+        $directory = [string]$stack.Pop()
+        try {
+            $entries = [System.IO.Directory]::EnumerateFileSystemEntries($directory)
+            foreach ($entry in $entries) {
+                $count += 1
+                if ($count -gt $MaxEntries) {
+                    $truncated = $true
+                    break
+                }
+                try {
+                    $attributes = [System.IO.File]::GetAttributes($entry)
+                    if (($attributes -band [System.IO.FileAttributes]::Directory) -ne 0 -and
+                        ($attributes -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) {
+                        $stack.Push($entry)
+                    }
+                } catch {
+                    # A file that vanished between enumeration and stat is not a readability problem:
+                    # Metro's crawler ignores ENOENT too. Access denied and sharing violations are.
+                    if (Test-IsAccessDeniedError $_) { $unreadable.Add($entry) }
+                }
+            }
+        } catch {
+            if (Test-IsAccessDeniedError $_) { $unreadable.Add($directory) }
+        }
+        if ($truncated) { break }
+    }
+
+    return [pscustomobject]@{
+        Root = $Root
+        Entries = $count
+        Unreadable = $unreadable.ToArray()
+        Truncated = $truncated
+    }
+}
+
+# Access denied, or an I/O error that is not "the entry disappeared". Used by the walk above so a
+# package manager finishing a delete does not make the doctor cry wolf. The .NET calls used here wrap
+# the real exception in a MethodInvocationException, so the chain is inspected.
+function Test-IsAccessDeniedError($ErrorRecord) {
+    $exception = $ErrorRecord.Exception
+    while ($null -ne $exception) {
+        if ($exception -is [System.UnauthorizedAccessException] -or
+            $exception -is [System.Security.SecurityException]) {
+            return $true
+        }
+        if ($exception -is [System.IO.FileNotFoundException] -or
+            $exception -is [System.IO.DirectoryNotFoundException]) {
+            return $false
+        }
+        $exception = $exception.InnerException
+    }
+    # Unknown I/O failure (sharing violation, filter driver): fail closed and report the path.
+    return $true
+}
+
+# `true` when a path lives in a `.bin` directory. Metro's blockList ignores these trees, so an
+# unreadable shim there is a warning rather than a reason to stop the dev server.
+function Test-MetroIgnoredBinPath([string]$Path) {
+    return [bool]($Path -match "[\\/]node_modules[\\/](?:.*[\\/])?\.bin(?:[\\/]|$)")
+}
+
+# ---------------------------------------------------------------------------------------------------
 # Windows Firewall: which of the ports this app needs are already allowed, and by which rule.
 #
 # The tile port was the failure nobody saw: the API worked, the map stayed empty, and `prepare` had

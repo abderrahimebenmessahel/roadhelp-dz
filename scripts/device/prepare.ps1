@@ -22,7 +22,60 @@ Set-Location $script:RepoRoot
 
 Write-Host "== RoadHelp device test: prepare =="
 
+# Metro's FallbackWatcher (no watchman on Windows) calls lstat on every node_modules entry. One EACCES
+# there aborts the dev server with a stack trace that names a single shim. Check the tree first and say
+# what is wrong before Metro starts; `.bin`/`.cache` are ignored by metro.config.js, so unreadable
+# entries only there are warnings.
+function Start-MetroOrExplain([string[]]$StartArgs) {
+    Write-Host "Starting Metro..."
+    & pnpm @StartArgs
+    $code = $LASTEXITCODE
+    if ($code -eq 0) { return }
+    Write-Host ""
+    Write-Host "Metro exited with code $code." -ForegroundColor Red
+    Write-Host "If the output above names EACCES / permission denied in node_modules:"
+    Write-Host "  1. pnpm device:doctor    (prints every unreadable path)"
+    Write-Host "  2. close the program or antivirus scan holding it, or run pnpm install --force."
+    Write-Host "If it names port 8082, stop the other Metro process and retry."
+    exit $code
+}
+
+function Assert-NodeModulesReadable {
+    Write-Host "Checking node_modules readability (Metro crawls it without watchman)..."
+    $scan = Test-NodeModulesReadable
+    $ignoredBins = @()
+    $blocking = @()
+    foreach ($path in $scan.Unreadable) {
+        if (Test-MetroIgnoredBinPath $path) {
+            $ignoredBins += $path
+        } else {
+            $blocking += $path
+        }
+    }
+    foreach ($path in $ignoredBins) {
+        Write-Host "  ignored by Metro (.bin/.cache): $path" -ForegroundColor Yellow
+    }
+    if ($blocking.Count -gt 0) {
+        Write-Host ""
+        Write-Host "Metro cannot start: Windows refused to read these node_modules entries:" -ForegroundColor Red
+        foreach ($path in $blocking) {
+            Write-Host "  $path" -ForegroundColor Red
+        }
+        Write-Host ""
+        Write-Host "These are outside the .bin/.cache trees Metro ignores, so the crawler will fail."
+        Write-Host "Close the program or antivirus scan holding them, or run 'pnpm install --force',"
+        Write-Host "then retry. 'pnpm device:doctor' prints the same list."
+        exit 1
+    }
+    if ($scan.Truncated) {
+        Write-Host "  scan stopped at $($scan.Entries) entries; the rest was not checked." -ForegroundColor Yellow
+    } else {
+        Write-Host "  $($scan.Entries) entries scanned; none blocking." -ForegroundColor Green
+    }
+}
+
 Assert-Docker
+Assert-NodeModulesReadable
 
 $apiStatus = (& docker ps --filter "name=roadhelp-api" --format "{{.Status}}") -join ""
 if ($apiStatus -notmatch "healthy") {
@@ -136,7 +189,7 @@ if ($Emulator) {
         exit 0
     }
     Write-Host "Starting Metro for the emulator (127.0.0.1:8082)."
-    & pnpm @startArgs
+    Start-MetroOrExplain -StartArgs $startArgs
     exit 0
 }
 
@@ -163,4 +216,4 @@ if ($NoStart) {
 }
 
 Write-Host "Starting Metro. Scan the QR with the installed development build (not Expo Go)."
-& pnpm @startArgs
+Start-MetroOrExplain -StartArgs $startArgs

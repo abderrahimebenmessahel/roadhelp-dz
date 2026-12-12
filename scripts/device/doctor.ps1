@@ -24,20 +24,48 @@ function Fail([string]$Message) {
 
 Write-Host "== RoadHelp device doctor =="
 
+Write-Host "1/5 node_modules readability (Metro's fallback watcher calls lstat on every entry)..."
+$scan = Test-NodeModulesReadable
+Write-Host "  scanned $($scan.Entries) entries under $($scan.Root)"
+if ($scan.Truncated) {
+    Fail "the readability scan stopped at $($scan.Entries) entries; it is incomplete. Run 'pnpm install' and retry."
+}
+$ignoredBins = @()
+$blocking = @()
+foreach ($path in $scan.Unreadable) {
+    if (Test-MetroIgnoredBinPath $path) {
+        $ignoredBins += $path
+    } else {
+        $blocking += $path
+    }
+}
+foreach ($path in $ignoredBins) {
+    Write-Host "  IGNORED by Metro (blockList): $path" -ForegroundColor Yellow
+}
+if ($blocking.Count -gt 0) {
+    foreach ($path in $blocking) {
+        Write-Host "  UNREADABLE: $path" -ForegroundColor Red
+    }
+    Fail "Windows refused to read $($blocking.Count) node_modules entr(y/ies) outside the .bin/.cache trees Metro now ignores. Metro would fail on these, and a stale package could be bundled. Close the program or antivirus scan holding the path, or run 'pnpm install --force', then retry."
+}
+if ($ignoredBins.Count -eq 0) {
+    Write-Host "  no unreadable entries" -ForegroundColor Green
+}
+
 Push-Location $app
 try {
-    Write-Host "1/4 expo-doctor..."
+    Write-Host "2/5 expo-doctor..."
     & pnpm dlx --ignore-scripts expo-doctor@1.21.9
     if ($LASTEXITCODE -ne 0) { Fail "expo-doctor reported a problem." }
 
-    Write-Host "2/4 SDK version alignment (expo install --check)..."
+    Write-Host "3/5 SDK version alignment (expo install --check)..."
     & pnpm exec expo install --check
     if ($LASTEXITCODE -ne 0) { Fail "expo install --check found a mismatched package." }
 } finally {
     Pop-Location
 }
 
-Write-Host "3/4 temporary expo prebuild..."
+Write-Host "4/5 temporary expo prebuild..."
 $null = New-Item -ItemType Directory -Path $temporary
 try {
     $copy = @(
@@ -69,7 +97,7 @@ try {
         Fail "generated settings.gradle does not call useExpoModules()."
     }
 
-    Write-Host "4/4 autolinking resolution from the generated android/ directory..."
+    Write-Host "5/5 autolinking resolution from the generated android/ directory..."
     $jsonText = & node (Join-Path $script:RepoRoot "scripts/device/autolinking-config.cjs") $temporary 2>&1
     if ($LASTEXITCODE -ne 0) {
         Fail "the Gradle autolinking command failed: $jsonText"

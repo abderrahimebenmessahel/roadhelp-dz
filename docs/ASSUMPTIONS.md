@@ -557,3 +557,13 @@ These belong to the owner. The register records the absence of an answer on purp
   version (`~13.0.1`), imported lazily so a build without it stays silent rather than crashing. Every
   other screen works by reloading JS; the voice toggle needs the next native build. _If wrong_: the
   toggle is one button and KL-54 records the build requirement.
+- **A87 — Metro must never crawl node_modules `.bin` or `.cache`, and a readability failure is reported
+  before Metro starts.** Without watchman, `metro-file-map`'s FallbackWatcher walks node*modules and
+  `lstat`s every entry; Windows answered EACCES for a pnpm `.bin` shim after the last install and the
+  dev server died with a stack trace naming only that one path. `.bin` contains executable shims Metro
+  never bundles, so `resolver.blockList` now prunes those trees (it is passed to the file map as
+  `ignorePattern`, and FallbackWatcher filters directories with it before `lstat`). `pnpm
+device:doctor` and `device:prepare` walk the tree and print every unreadable entry: `.bin`/`.cache`
+  hits are warnings, anything else stops with a clear message. \_If wrong*: Metro starts without those
+  shims is proven by the crawl itself; the risk is a real module under `.cache` that Metro needed,
+  which no package manager layout produces.
