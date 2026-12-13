@@ -24,6 +24,22 @@ export function apiStatus(cause: unknown): number | undefined {
   return undefined;
 }
 
+/** A machine `reason` inside the problem's details (`arrival_too_far`, `position_unavailable`, …). */
+export function apiProblemReason(cause: unknown): string | undefined {
+  if (cause instanceof ApiError) {
+    const reason = cause.problem.details?.["reason"];
+    return typeof reason === "string" ? reason : undefined;
+  }
+  if (typeof cause === "object" && cause !== null) {
+    const details = (cause as { details?: unknown }).details;
+    if (typeof details === "object" && details !== null) {
+      const reason = (details as { reason?: unknown }).reason;
+      if (typeof reason === "string") return reason;
+    }
+  }
+  return undefined;
+}
+
 /** The RFC 7807 code (`invalid_refresh`, `offer_already_taken`, …), when the client managed to read one. */
 export function apiCode(cause: unknown): string | undefined {
   if (cause instanceof ApiError) return cause.problem.code;

@@ -46,6 +46,8 @@ import { failureLog, type FailureKind } from "../api/failure";
 import { firstAnswerable } from "../api/offers";
 import { alertNewOffer, loadOfferSound } from "../api/feedback";
 import { formatMoney, formatPercent } from "../api/format";
+import { isPoint } from "../api/geo";
+import { parseOfferRoute } from "../api/route";
 import { DEFAULT_MAP_CENTER, MapCanvas, type MapLine } from "../map/MapCanvas";
 import { OfferSheet } from "./OfferSheet";
 import { usePermissions } from "../hooks/usePermissions";
@@ -163,10 +165,20 @@ export function HomeScreen({
     setRouteFailed(false);
     if (current === null) return;
     const offerId = current.offer.offerId;
+    const offer = current.offer;
     let cancelled = false;
     void apiRequest((api) => api.readOfferRoute(offerId))
       .then((next) => {
-        if (!cancelled) setRoute(next);
+        if (cancelled) return;
+        const parsed = parseOfferRoute(next, {
+          offerId,
+          pickup: isPoint(offer.pickup) ? offer.pickup : null,
+          destination: isPoint(offer.destination) ? offer.destination : null,
+          price: offer.price,
+          expiresAt: offer.expiresAt,
+        });
+        if (parsed === null) setRouteFailed(true);
+        else setRoute(parsed);
       })
       .catch((cause) => {
         if (!cancelled) {
@@ -264,9 +276,10 @@ export function HomeScreen({
     }
   }
 
-  const center = provider ?? DEFAULT_MAP_CENTER;
-  const pickup = route?.pickup ?? current?.offer.pickup ?? null;
-  const destination = route?.destination ?? current?.offer.destination ?? null;
+  const center = isPoint(provider) ? provider : DEFAULT_MAP_CENTER;
+  const pickup = route?.pickup ?? (isPoint(current?.offer.pickup) ? current.offer.pickup : null);
+  const destination =
+    route?.destination ?? (isPoint(current?.offer.destination) ? current.offer.destination : null);
   const lines: readonly MapLine[] = useMemo(() => {
     if (route === null) return [];
     const result: MapLine[] = [];
@@ -290,9 +303,7 @@ export function HomeScreen({
   }, [route]);
 
   const fit = useMemo(() => {
-    const points = [provider, pickup, destination].filter(
-      (point): point is GeoPoint => point !== null,
-    );
+    const points = [provider, pickup, destination].filter((point) => isPoint(point));
     return points.length === 0 ? null : points;
   }, [provider, pickup, destination]);
 

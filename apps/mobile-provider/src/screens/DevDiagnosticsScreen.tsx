@@ -14,11 +14,14 @@ import { StyleSheet, Text, View } from "react-native";
 import { Screen, align } from "../components/Screen";
 import {
   clearApiCalls,
+  clearRuntimeErrors,
   recentApiCalls,
+  recentRuntimeErrors,
   runConnectionCheck,
   subscribeApiCalls,
   type ApiCallRecord,
   type CheckResult,
+  type RuntimeErrorRecord,
 } from "../api/diagnostics";
 import { readMapEndpoints } from "../map/style";
 import { API_BASE_URL } from "../api/session";
@@ -37,10 +40,19 @@ function timeOf(ms: number): string {
 
 export function DevDiagnosticsScreen({ t, onBack }: DevDiagnosticsScreenProps): ReactElement {
   const [calls, setCalls] = useState<readonly ApiCallRecord[]>(recentApiCalls());
+  const [runtimeErrors, setRuntimeErrors] =
+    useState<readonly RuntimeErrorRecord[]>(recentRuntimeErrors());
   const [checks, setChecks] = useState<readonly CheckResult[] | null>(null);
   const [checking, setChecking] = useState(false);
 
-  useEffect(() => subscribeApiCalls(() => setCalls(recentApiCalls())), []);
+  useEffect(
+    () =>
+      subscribeApiCalls(() => {
+        setCalls(recentApiCalls());
+        setRuntimeErrors(recentRuntimeErrors());
+      }),
+    [],
+  );
 
   async function check(): Promise<void> {
     setChecking(true);
@@ -114,7 +126,9 @@ export function DevDiagnosticsScreen({ t, onBack }: DevDiagnosticsScreenProps): 
             testID="dev-clear"
             onPress={() => {
               clearApiCalls();
+              clearRuntimeErrors();
               setCalls([]);
+              setRuntimeErrors([]);
             }}
             style={styles.clear}
           >
@@ -134,6 +148,25 @@ export function DevDiagnosticsScreen({ t, onBack }: DevDiagnosticsScreenProps): 
             </Text>
           </View>
         ))}
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.cardTitle} accessibilityRole="header">
+          {t("dev.errorsTitle")}
+        </Text>
+        {runtimeErrors.length === 0 ? (
+          <Text style={styles.note}>{t("dev.errorsEmpty")}</Text>
+        ) : (
+          runtimeErrors.map((error) => (
+            <View key={`${String(error.at)}-${error.scope}`} style={styles.call} testID="dev-error">
+              <Text style={styles.callTop}>
+                <Text style={styles.method}>{error.scope}</Text> {error.message}
+              </Text>
+              <Text style={styles.callMeta}>{timeOf(error.at)}</Text>
+            </View>
+          ))
+        )}
+        <Text style={styles.note}>{t("dev.errorsHint")}</Text>
       </View>
       <Text style={styles.note}>{t("dev.privacy")}</Text>
     </Screen>

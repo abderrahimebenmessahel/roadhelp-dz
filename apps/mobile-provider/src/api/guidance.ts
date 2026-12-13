@@ -16,9 +16,12 @@ import type { RouteGeometry, RouteStep } from "@roadhelp/api-client";
 import {
   distanceMeters,
   distanceToPolyline,
+  isCoordinate,
+  isPoint,
   polylineLength,
   projectOnPolyline,
   type Point,
+  type PointLike,
 } from "./geo";
 
 /** Off-route threshold from the objective: 50 m. */
@@ -43,6 +46,20 @@ export interface ManeuverAhead {
 
 function toPoint(coordinate: readonly [number, number]): Point {
   return { lat: coordinate[1], lng: coordinate[0] };
+}
+
+/** A route is usable only when its geometry and numeric summary are valid. */
+function isUsableRoute(route: RouteGeometry | null | undefined): route is RouteGeometry {
+  return (
+    route !== null &&
+    route !== undefined &&
+    Number.isFinite(route.distanceMeters) &&
+    Number.isFinite(route.durationSeconds) &&
+    Array.isArray(route.geometry) &&
+    route.geometry.length >= 2 &&
+    route.geometry.every(isCoordinate) &&
+    Array.isArray(route.steps)
+  );
 }
 
 /** Cumulative distance to each vertex, aligned with `line`. */
@@ -83,13 +100,21 @@ function nearestVertexIndex(location: Point, line: readonly (readonly [number, n
  * A step whose location is behind the projected position is skipped. When every step is behind (the
  * last few metres to the destination), the final step is returned with the remaining route distance.
  */
-export function nextManeuver(route: RouteGeometry, position: Point): ManeuverAhead | null {
-  if (route.geometry.length < 2 || route.steps.length === 0) return null;
+export function nextManeuver(
+  route: RouteGeometry | null | undefined,
+  position: PointLike,
+): ManeuverAhead | null {
+  if (!isUsableRoute(route) || !isPoint(position) || route.steps.length === 0) return null;
   const projection = projectOnPolyline(position, route.geometry);
   const distances = cumulative(route.geometry);
 
-  for (const [index, step] of route.steps.entries()) {
-    const vertex = nearestVertexIndex(step.maneuver.location, route.geometry);
+  // The type says every step is complete; the wire does not guarantee it. Read defensively.
+  const steps = route.steps as readonly (RouteStep | null | undefined)[];
+  for (const [index, step] of steps.entries()) {
+    if (step === null || step === undefined) continue;
+    const maneuver = (step as { readonly maneuver?: { readonly location?: unknown } }).maneuver;
+    if (!isPoint(maneuver?.location)) continue;
+    const vertex = nearestVertexIndex(maneuver.location, route.geometry);
     // A vertex at or before the projection is behind the car (one vertex of tolerance covers the
     // segment the car is on).
     if (vertex <= projection.segmentIndex) continue;
@@ -112,10 +137,13 @@ export function nextManeuver(route: RouteGeometry, position: Point): ManeuverAhe
 
 /** True when the position is more than `threshold` metres from the route. */
 export function isOffRoute(
-  route: RouteGeometry,
-  position: Point,
+  route: RouteGeometry | null | undefined,
+  position: PointLike,
   threshold = OFF_ROUTE_METERS,
 ): boolean {
+  // Unknown geometry is not evidence of being off route: a false here disables re-routing instead of
+  // sending the driver a bogus route while the real one is still loading.
+  if (!isUsableRoute(route) || !isPoint(position) || !Number.isFinite(threshold)) return false;
   return distanceToPolyline(position, route.geometry) > threshold;
 }
 
@@ -146,13 +174,18 @@ export type ManeuverDirection =
   | "arrive"
   | "merge";
 
-export function maneuverDirection(step: RouteStep): ManeuverDirection {
-  if (step.maneuver.type === "arrive") return "arrive";
-  if (step.maneuver.type === "roundabout" || step.maneuver.type === "rotary") {
+export function maneuverDirection(step: RouteStep | null | undefined): ManeuverDirection {
+  if (step === null || step === undefined) return "straight";
+  const maneuver = (
+    step as { readonly maneuver?: { readonly type?: unknown; readonly modifier?: unknown } }
+  ).maneuver;
+  const type = typeof maneuver?.type === "string" ? maneuver.type : "";
+  if (type === "arrive") return "arrive";
+  if (type === "roundabout" || type === "rotary") {
     return "roundabout";
   }
-  if (step.maneuver.type === "merge") return "merge";
-  const modifier = step.maneuver.modifier ?? "";
+  if (type === "merge") return "merge";
+  const modifier = typeof maneuver?.modifier === "string" ? maneuver.modifier : "";
   if (modifier.includes("uturn") || modifier === "sharp left" || modifier === "sharp right") {
     return modifier === "sharp left" ? "left" : modifier === "sharp right" ? "right" : "u-turn";
   }
@@ -171,8 +204,12 @@ export type Translate = (key: string, values?: Readonly<Record<string, string>>)
  * "onto an unnamed road" every time. Distance is formatted by the caller (locale rules live in
  * `format.ts`).
  */
-export function maneuverSentence(step: RouteStep, distanceLabel: string, t: Translate): string {
-  const street = step.name.trim();
+export function maneuverSentence(
+  step: RouteStep | null | undefined,
+  distanceLabel: string,
+  t: Translate,
+): string {
+  const street = (step?.name ?? "").trim();
   const direction = maneuverDirection(step);
   switch (direction) {
     case "arrive":

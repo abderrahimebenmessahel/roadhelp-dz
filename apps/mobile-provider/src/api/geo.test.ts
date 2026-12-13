@@ -10,6 +10,8 @@ import {
   bearingDegrees,
   distanceMeters,
   distanceToPolyline,
+  isCoordinate,
+  isPoint,
   polylineLength,
   projectOnPolyline,
 } from "./geo";
@@ -66,5 +68,54 @@ describe("polyline maths", () => {
 
   it("returns infinity for an empty line", () => {
     expect(distanceToPolyline(SETIF, [])).toBe(Number.POSITIVE_INFINITY);
+  });
+});
+
+describe("total over missing data", () => {
+  // The real crash: ActiveJobScreen called distanceMeters(position, undefined) before the first fix
+  // or with an accept answer that had no destination. Throw-free sentinels are the contract.
+  it("returns NaN for a missing or malformed point instead of throwing", () => {
+    expect(Number.isNaN(distanceMeters(undefined, SETIF))).toBe(true);
+    expect(Number.isNaN(distanceMeters(SETIF, null))).toBe(true);
+    expect(Number.isNaN(distanceMeters({ lat: Number.NaN, lng: 5.41 }, SETIF))).toBe(true);
+    expect(distanceMeters({ lat: 91, lng: 5.41 }, SETIF)).toBe(Number.NaN);
+    expect(Number.isNaN(bearingDegrees(undefined, undefined))).toBe(true);
+  });
+
+  it("returns infinity when the line or one of its points cannot be read", () => {
+    const malformed = [[5.41, 36.19], [5.41]] as unknown as readonly (readonly [number, number])[];
+    expect(distanceToPolyline(SETIF, undefined)).toBe(Number.POSITIVE_INFINITY);
+    expect(distanceToPolyline(undefined, LINE)).toBe(Number.POSITIVE_INFINITY);
+    expect(distanceToPolyline(SETIF, malformed)).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  it("returns a zero projection and zero length instead of throwing", () => {
+    expect(projectOnPolyline(undefined, LINE)).toEqual({
+      segmentIndex: 0,
+      t: 0,
+      alongMeters: 0,
+    });
+    expect(projectOnPolyline(SETIF, [])).toEqual({
+      segmentIndex: 0,
+      t: 0,
+      alongMeters: 0,
+    });
+    expect(projectOnPolyline(SETIF, [[5.41, 36.19]])).toEqual({
+      segmentIndex: 0,
+      t: 0,
+      alongMeters: 0,
+    });
+    expect(polylineLength(undefined)).toBe(0);
+    expect(polylineLength([])).toBe(0);
+  });
+
+  it("recognises a usable point, a missing one and a wrong-type one", () => {
+    expect(isPoint(SETIF)).toBe(true);
+    expect(isPoint({ lat: "36.19", lng: 5.41 })).toBe(false);
+    expect(isPoint({ lat: 36.19 })).toBe(false);
+    expect(isPoint(null)).toBe(false);
+    expect(isCoordinate([5.41, 36.19])).toBe(true);
+    expect(isCoordinate([5.41])).toBe(false);
+    expect(isCoordinate([300, 36.19])).toBe(false);
   });
 });

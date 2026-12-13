@@ -26,6 +26,7 @@ import {
 import type { Feature, LineString } from "geojson";
 import type { GeoPoint } from "@roadhelp/api-client";
 import { buildMapStyle, readMapEndpoints } from "./style";
+import { isCoordinate, isPoint } from "../api/geo";
 
 /** Where the map points when nothing else is known: the launch region's centre (Sétif). */
 export const DEFAULT_MAP_CENTER: GeoPoint = { lat: 36.19, lng: 5.41 };
@@ -63,7 +64,9 @@ function lineFeature(coordinates: readonly (readonly [number, number])[]): Featu
     properties: {},
     geometry: {
       type: "LineString",
-      coordinates: coordinates.map((pair) => [pair[0], pair[1]]),
+      coordinates: coordinates
+        .filter(isCoordinate)
+        .map((pair) => [pair[0], pair[1]] as [number, number]),
     },
   };
 }
@@ -92,28 +95,37 @@ type CameraStop =
  * the fit points with room at the bottom for the sheet/card, or the plain centre at city zoom.
  */
 export function cameraSettings(
-  center: GeoPoint,
-  fit: readonly GeoPoint[] | null,
+  center: GeoPoint | null | undefined,
+  fit: readonly (GeoPoint | null | undefined)[] | null | undefined,
   follow: boolean,
   heading: number,
   zoomLevel: number,
 ): CameraStop {
+  const safeCenter = isPoint(center) ? center : DEFAULT_MAP_CENTER;
+  const points = (Array.isArray(fit) ? fit : []).filter((point) => isPoint(point));
+  const safeHeading = Number.isFinite(heading) ? heading : 0;
+  const safeZoom = Number.isFinite(zoomLevel) ? zoomLevel : 16;
   if (follow) {
-    return { centerCoordinate: [center.lng, center.lat], zoomLevel, heading };
-  }
-  if (fit === null || fit.length === 0) {
-    return { centerCoordinate: [center.lng, center.lat], zoomLevel: 14, heading: 0 };
-  }
-  if (fit.length === 1) {
-    const only = fit[0];
     return {
-      centerCoordinate: only === undefined ? [center.lng, center.lat] : [only.lng, only.lat],
+      centerCoordinate: [safeCenter.lng, safeCenter.lat],
+      zoomLevel: safeZoom,
+      heading: safeHeading,
+    };
+  }
+  if (points.length === 0) {
+    return { centerCoordinate: [safeCenter.lng, safeCenter.lat], zoomLevel: 14, heading: 0 };
+  }
+  if (points.length === 1) {
+    const only = points[0];
+    return {
+      centerCoordinate:
+        only === undefined ? [safeCenter.lng, safeCenter.lat] : [only.lng, only.lat],
       zoomLevel: 15,
       heading: 0,
     };
   }
-  const lats = fit.map((point) => point.lat);
-  const lngs = fit.map((point) => point.lng);
+  const lats = points.map((point) => point.lat);
+  const lngs = points.map((point) => point.lng);
   const minLat = Math.min(...lats);
   const maxLat = Math.max(...lats);
   const minLng = Math.min(...lngs);
@@ -150,11 +162,16 @@ export function MapCanvas({
 }: MapCanvasProps): ReactElement {
   const endpoints = useMemo(() => readMapEndpoints(), []);
   const style = useMemo(() => (endpoints === null ? null : buildMapStyle(endpoints)), [endpoints]);
-  const settings = useMemo(
-    () => cameraSettings(center, fit, follow, heading, zoomLevel),
-    [center, fit, follow, heading, zoomLevel],
+  const safeFit = useMemo(
+    () => (Array.isArray(fit) ? fit.filter((point) => isPoint(point)) : []),
+    [fit],
   );
-  const cameraKey = `${String(recenterKey)}|${follow ? `follow:${String(zoomLevel)}` : fit === null ? "center" : fit.map((point) => `${point.lat},${point.lng}`).join("|")}`;
+  const safeCenter = isPoint(center) ? center : DEFAULT_MAP_CENTER;
+  const settings = useMemo(
+    () => cameraSettings(safeCenter, safeFit, follow, heading, zoomLevel),
+    [safeCenter, safeFit, follow, heading, zoomLevel],
+  );
+  const cameraKey = `${String(recenterKey)}|${follow ? `follow:${String(zoomLevel)}` : safeFit.length === 0 ? "center" : safeFit.map((point) => `${point.lat},${point.lng}`).join("|")}`;
 
   if (style === null) {
     return (
@@ -176,9 +193,10 @@ export function MapCanvas({
         attributionEnabled={true}
       >
         <Camera key={cameraKey} defaultSettings={settings} />
-        {lines.map((line) =>
-          line.coordinates.length < 2 ? null : (
-            <ShapeSource key={line.id} id={line.id} shape={lineFeature(line.coordinates)}>
+        {lines.map((line) => {
+          const coordinates = line.coordinates.filter(isCoordinate);
+          return coordinates.length < 2 ? null : (
+            <ShapeSource key={line.id} id={line.id} shape={lineFeature(coordinates)}>
               <LineLayer
                 id={`${line.id}-line`}
                 style={{
@@ -190,21 +208,21 @@ export function MapCanvas({
                 }}
               />
             </ShapeSource>
-          ),
-        )}
-        <PointAnnotation id="provider" coordinate={[center.lng, center.lat]}>
+          );
+        })}
+        <PointAnnotation id="provider" coordinate={[safeCenter.lng, safeCenter.lat]}>
           <View style={styles.me} accessibilityLabel="provider-position">
             <Ionicons name="navigate" size={12} color="#ffffff" />
           </View>
         </PointAnnotation>
-        {pickup !== null ? (
+        {isPoint(pickup) ? (
           <PointAnnotation id="pickup" coordinate={[pickup.lng, pickup.lat]}>
             <View style={styles.pickup} accessibilityLabel="pickup">
               <Ionicons name="person" size={15} color="#ffffff" />
             </View>
           </PointAnnotation>
         ) : null}
-        {destination !== null ? (
+        {isPoint(destination) ? (
           <PointAnnotation id="destination" coordinate={[destination.lng, destination.lat]}>
             <View style={styles.destination} accessibilityLabel="destination">
               <Ionicons name="flag" size={15} color="#ffffff" />

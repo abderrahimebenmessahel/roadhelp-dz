@@ -20,10 +20,11 @@
 import type { ReactElement } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { Locale } from "@roadhelp/shared";
-import type { OfferRoute, ProviderOffer } from "@roadhelp/api-client";
+import type { OfferRoute, PriceSnapshot, ProviderOffer } from "@roadhelp/api-client";
 import { countdownLabel, type OpenOffer } from "../api/offers";
 import { failureMessageKey, type FailureKind } from "../api/failure";
 import { formatDistance, formatEta, formatMoney } from "../api/format";
+import { isPoint } from "../api/geo";
 import { CountdownRing } from "../components/CountdownRing";
 import type { Translator } from "../i18n/messages";
 import { align } from "../components/Screen";
@@ -58,10 +59,28 @@ export function OfferSheet({
   windowMs = 20_000,
 }: OfferSheetProps): ReactElement {
   const item = offer.offer;
-  const approach = route?.legs.toPickup ?? null;
-  const trip = route?.legs.toDestination ?? null;
-  const hasDestination = (route?.destination ?? item.destination) !== null;
-  const breakdown = item.price.breakdown;
+  // The wire may omit legs/price from an older server; the types describe the current one.
+  const legs = (route as { readonly legs?: OfferRoute["legs"] } | null)?.legs;
+  const approach = legs?.toPickup ?? null;
+  const trip = legs?.toDestination ?? null;
+  const hasDestination = isPoint(route?.destination ?? item.destination);
+  const price = (item as { readonly price?: PriceSnapshot }).price;
+  const breakdown = price?.breakdown;
+  const approachMeters = approach?.distanceMeters ?? item.distanceMeters;
+  const approachEta = approach?.durationSeconds ?? item.etaSeconds;
+  const tripMeters = price?.distanceMeters;
+  const money = (minor: number | undefined): string =>
+    price === undefined || minor === undefined || !Number.isFinite(minor)
+      ? t("common.unknown")
+      : formatMoney(minor, price.currency, locale);
+  const knownDistance = (meters: number | null | undefined): string =>
+    typeof meters === "number" && Number.isFinite(meters)
+      ? formatDistance(meters, locale)
+      : t("common.unknown");
+  const knownEta = (seconds: number | null | undefined): string =>
+    typeof seconds === "number" && Number.isFinite(seconds)
+      ? formatEta(seconds, locale)
+      : t("common.unknown");
 
   return (
     <View style={styles.sheet} testID="offer-sheet" accessibilityViewIsModal>
@@ -88,16 +107,9 @@ export function OfferSheet({
             <View style={[styles.legDot, styles.legDotApproach]} />
             <Text style={styles.legLabel}>{t("offers.approachDistance")}</Text>
           </View>
-          <Text style={styles.legValue}>
-            {approach === null && item.distanceMeters === null
-              ? t("common.unknown")
-              : formatDistance(approach?.distanceMeters ?? item.distanceMeters ?? 0, locale)}
-          </Text>
+          <Text style={styles.legValue}>{knownDistance(approachMeters)}</Text>
           <Text style={styles.legEta}>
-            {t("offers.eta")}{" "}
-            {approach === null && item.etaSeconds === null
-              ? t("common.unknown")
-              : formatEta(approach?.durationSeconds ?? item.etaSeconds ?? 0, locale)}
+            {t("offers.eta")} {knownEta(approachEta)}
           </Text>
         </View>
 
@@ -107,14 +119,11 @@ export function OfferSheet({
             <Text style={styles.legLabel}>{t("offers.tripDistance")}</Text>
           </View>
           <Text style={styles.legValue}>
-            {!hasDestination
-              ? t("offers.noDestination")
-              : formatDistance(item.price.distanceMeters, locale)}
+            {!hasDestination ? t("offers.noDestination") : knownDistance(tripMeters)}
           </Text>
           {hasDestination ? (
             <Text style={styles.legEta}>
-              {t("offers.eta")}{" "}
-              {trip === null ? t("common.unknown") : formatEta(trip.durationSeconds, locale)}
+              {t("offers.eta")} {knownEta(trip?.durationSeconds)}
             </Text>
           ) : null}
         </View>
@@ -129,23 +138,28 @@ export function OfferSheet({
       <View style={styles.priceRow}>
         <Text style={styles.priceLabel}>{t("offers.price")}</Text>
         <Text style={styles.priceValue} testID="offer-price">
-          {formatMoney(item.price.totalMinor, item.price.currency, locale)}
+          {money(price?.totalMinor)}
         </Text>
       </View>
 
       <View style={styles.breakdown} testID="offer-breakdown">
-        {breakdown === undefined ? (
+        {breakdown === undefined || price === undefined ? (
           <Text style={styles.breakdownNote}>{t("offers.breakdownUnavailable")}</Text>
         ) : (
           <>
-            <BreakdownRow
-              label={t("offers.baseFare")}
-              value={formatMoney(breakdown.baseFareMinor, item.price.currency, locale)}
-            />
+            <BreakdownRow label={t("offers.baseFare")} value={money(breakdown.baseFareMinor)} />
             <BreakdownRow
               label={t("offers.distanceFare", { km: String(breakdown.billableKm) })}
-              value={formatMoney(breakdown.distanceFareMinor, item.price.currency, locale)}
+              value={money(breakdown.distanceFareMinor)}
             />
+            {breakdown.vehicleMultiplierBp === 10_000 ? null : (
+              <BreakdownRow
+                label={t("offers.vehicleMultiplier", {
+                  factor: String(breakdown.vehicleMultiplierBp / 10_000).replace(".", ","),
+                })}
+                value=""
+              />
+            )}
             {breakdown.surcharges.map((surcharge) => (
               <BreakdownRow
                 key={surcharge.code}
@@ -154,7 +168,7 @@ export function OfferSheet({
                     ? t("offers.surchargeNight")
                     : t("offers.surchargeRemote")
                 }
-                value={formatMoney(surcharge.amountMinor, item.price.currency, locale)}
+                value={money(surcharge.amountMinor)}
               />
             ))}
             {breakdown.minFareApplied ? (
@@ -163,9 +177,7 @@ export function OfferSheet({
             {item.price.capApplied ? <BreakdownRow label={t("offers.cap")} value="" /> : null}
             <View style={styles.totalRow}>
               <Text style={styles.totalLabel}>{t("offers.total")}</Text>
-              <Text style={styles.totalValue}>
-                {formatMoney(item.price.totalMinor, item.price.currency, locale)}
-              </Text>
+              <Text style={styles.totalValue}>{money(price.totalMinor)}</Text>
             </View>
           </>
         )}

@@ -116,7 +116,7 @@ describe("maneuverDirection", () => {
 
 describe("maneuverSentence", () => {
   it("says the distance and the street for a turn", () => {
-    expect(maneuverSentence(ROUTE.steps[1]!, "200 م", t)).toBe(
+    expect(maneuverSentence(ROUTE.steps[1], "200 م", t)).toBe(
       "guidance.leftStreet(distance=200 م,street=طريق العلمة)",
     );
   });
@@ -129,5 +129,42 @@ describe("maneuverSentence", () => {
 
   it("announces arrival with no distance", () => {
     expect(maneuverSentence(step("arrive", null, 0, 0), "", t)).toBe("guidance.arrive");
+  });
+});
+
+describe("total over missing route data", () => {
+  it("has no next manoeuvre without a route, geometry, steps or position", () => {
+    expect(nextManeuver(null, { lat: 36.19, lng: 5.41 })).toBeNull();
+    expect(nextManeuver(undefined, { lat: 36.19, lng: 5.41 })).toBeNull();
+    expect(
+      nextManeuver({ ...ROUTE, geometry: [], steps: ROUTE.steps }, { lat: 36.19, lng: 5.41 }),
+    ).toBeNull();
+    expect(nextManeuver({ ...ROUTE, steps: [] }, { lat: 36.19, lng: 5.41 })).toBeNull();
+    expect(nextManeuver(ROUTE, undefined)).toBeNull();
+  });
+
+  it("never calls a malformed geometry 'off route'", () => {
+    expect(isOffRoute(null, { lat: 36.19, lng: 5.41 })).toBe(false);
+    expect(isOffRoute(ROUTE, null)).toBe(false);
+    expect(isOffRoute({ ...ROUTE, geometry: [] }, { lat: 36.19, lng: 5.41 })).toBe(false);
+    expect(isOffRoute(ROUTE, { lat: 36.19, lng: 5.41 }, Number.NaN)).toBe(false);
+  });
+
+  it("does not throw when a step is missing fields or the whole step is absent", () => {
+    const broken = {
+      ...ROUTE,
+      steps: [
+        {
+          distanceMeters: 10,
+          durationSeconds: 2,
+          name: "",
+          maneuver: { type: "turn", modifier: null },
+        },
+      ],
+    } as unknown as RouteGeometry;
+    expect(() => nextManeuver(broken, { lat: 36.19, lng: 5.41 })).not.toThrow();
+    expect(maneuverDirection(undefined)).toBe("straight");
+    expect(maneuverDirection(null)).toBe("straight");
+    expect(maneuverSentence(undefined, "10 م", t)).toBe("guidance.straight(distance=10 م)");
   });
 });

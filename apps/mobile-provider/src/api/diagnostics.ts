@@ -23,9 +23,25 @@ export interface ApiCallRecord {
   readonly durationMs: number;
 }
 
+/**
+ * A render error caught by a screen boundary.
+ *
+ * The message is the crash text the owner had to screenshot (`Cannot read property 'lat' of
+ * undefined`), bounded and stripped of line breaks; the component stack is the first few frames. No
+ * props, API bodies or personal data are captured.
+ */
+export interface RuntimeErrorRecord {
+  readonly at: number;
+  readonly scope: string;
+  readonly message: string;
+  readonly componentStack: string | null;
+}
+
 const MAX_RECORDS = 30;
+const MAX_ERRORS = 10;
 
 let records: readonly ApiCallRecord[] = [];
+let errors: readonly RuntimeErrorRecord[] = [];
 const listeners = new Set<() => void>();
 
 /** True in a development bundle. Guarded because a production build must not collect this. */
@@ -39,6 +55,42 @@ export function recentApiCalls(): readonly ApiCallRecord[] {
 
 export function clearApiCalls(): void {
   records = [];
+  for (const listener of listeners) listener();
+}
+
+export function recentRuntimeErrors(): readonly RuntimeErrorRecord[] {
+  return errors;
+}
+
+export function clearRuntimeErrors(): void {
+  errors = [];
+  for (const listener of listeners) listener();
+}
+
+/**
+ * Record a caught render error for the development diagnostics screen.
+ *
+ * Bounded and dev-only, like the call log. The message is normalised to one line so a stack embedded
+ * in an error message cannot turn the diagnostics card into a wall of text.
+ */
+export function recordRuntimeError(
+  error: unknown,
+  componentStack: string | null = null,
+  scope = "screen",
+): void {
+  if (!isDevelopment()) return;
+  const raw =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "unknown render error";
+  const message = raw.replace(/\s+/g, " ").trim().slice(0, 300);
+  const stack = componentStack === null ? null : componentStack.trim().slice(0, 500);
+  errors = [{ at: Date.now(), scope, message, componentStack: stack }, ...errors].slice(
+    0,
+    MAX_ERRORS,
+  );
   for (const listener of listeners) listener();
 }
 

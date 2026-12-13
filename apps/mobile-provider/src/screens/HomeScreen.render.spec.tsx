@@ -259,6 +259,26 @@ describe("an incoming offer", () => {
     await waitFor(() => expect(onAccepted).toHaveBeenCalledWith(OFFER, ACCEPTED));
   });
 
+  it("explains the vehicle multiplier when it changes the total", async () => {
+    const tow: ProviderOffer = {
+      ...OFFER,
+      price: {
+        ...OFFER.price,
+        breakdown: {
+          ...OFFER.price.breakdown!,
+          vehicleMultiplierBp: 18_000,
+          subtotalMinor: 218_430,
+        },
+      },
+    };
+    mockApi({ listProviderOffers: () => Promise.resolve({ offers: [tow] }) });
+
+    render(home());
+
+    expect(await screen.findByTestId("offer-breakdown")).toBeTruthy();
+    expect(screen.getByText(/1,8/)).toBeTruthy();
+  });
+
   it("declines an offer with the API and removes it from the sheet", async () => {
     const declineOffer = jest.fn(() => Promise.resolve({}));
     mockApi({
@@ -326,6 +346,55 @@ describe("an incoming offer", () => {
     expect(screen.getByText(t("failure.network"))).toBeTruthy();
     // The offer is still there: a network failure is retryable, unlike an expired one.
     expect(screen.getByTestId("offer-sheet")).toBeTruthy();
+  });
+
+  it("keeps the sheet and the offer's own distances when the route body has no legs", async () => {
+    mockApi({
+      listProviderOffers: () => Promise.resolve({ offers: [OFFER] }),
+      readOfferRoute: () =>
+        Promise.resolve({
+          offerId: "offer-1",
+          // An older API: no legs, no geometry, no coarsened flag.
+          pickup: OFFER.pickup,
+          destination: OFFER.destination,
+        }),
+    });
+
+    render(home());
+
+    expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+    expect(within(screen.getByTestId("offer-approach-leg")).getByText(/3,1/)).toBeTruthy();
+    expect(within(screen.getByTestId("offer-trip-leg")).getByText(/3,0/)).toBeTruthy();
+    // No route lines, but both answers must remain.
+    expect(screen.getByTestId("offer-accept")).toBeTruthy();
+    expect(screen.queryByTestId("offer-route-unavailable")).toBeNull();
+  });
+
+  it("names a 404 route endpoint instead of crashing the offer card", async () => {
+    mockApi({
+      listProviderOffers: () => Promise.resolve({ offers: [OFFER] }),
+      readOfferRoute: () => Promise.reject(apiFailure(404, "not_found")),
+    });
+
+    render(home());
+
+    expect(await screen.findByTestId("offer-route-unavailable")).toBeTruthy();
+    expect(screen.getByText(t("offers.routeUnavailable"))).toBeTruthy();
+    expect(screen.getByTestId("offer-accept")).toBeTruthy();
+  });
+
+  it("says the breakdown is unavailable when the frozen price has none", async () => {
+    const withoutBreakdown: ProviderOffer = {
+      ...OFFER,
+      price: { totalMinor: 261_100, currency: "DZD", distanceMeters: 1800, capApplied: false },
+    };
+    mockApi({ listProviderOffers: () => Promise.resolve({ offers: [withoutBreakdown] }) });
+
+    render(home());
+
+    expect(await screen.findByTestId("offer-breakdown")).toBeTruthy();
+    expect(screen.getByText(t("offers.breakdownUnavailable"))).toBeTruthy();
+    expect(screen.getByTestId("offer-price")).toBeTruthy();
   });
 
   it("keeps both answers available when the route preview fails", async () => {

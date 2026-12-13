@@ -41,6 +41,14 @@ describe("Metro's ignored paths", () => {
     );
   });
 
+  it("ignores pnpm's transient task state and conflict folders, but not the real store", () => {
+    expect(ignored("/repo/node_modules/.pnpm-task-run-state-v1/start.lock")).toBe(true);
+    expect(ignored("C:\\repo\\node_modules\\.ignored_eslint\\package.json")).toBe(true);
+    expect(ignored("/repo/node_modules/.pnpm/expo@52.0.49/node_modules/expo/package.json")).toBe(
+      false,
+    );
+  });
+
   it("does not ignore a normal module or a directory merely starting with .bin", () => {
     expect(ignored("/repo/node_modules/expo/index.js")).toBe(false);
     expect(ignored("/repo/node_modules/pkg/bin/tool.js")).toBe(false);

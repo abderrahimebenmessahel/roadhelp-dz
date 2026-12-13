@@ -52,6 +52,7 @@ import { DevDiagnosticsScreen } from "./screens/DevDiagnosticsScreen";
 import { WaitingPointsScreen } from "./screens/WaitingPointsScreen";
 import type { Tab } from "./tabs";
 import { BottomBar } from "./components/BottomBar";
+import { ScreenErrorBoundary } from "./components/ScreenErrorBoundary";
 
 /** The root, with the provider that makes `useSafeAreaInsets` real. */
 export function App(): ReactElement {
@@ -191,37 +192,41 @@ function AppShell(): ReactElement {
       <View style={styles.body}>
         {tab === "status" ? (
           inJob ? (
-            <ActiveJobScreen
-              t={t}
-              locale={locale}
-              providerClass={providerClass}
-              requestId={held.requestId}
-              pickup={held.pickup}
-              destination={held.destination}
-              provider={providerPosition}
-              onStatusChange={setHeldStatus}
-              onFinished={finishJob}
-            />
+            <ScreenErrorBoundary t={t} scope="active-job">
+              <ActiveJobScreen
+                t={t}
+                locale={locale}
+                providerClass={providerClass}
+                requestId={held.requestId}
+                pickup={held.pickup}
+                destination={held.destination}
+                provider={providerPosition}
+                onStatusChange={setHeldStatus}
+                onFinished={finishJob}
+              />
+            </ScreenErrorBoundary>
           ) : (
-            <HomeScreen
-              t={t}
-              locale={locale}
-              verified={verified}
-              online={online}
-              provider={providerPosition}
-              onOpenAccount={() => setTab("account")}
-              onAccepted={(offer: ProviderOffer, accepted: AcceptedOffer) => {
-                // The accept ANSWER is the job: its status opens the job screen in the same render,
-                // and its exact points are the server's own (the offer's were coarsened).
-                setHeld({
-                  ...offer,
-                  pickup: accepted.pickup ?? offer.pickup,
-                  destination: accepted.destination ?? offer.destination,
-                });
-                setHeldStatus(accepted.status);
-                setTab("status");
-              }}
-            />
+            <ScreenErrorBoundary t={t} scope="status-map">
+              <HomeScreen
+                t={t}
+                locale={locale}
+                verified={verified}
+                online={online}
+                provider={providerPosition}
+                onOpenAccount={() => setTab("account")}
+                onAccepted={(offer: ProviderOffer, accepted: AcceptedOffer) => {
+                  // The accept ANSWER is the job: its status opens the job screen in the same render,
+                  // and its exact points are the server's own (the offer's were coarsened).
+                  setHeld({
+                    ...offer,
+                    pickup: accepted.pickup ?? offer.pickup,
+                    destination: accepted.destination ?? offer.destination,
+                  });
+                  setHeldStatus(accepted.status);
+                  setTab("status");
+                }}
+              />
+            </ScreenErrorBoundary>
           )
         ) : null}
 

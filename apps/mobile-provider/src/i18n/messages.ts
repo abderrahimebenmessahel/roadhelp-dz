@@ -154,6 +154,7 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "offers.breakdown": "تفصيل السعر",
     "offers.baseFare": "الأجرة الأساسية",
     "offers.distanceFare": "أجرة المسافة ({km} كم)",
+    "offers.vehicleMultiplier": "معامل فئة المركبة ({factor}×)",
     "offers.surchargeNight": "رسوم ليلية",
     "offers.surchargeRemote": "رسوم المنطقة النائية",
     "offers.minFare": "تم تطبيق الحد الأدنى للأجرة",
@@ -219,6 +220,16 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "nav.remaining": "المتبقي",
     "nav.destination": "إلى وجهة العميل",
     "nav.pickup": "إلى العميل",
+    "nav.waitingGps": "بانتظار إشارة تحديد الموقع…",
+    "nav.locationUnavailable":
+      "تعذّر تحديد موقعك. يمكنك متابعة المهمة يدوياً أو فتح إعدادات الموقع.",
+    "nav.pickupUnavailable":
+      "بيانات نقطة الالتقاط غير متاحة لهذه المهمة. استخدم «تأكيد الوصول يدوياً».",
+
+    "error.title": "تعذّر عرض هذه الشاشة",
+    "error.body": "حدث خطأ غير متوقع في البيانات المعروضة. لم تُفقد المهمة؛ أعد المحاولة.",
+    "error.retry": "إعادة المحاولة",
+    "error.diagnosticsHint": "سُجّل الخطأ في «تشخيص (تطوير)» داخل الحساب.",
 
     "guidance.arrive": "وصلت إلى الوجهة.",
     "guidance.left": "بعد {distance}، انعطف يساراً.",
@@ -298,6 +309,9 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "dev.callsTitle": "آخر 30 استدعاء",
     "dev.clear": "مسح",
     "dev.callsEmpty": "لا توجد استدعاءات مسجلة.",
+    "dev.errorsTitle": "أخطاء العرض المسجلة",
+    "dev.errorsEmpty": "لا توجد أخطاء عرض مسجلة.",
+    "dev.errorsHint": "أول أسطر فقط، بدون بيانات شخصية.",
     "dev.network": "شبكة",
     "dev.privacy": "بدون رموز أو أرقام هواتف أو أجسام طلبات — المسار فقط.",
 
@@ -437,6 +451,7 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "offers.breakdown": "Détail du prix",
     "offers.baseFare": "Prise en charge",
     "offers.distanceFare": "Distance ({km} km)",
+    "offers.vehicleMultiplier": "Coefficient du véhicule ({factor}×)",
     "offers.surchargeNight": "Majoration de nuit",
     "offers.surchargeRemote": "Majoration zone éloignée",
     "offers.minFare": "Tarif minimum appliqué",
@@ -502,6 +517,17 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "nav.remaining": "Restant",
     "nav.destination": "Vers la destination du client",
     "nav.pickup": "Vers le client",
+    "nav.waitingGps": "En attente du signal GPS…",
+    "nav.locationUnavailable":
+      "Position indisponible. Vous pouvez continuer manuellement ou ouvrir les réglages.",
+    "nav.pickupUnavailable":
+      "Le point de prise en charge manque pour cette intervention. Utilisez la confirmation manuelle.",
+
+    "error.title": "Impossible d'afficher cet écran",
+    "error.body":
+      "Une erreur inattendue est survenue dans les données affichées. L'intervention n'est pas perdue ; réessayez.",
+    "error.retry": "Réessayer",
+    "error.diagnosticsHint": "L'erreur est enregistrée dans « Diagnostic (dev) » du compte.",
 
     "guidance.arrive": "Vous êtes arrivé à destination.",
     "guidance.left": "Dans {distance}, tournez à gauche.",
@@ -577,6 +603,9 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "dev.callsTitle": "30 derniers appels",
     "dev.clear": "Effacer",
     "dev.callsEmpty": "Aucun appel enregistré.",
+    "dev.errorsTitle": "Erreurs d'affichage enregistrées",
+    "dev.errorsEmpty": "Aucune erreur d'affichage enregistrée.",
+    "dev.errorsHint": "Premières lignes seulement, sans données personnelles.",
     "dev.network": "réseau",
     "dev.privacy": "Sans jetons, sans numéros, sans corps de requête — le chemin seulement.",
 

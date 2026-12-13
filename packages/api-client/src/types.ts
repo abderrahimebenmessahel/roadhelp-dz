@@ -145,6 +145,8 @@ export interface ProblemDetails {
   /** A stable machine code from `@roadhelp/shared`'s ERROR_CODES. Switch on this, never on `detail`. */
   readonly code: string;
   readonly requestId: string;
+  /** Developer-authored machine details (`reason`, `distanceMeters`, `limitMeters`, …). */
+  readonly details?: Readonly<Record<string, unknown>>;
 }
 
 export class ApiError extends Error {

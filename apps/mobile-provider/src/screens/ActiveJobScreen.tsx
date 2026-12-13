@@ -24,27 +24,31 @@ import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { useKeepAwake } from "expo-keep-awake";
 import { Ionicons } from "@expo/vector-icons";
 import type { Locale, ProviderClass, RequestStatus } from "@roadhelp/shared";
-import type { GeoPoint, JobRoute, ProviderJobStatus, RequestDetail } from "@roadhelp/api-client";
+import type {
+  GeoPoint,
+  ProviderJobStatus,
+  RequestDetail,
+  RouteGeometry,
+} from "@roadhelp/api-client";
 import { apiRequest } from "../api/session";
 import { isHeld, loadsVehicle, nextStatus } from "../api/job";
 import { openNavigation } from "../api/navigation";
 import { callCustomer } from "../api/contact";
 import { failureLog, failureMessageKey, type FailureKind } from "../api/failure";
-import { apiCode } from "../api/errors";
+import { apiCode, apiProblemReason } from "../api/errors";
 import { formatDistance, formatEta } from "../api/format";
 import {
   ARRIVAL_DWELL_MS,
   ARRIVAL_RADIUS_METERS,
   FINISH_RADIUS_METERS,
-  dwell,
   isOffRoute,
   maneuverDirection,
   maneuverSentence,
   nextManeuver,
   OFF_ROUTE_DWELL_MS,
-  type DwellState,
 } from "../api/guidance";
-import { distanceMeters, polylineLength, projectOnPolyline } from "../api/geo";
+import { distanceMeters, isPoint, polylineLength, projectOnPolyline } from "../api/geo";
+import { parseJourneyRoute } from "../api/route";
 import { useLivePosition } from "../hooks/useLivePosition";
 import { speak, stopSpeaking } from "../api/voice";
 import { DEFAULT_MAP_CENTER, MapCanvas, type MapLine } from "../map/MapCanvas";
@@ -57,9 +61,12 @@ export interface ActiveJobScreenProps {
   /** The provider's own class. It decides whether arrival means LOADING. */
   readonly providerClass: ProviderClass | null;
   readonly requestId: string;
-  /** The EXACT pickup, from the accept answer. */
-  readonly pickup: GeoPoint;
-  /** The EXACT destination, or null for a service performed where the vehicle stands. */
+  /**
+   * The EXACT pickup from the accept answer, or null when an older API omitted it. The screen must
+   * still render and expose its controls; it cannot navigate or auto-arrive without a target.
+   */
+  readonly pickup: GeoPoint | null;
+  /** The EXACT destination, or null (also for services performed where the vehicle stands). */
   readonly destination: GeoPoint | null;
   /** The last position the platform stored, used before the first live fix. */
   readonly provider: GeoPoint | null;
@@ -117,7 +124,7 @@ export function ActiveJobScreen({
   const [failure, setFailure] = useState<FailureKind | null>(null);
   const [failureNote, setFailureNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [route, setRoute] = useState<JobRoute | null>(null);
+  const [route, setRoute] = useState<RouteGeometry | null>(null);
   const [routeFailed, setRouteFailed] = useState(false);
   const [rerouting, setRerouting] = useState(false);
   const [voiceOn, setVoiceOn] = useState(true);
@@ -126,20 +133,23 @@ export function ActiveJobScreen({
   const [promptDismissed, setPromptDismissed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
-  const fix = useLivePosition(true);
-  const position = fix ?? provider;
+  const live = useLivePosition(true);
+  const fix = live.fix;
+  const pickupPoint = isPoint(pickup) ? pickup : null;
+  const destinationPoint = isPoint(destination) ? destination : null;
+  /** Live fix wins; the platform's last stored position is the fallback before the first satellite. */
+  const position = isPoint(fix) ? fix : isPoint(provider) ? provider : null;
+  const locationStatus = position === null ? live.status : "ready";
   const positionRef = useRef<GeoPoint | null>(position);
   positionRef.current = position;
 
-  const arrivalDwell = useRef<DwellState>({ since: null });
-  const offRouteDwell = useRef<DwellState>({ since: null });
   const lastRerouteAt = useRef(0);
   const lastSpoken = useRef<string | null>(null);
   const autoArrivalInFlight = useRef(false);
   const autoArrivalRefused = useRef(false);
 
   const status: RequestStatus = request?.status ?? "ACCEPTED";
-  const leg = legFor(status, destination);
+  const leg = legFor(status, destinationPoint);
 
   const load = async (id: string): Promise<void> => {
     try {
@@ -165,16 +175,23 @@ export function ActiveJobScreen({
   const fetchRoute = async (steady = false): Promise<void> => {
     if (!steady) setRerouting(true);
     try {
-      const from = positionRef.current;
-      const next = await apiRequest((api) =>
+      // A re-route starts where the driver is; before the first fix it starts at the pickup, which is
+      // the one point both the server and this screen agree on.
+      const from = isPoint(positionRef.current) ? positionRef.current : pickupPoint;
+      const raw = await apiRequest((api) =>
         api.readJobRoute(requestId, {
           leg,
           ...(from === null ? {} : { from: { lat: from.lat, lng: from.lng } }),
         }),
       );
-      setRoute(next);
+      const parsed = parseJourneyRoute(raw);
+      if (parsed === null) {
+        setRoute(null);
+        setRouteFailed(true);
+        return;
+      }
+      setRoute(parsed);
       setRouteFailed(false);
-      offRouteDwell.current = { since: null };
       lastRerouteAt.current = Date.now();
     } catch (cause) {
       const log = failureLog(cause);
@@ -193,6 +210,26 @@ export function ActiveJobScreen({
     // Only the leg and the job identity: a GPS tick must not spend a route request.
   }, [requestId, leg]);
 
+  /**
+   * The first real fix starts the route from the driver, not from the pickup.
+   *
+   * The initial fetch can run before the GPS subscription delivers anything, so it falls back to the
+   * pickup and gets a zero-length route. The off-route dwell cannot repair that on a stationary phone:
+   * Android's fused provider suppresses "too close" deliveries, so the effect never ticks again. The
+   * first fix is therefore an explicit re-route trigger.
+   */
+  const fetchRouteRef = useRef(fetchRoute);
+  fetchRouteRef.current = fetchRoute;
+  const hadLiveFix = useRef(false);
+  useEffect(() => {
+    const hasFix = isPoint(live.fix);
+    if (hasFix && !hadLiveFix.current) {
+      hadLiveFix.current = true;
+      void fetchRouteRef.current(true);
+    }
+    if (!hasFix) hadLiveFix.current = false;
+  }, [live.fix?.lat, live.fix?.lng]);
+
   async function refresh(): Promise<void> {
     setRefreshing(true);
     try {
@@ -204,45 +241,51 @@ export function ActiveJobScreen({
 
   /**
    * Off-route: more than 50 m from the polyline for 5 s → one re-route, at most every 15 s.
-   * A GPS wander on a parallel street is exactly what this is for; a tunnel is not (no fix, no check).
+   *
+   * A TIMER, not "reached on the next GPS tick": a driver who stops after a wrong turn produces no
+   * further fixes (Android suppresses "too close" deliveries), so the check would never fire. The
+   * effect depends on the BOOLEAN, so a tick that stays off-route does not restart it.
    */
+  const offRouteNow = route !== null && isPoint(position) && isOffRoute(route, position);
   useEffect(() => {
-    if (route === null || position === null) {
-      offRouteDwell.current = { since: null };
-      return;
-    }
-    const check = dwell(
-      offRouteDwell.current,
-      isOffRoute(route, position),
-      Date.now(),
+    if (!offRouteNow || rerouting) return;
+    const wait = Math.max(
       OFF_ROUTE_DWELL_MS,
+      REROUTE_THROTTLE_MS - (Date.now() - lastRerouteAt.current),
     );
-    offRouteDwell.current = check.state;
-    if (check.reached && !rerouting && Date.now() - lastRerouteAt.current >= REROUTE_THROTTLE_MS) {
+    const timer = setTimeout(() => {
       void fetchRoute();
-    }
-  }, [position?.lat, position?.lng, route?.geometry.length, rerouting]);
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [offRouteNow, rerouting, requestId, leg]);
 
   /**
    * Automatic arrival, only from EN_ROUTE (the state machine has no ACCEPTED → ARRIVED edge): inside
    * the radius continuously for the dwell. The server validates the distance again and may refuse.
+   *
+   * Also a TIMER on the boolean: a stationary driver inside 75 m sends no further fixes, so waiting
+   * for another GPS tick would leave the job stuck in EN_ROUTE forever.
    */
+  const insideArrival =
+    status === "EN_ROUTE" &&
+    isPoint(fix) &&
+    pickupPoint !== null &&
+    Number.isFinite(distanceMeters(fix, pickupPoint)) &&
+    distanceMeters(fix, pickupPoint) <= ARRIVAL_RADIUS_METERS;
   useEffect(() => {
-    if (status !== "EN_ROUTE" || position === null) {
-      arrivalDwell.current = { since: null };
+    if (!insideArrival) {
+      // Back outside the radius: a later attempt is legitimate again.
+      autoArrivalRefused.current = false;
       return;
     }
-    const check = dwell(
-      arrivalDwell.current,
-      distanceMeters(position, pickup) <= ARRIVAL_RADIUS_METERS,
-      Date.now(),
-      ARRIVAL_DWELL_MS,
-    );
-    arrivalDwell.current = check.state;
-    if (check.reached && !busy && !autoArrivalInFlight.current && !autoArrivalRefused.current) {
-      void autoArrive();
-    }
-  }, [position?.lat, position?.lng, status, busy]);
+    if (autoArrivalRefused.current) return;
+    const timer = setTimeout(() => {
+      if (!busy && !autoArrivalInFlight.current && !autoArrivalRefused.current) {
+        void autoArrive();
+      }
+    }, ARRIVAL_DWELL_MS);
+    return () => clearTimeout(timer);
+  }, [insideArrival, busy]);
 
   async function autoArrive(): Promise<void> {
     autoArrivalInFlight.current = true;
@@ -276,10 +319,11 @@ export function ActiveJobScreen({
       const log = failureLog(cause);
       console.warn("[job] status update failed", { kind: log.kind, code: log.code });
       const code = apiCode(cause);
-      if (code === "arrival_too_far") {
+      const reason = apiProblemReason(cause);
+      if (code === "arrival_too_far" || reason === "arrival_too_far") {
         autoArrivalRefused.current = true;
         setFailureNote(t("nav.arrivalTooFar"));
-      } else if (code === "position_unavailable") {
+      } else if (code === "position_unavailable" || reason === "position_unavailable") {
         autoArrivalRefused.current = true;
         setFailureNote(t("nav.arrivalNoPosition"));
       } else {
@@ -313,7 +357,12 @@ export function ActiveJobScreen({
 
   async function openExternal(): Promise<void> {
     setOverflow(false);
-    const target = leg === "toDestination" && destination !== null ? destination : pickup;
+    const target =
+      leg === "toDestination" && destinationPoint !== null ? destinationPoint : pickupPoint;
+    if (target === null) {
+      setFailureNote(t("nav.locationUnavailable"));
+      return;
+    }
     const outcome = await openNavigation(target, { openURL: (url) => Linking.openURL(url) });
     if (outcome === "failed") setFailureNote(t("job.navigateUnavailable"));
   }
@@ -356,12 +405,13 @@ export function ActiveJobScreen({
   const next = providerClass === null ? null : nextStatus(status, { providerClass });
   const step = stepIndex(status);
   const destinationDistance =
-    destination === null || position === null ? null : distanceMeters(position, destination);
+    destinationPoint === null || position === null
+      ? Number.NaN
+      : distanceMeters(position, destinationPoint);
   const finishPrompt =
     !promptDismissed &&
     next === "DONE" &&
-    destination !== null &&
-    destinationDistance !== null &&
+    Number.isFinite(destinationDistance) &&
     destinationDistance <= FINISH_RADIUS_METERS;
   const routeLine: readonly MapLine[] =
     route === null
@@ -374,18 +424,19 @@ export function ActiveJobScreen({
             width: 7,
           },
         ];
+  const fitPoints = [position, pickupPoint, destinationPoint].filter((point) => isPoint(point));
 
   return (
     <View style={styles.screen}>
       <MapCanvas
-        center={position ?? DEFAULT_MAP_CENTER}
-        pickup={pickup}
-        destination={destination}
+        center={position ?? pickupPoint ?? destinationPoint ?? DEFAULT_MAP_CENTER}
+        pickup={pickupPoint}
+        destination={destinationPoint}
         lines={routeLine}
         follow={route !== null && position !== null}
         heading={fix?.heading ?? 0}
         zoomLevel={17}
-        fit={route === null ? (position === null ? [pickup] : [position, pickup]) : null}
+        fit={route === null && fitPoints.length > 0 ? fitPoints : null}
         unavailableLabel={t("map.unavailable")}
         testID="job-map"
       />
@@ -419,6 +470,31 @@ export function ActiveJobScreen({
             ))}
           </View>
         </View>
+
+        {pickupPoint === null ? (
+          <View style={styles.locationNotice} testID="job-pickup-unavailable">
+            <Ionicons name="alert-circle-outline" size={16} color="#8a5200" />
+            <Text style={styles.locationNoticeText}>{t("nav.pickupUnavailable")}</Text>
+          </View>
+        ) : null}
+
+        {locationStatus !== "ready" ? (
+          <View
+            style={styles.locationNotice}
+            testID={
+              locationStatus === "waiting" ? "job-location-waiting" : "job-location-unavailable"
+            }
+          >
+            <Ionicons
+              name={locationStatus === "waiting" ? "locate-outline" : "location-outline"}
+              size={16}
+              color="#8a5200"
+            />
+            <Text style={styles.locationNoticeText}>
+              {locationStatus === "waiting" ? t("nav.waitingGps") : t("nav.locationUnavailable")}
+            </Text>
+          </View>
+        ) : null}
 
         {maneuver === null ? null : (
           <View style={styles.maneuver} testID="maneuver-banner">
@@ -454,7 +530,7 @@ export function ActiveJobScreen({
       {/* ── bottom: remaining, finish prompt, one action ────────────────────────────────────── */}
       <View style={styles.bottom} pointerEvents="box-none">
         <View style={styles.card}>
-          {remaining === null || (leg === "toDestination" && destination === null) ? null : (
+          {remaining === null || (leg === "toDestination" && destinationPoint === null) ? null : (
             <View style={styles.remaining} testID="job-remaining">
               <Text style={styles.remainingLabel}>{t("nav.remaining")}</Text>
               <Text style={styles.remainingValue}>{formatDistance(remaining.meters, locale)}</Text>
@@ -746,6 +822,18 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   actionLabel: { fontSize: 10, color: "#5b6863", textAlign: "center" },
+  locationNotice: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#FFF3DC",
+    borderWidth: 1,
+    borderColor: "#F0CF97",
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  locationNoticeText: { flex: 1, fontSize: 11, color: "#8a5200", textAlign: align() },
   failure: { fontSize: 13, color: "#b3261e", textAlign: align() },
   overflowRow: {
     flexDirection: "row",

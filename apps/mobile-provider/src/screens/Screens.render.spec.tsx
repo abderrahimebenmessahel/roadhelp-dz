@@ -431,6 +431,201 @@ describe("advancing the job", () => {
   });
 });
 
+describe("the job screen with missing data", () => {
+  it("renders with no GPS fix and no pickup, says so, and keeps the manual action", async () => {
+    mockApiRequest.mockImplementation((call: (api: unknown) => unknown) =>
+      Promise.resolve(
+        call({
+          readRequest: () => Promise.resolve({ ...JOB, status: "EN_ROUTE" }),
+          updateProviderJobStatus: () => Promise.resolve({}),
+        }),
+      ),
+    );
+
+    render(
+      <ActiveJobScreen
+        t={t}
+        locale="ar"
+        providerClass="TOW_TRUCK"
+        requestId="req-1"
+        pickup={null}
+        destination={null}
+        provider={null}
+        onStatusChange={() => undefined}
+        onFinished={() => undefined}
+      />,
+    );
+
+    expect(await screen.findByTestId("job-pickup-unavailable")).toBeTruthy();
+    expect(await screen.findByTestId("job-location-waiting")).toBeTruthy();
+    expect(screen.getByTestId("manual-arrival")).toBeTruthy();
+    expect(screen.getByTestId("job-status")).toBeTruthy();
+  });
+
+  it("survives undefined pickup/destination fields from an older accept answer", async () => {
+    mockApiRequest.mockImplementation((call: (api: unknown) => unknown) =>
+      Promise.resolve(
+        call({
+          readRequest: () => Promise.resolve({ ...JOB, status: "EN_ROUTE" }),
+          updateProviderJobStatus: () => Promise.resolve({}),
+        }),
+      ),
+    );
+
+    render(
+      <ActiveJobScreen
+        t={t}
+        locale="ar"
+        providerClass="TOW_TRUCK"
+        requestId="req-1"
+        pickup={undefined as unknown as null}
+        destination={undefined as unknown as null}
+        provider={{ lat: 36.19, lng: 5.41 }}
+        onStatusChange={() => undefined}
+        onFinished={() => undefined}
+      />,
+    );
+
+    expect(await screen.findByTestId("job-status")).toBeTruthy();
+    expect(await screen.findByTestId("job-pickup-unavailable")).toBeTruthy();
+    expect(screen.getByTestId("job-advance")).toBeTruthy();
+  });
+
+  it("names a server arrival refusal instead of a generic conflict", async () => {
+    const updateProviderJobStatus = jest.fn(() =>
+      Promise.reject(apiFailure(409, "conflict", { reason: "arrival_too_far", limitMeters: 500 })),
+    );
+    mockApiRequest.mockImplementation((call: (api: unknown) => unknown) =>
+      Promise.resolve(
+        call({
+          readRequest: () => Promise.resolve({ ...JOB, status: "EN_ROUTE" }),
+          updateProviderJobStatus,
+        }),
+      ),
+    );
+
+    render(
+      <ActiveJobScreen
+        t={t}
+        locale="ar"
+        providerClass="TOW_TRUCK"
+        requestId="req-1"
+        pickup={{ lat: 36.19, lng: 5.41 }}
+        destination={null}
+        provider={{ lat: 36.19, lng: 5.41 }}
+        onStatusChange={() => undefined}
+        onFinished={() => undefined}
+      />,
+    );
+
+    fireEvent.press(await screen.findByTestId("manual-arrival"));
+
+    expect(await screen.findByTestId("job-note")).toBeTruthy();
+    expect(screen.getByText(t("nav.arrivalTooFar"))).toBeTruthy();
+  });
+
+  it("does not treat a no-destination service as a crash or a finish prompt", async () => {
+    mockApiRequest.mockImplementation((call: (api: unknown) => unknown) =>
+      Promise.resolve(
+        call({
+          readRequest: () => Promise.resolve({ ...JOB, status: "LOADING" }),
+          updateProviderJobStatus: () => Promise.resolve({}),
+        }),
+      ),
+    );
+
+    render(
+      <ActiveJobScreen
+        t={t}
+        locale="ar"
+        providerClass="TOW_TRUCK"
+        requestId="req-1"
+        pickup={{ lat: 36.19, lng: 5.41 }}
+        destination={null}
+        provider={{ lat: 36.19, lng: 5.41 }}
+        onStatusChange={() => undefined}
+        onFinished={() => undefined}
+      />,
+    );
+
+    expect(await screen.findByTestId("job-status")).toBeTruthy();
+    expect(screen.queryByTestId("finish-prompt")).toBeNull();
+    expect(screen.queryByTestId("job-location-unavailable")).toBeNull();
+  });
+
+  it("turns an empty route geometry into the named route failure, not a crash", async () => {
+    mockApiRequest.mockImplementation((call: (api: unknown) => unknown) =>
+      Promise.resolve(
+        call({
+          readRequest: () => Promise.resolve({ ...JOB, status: "ACCEPTED" }),
+          readJobRoute: () =>
+            Promise.resolve({
+              requestId: "req-1",
+              leg: "toPickup",
+              from: { lat: 36.19, lng: 5.41 },
+              to: { lat: 36.2, lng: 5.42 },
+              distanceMeters: 1000,
+              durationSeconds: 120,
+              geometry: [],
+              steps: [],
+              source: "osrm",
+            }),
+          updateProviderJobStatus: () => Promise.resolve({}),
+        }),
+      ),
+    );
+
+    render(
+      <ActiveJobScreen
+        t={t}
+        locale="ar"
+        providerClass="TOW_TRUCK"
+        requestId="req-1"
+        pickup={{ lat: 36.19, lng: 5.41 }}
+        destination={{ lat: 36.2, lng: 5.42 }}
+        provider={{ lat: 36.19, lng: 5.41 }}
+        onStatusChange={() => undefined}
+        onFinished={() => undefined}
+      />,
+    );
+
+    expect(await screen.findByTestId("job-route-failed")).toBeTruthy();
+    expect(screen.getByTestId("job-advance")).toBeTruthy();
+  });
+
+  it.each([
+    [404, "not_found"],
+    [500, "internal_error"],
+  ])("shows the route failure for a %s route response", async (status, code) => {
+    mockApiRequest.mockImplementation((call: (api: unknown) => unknown) =>
+      Promise.resolve(
+        call({
+          readRequest: () => Promise.resolve({ ...JOB, status: "ACCEPTED" }),
+          readJobRoute: () => Promise.reject(apiFailure(status, code)),
+          updateProviderJobStatus: () => Promise.resolve({}),
+        }),
+      ),
+    );
+
+    render(
+      <ActiveJobScreen
+        t={t}
+        locale="ar"
+        providerClass="TOW_TRUCK"
+        requestId="req-1"
+        pickup={{ lat: 36.19, lng: 5.41 }}
+        destination={null}
+        provider={{ lat: 36.19, lng: 5.41 }}
+        onStatusChange={() => undefined}
+        onFinished={() => undefined}
+      />,
+    );
+
+    expect(await screen.findByTestId("job-route-failed")).toBeTruthy();
+    expect(screen.getByText(t("nav.routeUnavailable"))).toBeTruthy();
+  });
+});
+
 describe("the earnings screen", () => {
   it("explains an empty month instead of showing a bare zero", async () => {
     mockApiRequest.mockImplementation((call: (api: unknown) => unknown) =>
