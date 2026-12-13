@@ -28,6 +28,12 @@
 const METRO_IGNORED_PATHS = Object.freeze([
   /[\\/]node_modules[\\/](?:.*[\\/])?\.bin(?:[\\/]|$)/,
   /[\\/]node_modules[\\/](?:.*[\\/])?\.cache(?:[\\/]|$)/,
+  // pnpm keeps transient task locks here. A `start.lock` can exist when Metro starts crawling and be
+  // gone a moment later, which crashed FallbackWatcher with ENOENT on 2026-12-13 after a build.
+  /[\\/]node_modules[\\/]\.pnpm-task-run-state[^\\/]*(?:[\\/]|$)/,
+  // pnpm's conflict folder for hoisted packages that lost a name clash; no resolvable module lives
+  // under these (the winner is elsewhere), and they duplicate whole packages.
+  /[\\/]node_modules[\\/]\.ignored_[^\\/]*(?:[\\/]|$)/,
 ]);
 
 /**
