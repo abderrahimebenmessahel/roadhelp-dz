@@ -567,3 +567,22 @@ device:doctor` and `device:prepare` walk the tree and print every unreadable ent
   hits are warnings, anything else stops with a clear message. \_If wrong*: Metro starts without those
   shims is proven by the crawl itself; the risk is a real module under `.cache` that Metro needed,
   which no package manager layout produces.
+- **A88 — Geometry and route data are treated as untrusted at runtime, not only at compile time.** The
+  phone crashed after accept with `Cannot read property 'lat' of undefined` because an older API's
+  accept answer had no destination and `distanceMeters(position, undefined)` was called from render.
+  Every geo function is total (missing/invalid → `NaN`, `Infinity` or a zero projection), route
+  responses are parsed by `api/route.ts` before MapLibre sees them, the job screen accepts a null
+  pickup/destination, and it says "waiting for GPS" or "location unavailable" instead of rendering
+  nothing. Navigation starts from the live fix, the last stored fix, or the pickup, in that order.
+  A screen error boundary around status/map and active-job shows a recoverable Arabic card and records
+  the error for dev diagnostics. _If wrong_: the sentinels and parsers are unit-tested; reverting them
+  reintroduces the crash for exactly the stale-response shape recorded in KL-53 and reproduced by
+  the missing-field render tests.
+- **A89 — The dev API is the HOST's compiled output, so freshness means rebuilding dist, not just an
+  image.** `compose/docker-compose.yml` bind-mounts `apps/api/dist` and the shared/dispatch `dist`
+  trees. On 2026-12-13 the image's `Created` time was newer than the last commit while the mounted
+  dist was two days old and the new endpoints returned 404. `device:prepare` and `device:scenario`
+  now check the image and dist timestamps against the last API-touching commit and probe the three
+  new routes (expecting 401, refusing on 404), printing the exact rebuild commands. _If wrong_: the
+  probe is the authority; a fresh dist with an old image still fails only if the image path is used
+  without the mounts, which is the non-dev configuration.
