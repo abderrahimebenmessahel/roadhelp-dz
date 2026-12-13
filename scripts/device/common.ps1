@@ -331,6 +331,119 @@ function Test-MetroIgnoredBinPath([string]$Path) {
 }
 
 # ---------------------------------------------------------------------------------------------------
+# Is the running API the code in this checkout?
+#
+# The failure this catches: the dev compose file bind-mounts the HOST's `apps/api/dist` and the two
+# workspace `dist/` trees, so "the container is running" says nothing about the routes it serves. On
+# 2026-12-13 the API answered 404 for /providers/me/dashboard while the image's Created time was NEWER
+# than the commit, because the host dist had never been rebuilt. Therefore:
+#
+#   1. compare the image and the host build outputs with the last commit that touched API code;
+#   2. probe the new endpoints — unauthenticated 401 means the route exists, 404 means it does not.
+#
+# The probe is authoritative for "is this code running"; the time checks explain why, before the app
+# connects and shows a misleading "route unavailable".
+# ---------------------------------------------------------------------------------------------------
+
+function Get-ApiCodeCommitEpoch {
+    $seconds = & git -C $script:RepoRoot log -1 --format=%ct -- apps/api packages/shared packages/dispatch
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($seconds)) { return $null }
+    return [long]$seconds
+}
+
+function Get-ApiFreshnessProblems {
+    $problems = New-Object System.Collections.Generic.List[string]
+    $commitEpoch = Get-ApiCodeCommitEpoch
+    if ($null -ne $commitEpoch) {
+        $commitTime = [DateTimeOffset]::FromUnixTimeSeconds($commitEpoch).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
+
+        try {
+            $imageName = (& docker inspect roadhelp-api --format "{{.Config.Image}}") -join ""
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($imageName)) {
+                $problems.Add("The roadhelp-api container does not exist.")
+            } else {
+                $createdText = (& docker inspect $imageName --format "{{.Created}}") -join ""
+                if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($createdText)) {
+                    $created = [DateTimeOffset]::Parse($createdText).ToUnixTimeSeconds()
+                    if ($created -lt $commitEpoch) {
+                        $problems.Add("The API image was built $([DateTimeOffset]::FromUnixTimeSeconds($created).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')), before the last API commit ($commitTime).")
+                    }
+                }
+            }
+        } catch {
+            $problems.Add("Could not read the API image build time: $($_.Exception.Message)")
+        }
+
+        # The dev stack serves the host's compiled output, so a fresh image with stale dist is still
+        # stale. This is the check that would have caught the 2026-12-13 stale-dist 404.
+        foreach ($relative in @("apps/api/dist/main.js", "packages/shared/dist/index.js", "packages/dispatch/dist/routing.js")) {
+            $path = Join-Path $script:RepoRoot $relative
+            if (-not (Test-Path $path)) {
+                $problems.Add("$relative is missing. Build it before starting the app.")
+                continue
+            }
+            $written = (Get-Item $path).LastWriteTimeUtc
+            if ($written -lt [DateTimeOffset]::FromUnixTimeSeconds($commitEpoch).UtcDateTime) {
+                $problems.Add("$relative was built $($written.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')), before the last API commit ($commitTime).")
+            }
+        }
+    }
+
+    # Unauthenticated probes: 401 is the expected answer for a registered route because the guard runs
+    # first; 404 means the running process does not have that controller at all.
+    $probes = @(
+        "/providers/me/dashboard",
+        "/providers/me/offers/00000000-0000-0000-0000-000000000000/route",
+        "/providers/me/jobs/00000000-0000-0000-0000-000000000000/route"
+    )
+    foreach ($probe in $probes) {
+        try {
+            $response = Invoke-WebRequest -UseBasicParsing -Uri "$script:ApiBase$probe" -TimeoutSec 5
+            $code = [int]$response.StatusCode
+        } catch {
+            if ($null -ne $_.Exception.Response) {
+                $code = [int]$_.Exception.Response.StatusCode
+            } else {
+                $problems.Add("The API did not answer the probe ${probe}: $($_.Exception.Message)")
+                continue
+            }
+        }
+        if ($code -eq 404) {
+            $problems.Add("The running API answered 404 for $probe. The route is missing, so the API process is stale.")
+        } elseif ($code -ne 401) {
+            $problems.Add("The running API answered $code for $probe; expected 401 (route exists, caller unauthenticated).")
+        }
+    }
+
+    return ,$problems.ToArray()
+}
+
+# Print the problems and the one-line remedy, then exit. Used by prepare and scenario so neither runs
+# the app against an API that cannot serve the routes the app requires.
+function Stop-IfApiStale {
+    $problems = Get-ApiFreshnessProblems
+    if ($problems.Count -eq 0) {
+        Write-Host "API freshness: running process has the new provider routes." -ForegroundColor Green
+        return
+    }
+    Write-Host ""
+    Write-Host "The running API is stale; not starting the app against it:" -ForegroundColor Red
+    foreach ($problem in $problems) {
+        Write-Host "  $problem" -ForegroundColor Red
+    }
+    Write-Host ""
+    Write-Host "Rebuild the host outputs the dev stack mounts, then restart both services:"
+    Write-Host "  pnpm --filter @roadhelp/shared run build"
+    Write-Host "  pnpm --filter @roadhelp/dispatch run build"
+    Write-Host "  pnpm --filter @roadhelp/api run build"
+    Write-Host "  pnpm --filter @roadhelp/worker run build"
+    Write-Host "  docker restart roadhelp-api roadhelp-worker"
+    Write-Host ""
+    Write-Host "Then retry. 'pnpm device:doctor' checks the build separately."
+    exit 1
+}
+
+# ---------------------------------------------------------------------------------------------------
 # Windows Firewall: which of the ports this app needs are already allowed, and by which rule.
 #
 # The tile port was the failure nobody saw: the API worked, the map stayed empty, and `prepare` had

@@ -83,6 +83,7 @@ if ($apiStatus -notmatch "healthy") {
     Invoke-Compose -Arguments @("up", "-d")
 }
 Wait-Api
+Stop-IfApiStale
 
 $workerStatus = (& docker ps --filter "name=roadhelp-worker" --format "{{.Status}}") -join ""
 if ($workerStatus -notmatch "Up") {

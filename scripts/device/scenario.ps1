@@ -48,6 +48,7 @@ if ($latValue -lt 35.390504 -or $latValue -gt 36.87848 -or
 
 Assert-Docker
 Wait-Api
+Stop-IfApiStale
 $normalizedProvider = Normalize-AlgerianPhone $providerPhone
 
 $providerRow = Invoke-Psql "SELECT p.id, p.status::text FROM providers p JOIN users u ON u.id = p.user_id WHERE u.phone_e164 = '$normalizedProvider' LIMIT 1"
