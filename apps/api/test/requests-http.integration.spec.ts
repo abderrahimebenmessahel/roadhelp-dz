@@ -261,6 +261,22 @@ describe("the request routes against a real database", () => {
         breakdown?.subtotalMinor,
       );
       expect(breakdown?.tariffVersion).toBeGreaterThan(0);
+
+      // The POST response and the DATABASE used to disagree: the response carried the full quote
+      // while the insert rebuilt a three-field object and dropped `breakdown`/`capApplied`. The
+      // provider card reads the stored snapshot, so this read is the assertion that matters.
+      const createdId = bodyOf<{ id?: string }>(clean).id;
+      expect(createdId).toBeTypeOf("string");
+      const storedRead = await stack.app
+        .as(stack.customerId, "CUSTOMER")
+        .get(`/v1/requests/${String(createdId)}`)
+        .expect(200);
+      const storedPrice = bodyOf<{
+        price?: { breakdown?: { baseFareMinor?: number; billableKm?: number } | null };
+      }>(storedRead).price;
+      expect(storedPrice?.breakdown).toBeDefined();
+      expect(storedPrice?.breakdown?.billableKm).toBe(breakdown?.billableKm);
+      expect(storedPrice?.breakdown?.baseFareMinor).toBe(breakdown?.baseFareMinor);
     } finally {
       await stopStack(stack);
     }

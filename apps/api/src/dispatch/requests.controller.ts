@@ -507,11 +507,7 @@ export class RequestsController {
     customerId: string,
     input: CreateRequestInput,
     key: string,
-    priced: {
-      readonly totalMinor: number;
-      readonly currency: string;
-      readonly distanceMeters: number;
-    },
+    priced: PriceSnapshot,
   ): Promise<string> {
     const client = await this.pool.connect();
     try {
@@ -544,9 +540,12 @@ export class RequestsController {
           input.destination?.lng ?? null,
           input.destination?.lat ?? null,
           Math.round(priced.distanceMeters),
+          // The WHOLE quote the engine returned, not a three-field summary: rebuilding the object
+          // here silently dropped `breakdown` and `capApplied`, so every request had a frozen price
+          // the provider card could not explain. The POST response carried the full object, which is
+          // why the endpoint test passed while the database did not.
           JSON.stringify({
-            totalMinor: priced.totalMinor,
-            currency: priced.currency,
+            ...priced,
             distanceMeters: Math.round(priced.distanceMeters),
           }),
           wilayaFor(input.pickup.lat, input.pickup.lng),
