@@ -19,6 +19,7 @@ import {
   type OnModuleInit,
 } from "@nestjs/common";
 import { Queue, Worker, type Processor } from "bullmq";
+import { Redis } from "ioredis";
 import { DomainError } from "@roadhelp/shared";
 import {
   QUEUE_NAMES,
@@ -30,9 +31,9 @@ import {
   DispatchEngine,
   DispatchProcessor,
   OfferExpiryProcessor,
-  type RoundOutcome,
 } from "./jobs/dispatch.processor.js";
 import { JOBS, jobPhase } from "./jobs/job-names.js";
+import { MarketStatsProcessor } from "./jobs/market-stats.processor.js";
 
 @Injectable()
 export class RedisConnection {
@@ -85,7 +86,7 @@ export function createDispatchEngine(env: NodeJS.ProcessEnv): DispatchEngine {
     osrmBaseUrl: requireEnv(env, "OSRM_BASE_URL"),
     osrmTimeoutMs: numberOr(env["OSRM_TIMEOUT_MS"], 2_500),
     policy: {
-      offerTimeoutSeconds: numberOr(env["OFFER_TIMEOUT_SECONDS"], 45),
+      offerTimeoutSeconds: numberOr(env["OFFER_TIMEOUT_SECONDS"], 60),
       maxRounds: numberOr(env["MAX_DISPATCH_ROUNDS"], 5),
     },
   });
@@ -111,6 +112,9 @@ function numberOr(raw: string | undefined, fallback: number): number {
 /** How often the sweep runs, so an offer expires even if nobody asks for it to. */
 const EXPIRY_SWEEP_CRON = "*/1 * * * *";
 
+/** How often the market statistic is recomputed. Five minutes keeps a proposal visible quickly. */
+const MARKET_STATS_CRON = "*/5 * * * *";
+
 /** The registry that serves the queues and keeps the process alive doing it. */
 @Injectable()
 export class QueueRegistry implements OnModuleInit, OnModuleDestroy {
@@ -118,10 +122,20 @@ export class QueueRegistry implements OnModuleInit, OnModuleDestroy {
   private readonly engine: DispatchEngine;
   private readonly workers: Worker[] = [];
   private readonly sweeper: Queue;
+  private readonly marketQueue: Queue;
+  private readonly marketCache: Redis;
 
   constructor(private readonly redis: RedisConnection) {
     this.engine = createDispatchEngine(process.env);
     this.sweeper = new Queue(RoadHelpQueue.EXPIRY, { connection: { url: this.redis.url } });
+    this.marketQueue = new Queue(RoadHelpQueue.MARKET_STATS, {
+      connection: { url: this.redis.url },
+    });
+    this.marketCache = new Redis(this.redis.url, {
+      enableOfflineQueue: false,
+      maxRetriesPerRequest: 1,
+      connectionName: "roadhelp-market-stats-writer",
+    });
   }
 
   async onModuleInit(): Promise<void> {
@@ -129,6 +143,10 @@ export class QueueRegistry implements OnModuleInit, OnModuleDestroy {
 
     this.openWorker(RoadHelpQueue.DISPATCH, new DispatchProcessor(this.engine));
     this.openWorker(RoadHelpQueue.EXPIRY, new OfferExpiryProcessor(this.engine));
+    this.openWorker(
+      RoadHelpQueue.MARKET_STATS,
+      new MarketStatsProcessor(this.engine.pool, this.marketCache),
+    );
 
     for (const queue of QUEUE_NAMES) {
       const phase = jobPhase(queue);
@@ -149,6 +167,17 @@ export class QueueRegistry implements OnModuleInit, OnModuleDestroy {
       removeOnComplete: { age: 3_600 },
     });
     this.logger.log(`offer expiry sweep scheduled (${EXPIRY_SWEEP_CRON})`);
+
+    await this.marketQueue.add(
+      "snapshot",
+      {},
+      {
+        repeat: { pattern: MARKET_STATS_CRON },
+        jobId: "market-stats-snapshot",
+        removeOnComplete: { age: 3_600 },
+      },
+    );
+    this.logger.log(`market statistics scheduled (${MARKET_STATS_CRON})`);
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -156,13 +185,15 @@ export class QueueRegistry implements OnModuleInit, OnModuleDestroy {
       await worker.close();
     }
     await this.sweeper.close();
+    await this.marketQueue.close();
+    this.marketCache.disconnect();
     await this.engine.close();
   }
 
   /** Open one worker for one queue. Its failure is logged, and the queue retries with backoff. */
   private openWorker(
     queue: RoadHelpQueueName,
-    processor: { process(payload: unknown): Promise<RoundOutcome | readonly RoundOutcome[]> },
+    processor: { process(payload: unknown): Promise<unknown> },
   ): void {
     const handle = async (job: { data: unknown }): Promise<unknown> => processor.process(job.data);
     const worker = new Worker(queue, handle as unknown as Processor, {
