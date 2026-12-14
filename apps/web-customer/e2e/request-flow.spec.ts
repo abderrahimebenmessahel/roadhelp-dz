@@ -146,9 +146,25 @@ async function finishJob(
   request: APIRequestContext,
   providerToken: string,
   requestId: string,
+  pickup: { lat: string; lng: string },
 ): Promise<void> {
   const steps = ["EN_ROUTE", "ARRIVED", "IN_PROGRESS", "DONE"] as const;
   for (const status of steps) {
+    // The server checks ARRIVED against the provider's last reported position (150 m). The provider
+    // published its own base in acceptJob, two kilometres from this pin, so it has to drive there
+    // first — the same move a phone makes between the two taps. The location route throttles one
+    // update per five seconds, so the suite waits for that window rather than reading a 429.
+    if (status === "ARRIVED") {
+      await new Promise((resolve) => setTimeout(resolve, 5_500));
+      const moved = await request.post(`${API}/providers/me/location`, {
+        headers: { authorization: `Bearer ${providerToken}` },
+        data: { lat: Number(pickup.lat), lng: Number(pickup.lng) },
+      });
+      expect(
+        moved.ok(),
+        `the provider could not publish its position at the pickup: ${await moved.text()}`,
+      ).toBeTruthy();
+    }
     const step = await request.post(`${API}/providers/me/jobs/${requestId}/status`, {
       headers: { authorization: `Bearer ${providerToken}` },
       data: { status },
@@ -286,7 +302,7 @@ test.describe("the request flow", () => {
     });
 
     // Then the job is finished, and the customer is told it is done — not left looking.
-    await finishJob(request, providerToken, requestId);
+    await finishJob(request, providerToken, requestId, pin);
     await expect(page.getByTestId("tracking-status")).toContainText("الخدمة الكملت", {
       timeout: 30_000,
     });
@@ -572,7 +588,7 @@ test.describe("the flow in French", () => {
       timeout: 30_000,
     });
 
-    await finishJob(request, providerToken, ids.current);
+    await finishJob(request, providerToken, ids.current, pin);
     await expect(page.getByTestId("tracking-status")).toContainText("Le service est terminé", {
       timeout: 30_000,
     });
