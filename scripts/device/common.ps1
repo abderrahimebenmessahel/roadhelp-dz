@@ -375,16 +375,26 @@ function Get-ApiFreshnessProblems {
         }
 
         # The dev stack serves the host's compiled output, so a fresh image with stale dist is still
-        # stale. This is the check that would have caught the 2026-12-13 stale-dist 404.
-        foreach ($relative in @("apps/api/dist/main.js", "packages/shared/dist/index.js", "packages/dispatch/dist/routing.js")) {
+        # stale. This is the check that would have caught the 2026-12-13 stale-dist 404. Use the
+        # NEWEST file in each output tree: a controller-only change leaves main.js's mtime untouched.
+        foreach ($relative in @("apps/api/dist", "packages/shared/dist", "packages/dispatch/dist")) {
             $path = Join-Path $script:RepoRoot $relative
             if (-not (Test-Path $path)) {
                 $problems.Add("$relative is missing. Build it before starting the app.")
                 continue
             }
-            $written = (Get-Item $path).LastWriteTimeUtc
-            if ($written -lt [DateTimeOffset]::FromUnixTimeSeconds($commitEpoch).UtcDateTime) {
-                $problems.Add("$relative was built $($written.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')), before the last API commit ($commitTime).")
+            $newest = $null
+            foreach ($file in Get-ChildItem -LiteralPath $path -Recurse -File -ErrorAction SilentlyContinue) {
+                if ($null -eq $newest -or $file.LastWriteTimeUtc -gt $newest.LastWriteTimeUtc) {
+                    $newest = $file
+                }
+            }
+            if ($null -eq $newest) {
+                $problems.Add("$relative has no built files. Build it before starting the app.")
+                continue
+            }
+            if ($newest.LastWriteTimeUtc -lt [DateTimeOffset]::FromUnixTimeSeconds($commitEpoch).UtcDateTime) {
+                $problems.Add("$relative was built $($newest.LastWriteTimeUtc.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')), before the last API commit ($commitTime).")
             }
         }
     }
