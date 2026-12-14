@@ -12,7 +12,11 @@
 
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = 4173;
+// 4175, not 4173: an unrelated `vite preview` from another project on this machine held 4173, and
+// `reuseExistingServer: true` silently ran this suite against the wrong application. 4175 is already
+// in the API's dev CORS allowlist; the customer and admin suites run one after the other, so they do
+// not share it at the same time. `false` means the suite starts its own build or fails loudly.
+const PORT = 4175;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -24,6 +28,7 @@ export default defineConfig({
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,
     trace: "retain-on-failure",
+    screenshot: "only-on-failure",
     // The launch region's tiles come from the tileserver, so the browser must be allowed to reach
     // both origins.
     permissions: ["geolocation"],
@@ -43,7 +48,7 @@ export default defineConfig({
     // (IPv6 on this machine) while the tests spoke IPv4.
     command: `pnpm --filter @roadhelp/web-customer run preview:e2e`,
     url: `http://127.0.0.1:${PORT}`,
-    reuseExistingServer: true,
+    reuseExistingServer: false,
     timeout: 120_000,
   },
 });
