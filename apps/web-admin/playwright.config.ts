@@ -26,7 +26,10 @@ export default defineConfig({
   webServer: {
     command: "pnpm exec vite preview --port 4175 --strictPort --host 127.0.0.1",
     url: "http://127.0.0.1:4175",
-    reuseExistingServer: true,
+    // Never adopt whatever is already on the port: a foreign dev server there makes the suite
+    // test another application and pass or fail for the wrong reason (the customer suite hit
+    // exactly this). The two suites run sequentially, so owning 4175 for the run is enough.
+    reuseExistingServer: false,
     timeout: 60_000,
   },
 });
