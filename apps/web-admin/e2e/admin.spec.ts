@@ -18,11 +18,16 @@ import {
   loginWithPhone,
   offersStatusFor,
   resetBudgets,
+  retireStaleE2eProviders,
   seedDisputedRequest,
   seedPendingProvider,
   seedProviderWithOpenOffer,
   signInViaUi,
 } from "./helpers.js";
+
+test.beforeAll(() => {
+  retireStaleE2eProviders();
+});
 
 test.beforeEach(() => {
   resetBudgets();

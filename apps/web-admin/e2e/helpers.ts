@@ -57,6 +57,24 @@ function psqlId(sql: string): string {
   return first.trim();
 }
 
+/**
+ * Retire fixtures left by earlier runs before this suite seeds its own.
+ *
+ * The verification queue is a capped list (50, oldest first). A suite that adds a PENDING or
+ * VERIFIED provider on every run eventually pushes its own new fixture past that cap, and then
+ * fails for a reason that is not the screen's. These rows are test fixtures, never real accounts;
+ * retiring them (rather than deleting them) keeps the audit trail and avoids cascading through the
+ * append-only request history.
+ */
+export function retireStaleE2eProviders(): void {
+  psql(
+    `UPDATE providers
+        SET status = 'SUSPENDED', is_online = false
+      WHERE legal_name LIKE 'E2E %'
+        AND status IN ('PENDING', 'VERIFIED')`,
+  );
+}
+
 /** Clear the dev rate-limit buckets the suite would otherwise spend (the suite shares one IP). */
 export function resetBudgets(): void {
   try {
