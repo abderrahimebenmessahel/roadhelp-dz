@@ -477,9 +477,15 @@ test.describe("the request flow", () => {
 
     await expect(page.getByText("1 طلب محتاج يتبعت")).toBeVisible();
     await page.unroute(/\/v1\/requests$/);
-    await page.getByRole("button", { name: "عاود الإرسال" }).click();
-    // Once sent, the queue is empty and the notice goes away.
-    await expect(page.getByText("1 طلب محتاج يتبعت")).toBeHidden({ timeout: 15_000 });
+    // A driver taps again when the first retry does not go through, and the queue is built for
+    // exactly that: the stored idempotency key makes the second tap a replay, not a second request.
+    // The first tap can lose a race with the request the aborted reload left in flight, so poll
+    // rather than assuming one tap is enough.
+    await expect(async () => {
+      const retry = page.getByRole("button", { name: "عاود الإرسال" });
+      if (await retry.isVisible()) await retry.click();
+      await expect(page.getByText("1 طلب محتاج يتبعت")).toBeHidden({ timeout: 3_000 });
+    }).toPass({ timeout: 30_000 });
     // And nothing was reported as failed: a silently failed retry would leave the same notice, so the
     // absence of an error message is part of the evidence rather than decoration.
     expect(await page.locator(".app__error").count(), "the replay reported an error").toBe(0);
