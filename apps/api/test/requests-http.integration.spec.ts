@@ -446,25 +446,39 @@ describe("the request routes against a real database", () => {
 
       // The dispatch round is the worker's job (there is no worker here), so the offer it would have
       // created is inserted directly — the same row, through the same constraints.
+      const priced = await stack.db.client.query<{ reference: number }>(
+        `SELECT (price_snapshot->>'totalMinor')::int AS reference FROM service_requests WHERE id = $1`,
+        [id],
+      );
+      const reference = Number(priced.rows[0]?.reference);
       const offerId = randomUUID();
       await stack.db.client.query(
-        `INSERT INTO offers (id, request_id, provider_id, rank, status, expires_at, distance_m, eta_s)
-         VALUES ($1, $2, $3, 1, 'OFFERED', now() + interval '5 minutes', 1200, 300)`,
-        [offerId, id, providerId],
+        `INSERT INTO offers
+           (id, request_id, provider_id, rank, status, expires_at, distance_m, eta_s,
+            reference_price_minor, range_min_minor, range_max_minor, service_type)
+         VALUES ($1, $2, $3, 1, 'OFFERED', now() + interval '5 minutes', 1200, 300,
+                 $4, $5, $6, 'TYRE_CHANGE')`,
+        [offerId, id, providerId, reference, Math.ceil(reference * 0.8), reference],
       );
-      // SEARCHING -> OFFERED is the legal transition `runRound` makes when it creates offers, and
-      // only from OFFERED may an offer be accepted (OFFERED -> ACCEPTED). Without it the guarded
-      // UPDATE in AcceptanceService refuses, which is the engine protecting its own table.
+      // SEARCHING -> OFFERED is the legal transition `runRound` makes when it creates offers.
       await stack.db.client.query("UPDATE service_requests SET status = 'OFFERED' WHERE id = $1", [
         id,
       ]);
 
       const provider = stack.app.as(providerUserId, "PROVIDER");
 
-      const accepted = await provider.post(`/v1/offers/${offerId}/accept`).send();
-      // The accept route sets `@HttpCode(200)`: an acceptance is a state change, not a creation.
-      expect(accepted.status).toBe(200);
-      const acceptedBody = bodyOf<{ status?: string }>(accepted);
+      // ADR-0017: the provider answers with the reference, and the CUSTOMER selects before the job
+      // becomes theirs. The old `/accept` route is deliberately gone.
+      const answered = await provider.post(`/v1/offers/${offerId}/accept-reference`).send();
+      expect(answered.status).toBe(200);
+      const proposalId = bodyOf<{ proposal: { proposalId: string } }>(answered).proposal.proposalId;
+      const selected = await stack.app
+        .as(stack.customerId, "CUSTOMER")
+        .post(`/v1/requests/${id}/proposals/${proposalId}/select`)
+        .set("idempotency-key", randomUUID())
+        .send();
+      expect(selected.status).toBe(200);
+      const acceptedBody = bodyOf<{ status?: string }>(selected);
       expect(acceptedBody.status).toBe("ACCEPTED");
 
       // The position route reads whether the provider HOLDS a job, which is the enum comparison.

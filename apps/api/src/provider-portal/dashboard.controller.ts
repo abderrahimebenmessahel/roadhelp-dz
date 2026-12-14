@@ -77,7 +77,7 @@ export class DashboardController {
 
     const [today, acceptance, cancellation, provider, offers, held] = await Promise.all([
       this.pool.query<TodayRow>(
-        `SELECT COALESCE(SUM((r.price_snapshot->>'totalMinor')::int), 0)::int AS total_minor,
+        `SELECT COALESCE(SUM(COALESCE(r.agreed_price_minor, (r.price_snapshot->>'totalMinor')::int)), 0)::int AS total_minor,
                 COUNT(*)::int AS jobs,
                 MIN(r.price_snapshot->>'currency') AS currency
            FROM offers o

@@ -47,6 +47,8 @@ import {
   parseRequestId,
 } from "./request.schemas.js";
 import { DISPATCH_QUEUE, REQUEST_STATE_MACHINE } from "./tokens.js";
+import type { MarketStatsService } from "../market/market.service.js";
+import { MARKET_STATS } from "../market/tokens.js";
 import { RateLimit, RateLimitGuard } from "./rate-limit.guard.js";
 import { providerIdFor as providerScopeFor } from "./provider-scope.js";
 import { coarsen } from "./coords.js";
@@ -86,6 +88,7 @@ export class ProviderJobsController {
     @Inject(REQUEST_STATE_MACHINE) private readonly state: RequestStateMachine,
     @Inject(DISPATCH_QUEUE) private readonly queue: DispatchQueuePort,
     @Inject(ENV_TOKEN) private readonly env: Env,
+    @Inject(MARKET_STATS) private readonly market: MarketStatsService,
   ) {}
 
   /** The open offers this provider must answer, nearest first. */
@@ -114,40 +117,144 @@ export class ProviderJobsController {
       destination_lat: number | null;
       destination_lng: number | null;
       price_snapshot: unknown;
+      trip_distance_m: number | null;
+      wilaya: string | null;
+      reference_price_minor: number;
+      range_min_minor: number;
+      range_max_minor: number;
+      service_type: string;
+      proposal_id: string | null;
+      proposal_price_minor: number | null;
+      proposal_source: string | null;
+      proposal_expires_at: Date | null;
     }>(
       `SELECT o.id, o.request_id, o.rank, o.expires_at, o.distance_m, o.eta_s, o.status,
               r.problem_type, r.vehicle_class, r.price_snapshot,
+              r.distance_m AS trip_distance_m, r.wilaya,
+              o.reference_price_minor, o.range_min_minor, o.range_max_minor, o.service_type,
+              p.id AS proposal_id, p.price_minor AS proposal_price_minor,
+              p.price_source AS proposal_source, p.expires_at AS proposal_expires_at,
               ST_Y(r.pickup::geometry) AS lat, ST_X(r.pickup::geometry) AS lng,
               ST_Y(r.destination::geometry) AS destination_lat,
               ST_X(r.destination::geometry) AS destination_lng
-         FROM offers o JOIN service_requests r ON r.id = o.request_id
-        WHERE o.provider_id = $1 AND o.status = 'OFFERED'
+         FROM offers o
+         JOIN service_requests r ON r.id = o.request_id
+         LEFT JOIN offer_proposals p ON p.offer_id = o.id AND p.status = 'ACTIVE'
+        WHERE o.provider_id = $1 AND o.status IN ('OFFERED', 'PROPOSED')
         ORDER BY o.distance_m NULLS LAST, o.rank`,
       [providerId],
     );
 
-    return {
-      offers: result.rows.map((row) => ({
+    const offers = await Promise.all(
+      result.rows.map(async (row) => ({
         offerId: row.id,
         requestId: row.request_id,
         rank: row.rank,
-        expiresAt: row.expires_at,
+        expiresAt: row.proposal_expires_at ?? row.expires_at,
         distanceMeters: row.distance_m,
         etaSeconds: row.eta_s,
         status: row.status,
         problemType: row.problem_type,
         vehicleClass: row.vehicle_class,
-        // The fixed price is shown to the provider too: an offer that hides its price is an offer
-        // that gets declined for the wrong reason (ADR-0010).
         price: row.price_snapshot,
-        // COARSENED: an unaccepted offer does not reveal the customer's doorway. The accept response
-        // and the held-job routes are where the exact point appears (docs/SECURITY.md §5).
+        referencePriceMinor: Number(row.reference_price_minor),
+        range: {
+          minMinor: Number(row.range_min_minor),
+          maxMinor: Number(row.range_max_minor),
+          minDzd: Math.ceil(Number(row.range_min_minor) / 100),
+          maxDzd: Math.floor(Number(row.range_max_minor) / 100),
+          serviceType: row.service_type,
+        },
+        proposal:
+          row.proposal_id === null
+            ? null
+            : {
+                proposalId: row.proposal_id,
+                priceMinor: Number(row.proposal_price_minor ?? 0),
+                priceSource: row.proposal_source,
+                expiresAt: row.proposal_expires_at,
+              },
+        // COARSENED: an unanswered offer does not reveal the customer's doorway. Selection and the
+        // held-job routes are where the exact point appears (docs/SECURITY.md §5).
         pickup: coarsen({ lat: Number(row.lat), lng: Number(row.lng) }),
         destination:
           row.destination_lat === null
             ? null
             : coarsen({ lat: Number(row.destination_lat), lng: Number(row.destination_lng) }),
+        marketAverage: await this.market.cellFor(
+          row.vehicle_class as never,
+          Number(row.trip_distance_m ?? 0),
+          row.wilaya,
+        ),
       })),
+    );
+    return { offers };
+  }
+
+  /**
+   * The provider's recent proposals, for the waiting and result screens.
+   *
+   * ACTIVE means "waiting for the customer". SELECTED carries the exact pickup because the provider
+   * now holds the job; every other outcome is a result, never a second chance to undercut somebody.
+   */
+  @Get("me/proposals")
+  @RateLimit(READ_PER_MINUTE, 60)
+  async recentProposals(@CurrentCaller() caller: Caller | null): Promise<unknown> {
+    const user = requireCaller(caller);
+    const providerId = await this.providerIdFor(user.userId, user.role);
+    const result = await this.pool.query<{
+      id: string;
+      offer_id: string;
+      request_id: string;
+      price_minor: number;
+      price_source: string;
+      status: string;
+      created_at: Date;
+      expires_at: Date;
+      offer_status: string;
+      request_status: string;
+      pickup_lat: number;
+      pickup_lng: number;
+      destination_lat: number | null;
+      destination_lng: number | null;
+    }>(
+      `SELECT p.id, p.offer_id, p.request_id, p.price_minor, p.price_source, p.status,
+              p.created_at, p.expires_at, o.status AS offer_status, r.status::text AS request_status,
+              ST_Y(r.pickup::geometry) AS pickup_lat, ST_X(r.pickup::geometry) AS pickup_lng,
+              ST_Y(r.destination::geometry) AS destination_lat,
+              ST_X(r.destination::geometry) AS destination_lng
+         FROM offer_proposals p
+         JOIN offers o ON o.id = p.offer_id
+         JOIN service_requests r ON r.id = p.request_id
+        WHERE p.provider_id = $1
+        ORDER BY p.created_at DESC
+        LIMIT 10`,
+      [providerId],
+    );
+    return {
+      proposals: result.rows.map((row) => {
+        const selected = row.status === "SELECTED";
+        return {
+          proposalId: row.id,
+          offerId: row.offer_id,
+          requestId: row.request_id,
+          priceMinor: Number(row.price_minor),
+          priceSource: row.price_source,
+          status: row.status,
+          createdAt: row.created_at,
+          expiresAt: row.expires_at,
+          requestStatus: row.request_status,
+          pickup: selected
+            ? { lat: Number(row.pickup_lat), lng: Number(row.pickup_lng) }
+            : coarsen({ lat: Number(row.pickup_lat), lng: Number(row.pickup_lng) }),
+          destination:
+            row.destination_lat === null
+              ? null
+              : selected
+                ? { lat: Number(row.destination_lat), lng: Number(row.destination_lng) }
+                : coarsen({ lat: Number(row.destination_lat), lng: Number(row.destination_lng) }),
+        };
+      }),
     };
   }
 

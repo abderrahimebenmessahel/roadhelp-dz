@@ -184,6 +184,7 @@ function controller(
     state as unknown as RequestStateMachine,
     queue,
     { ARRIVAL_RADIUS_METERS: 150, ARRIVAL_MANUAL_RADIUS_METERS: 500 } as never,
+    { cellFor: () => Promise.resolve(null) } as never,
   );
   return { controller: built, gateway, queue };
 }
@@ -459,6 +460,7 @@ describe("POST /v1/providers/me/location", () => {
       new FakeState("ACCEPTED") as unknown as RequestStateMachine,
       fakeQueue(),
       { ARRIVAL_RADIUS_METERS: 150, ARRIVAL_MANUAL_RADIUS_METERS: 500 } as never,
+      { cellFor: () => Promise.resolve(null) } as never,
     );
     return { controller: built, gateway };
   }

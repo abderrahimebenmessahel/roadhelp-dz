@@ -48,6 +48,10 @@ export interface RealtimeEvents {
   "price.cap.applied": { requestId: string; tariffVersion: number };
   "offer.received": { providerId: string; offerId: string; requestId: string; expiresAt: string };
   "offer.expired": { providerId: string; offerId: string };
+  /** A proposal was created, withdrawn or expired: the customer re-reads the list. */
+  "proposals.changed": { requestId: string; at: string };
+  /** This provider's proposal became the job. */
+  "offer.selected": { offerId: string; requestId: string; priceMinor: number };
   "job.cancelled": { requestId: string; by: string };
 }
 

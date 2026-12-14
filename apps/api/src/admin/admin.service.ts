@@ -37,10 +37,13 @@ import { REQUEST_STATE_MACHINE } from "../dispatch/tokens.js";
 import { RealtimeGateway } from "../realtime/realtime.gateway.js";
 import { AuditAction, AuditLogService } from "../audit/audit-log.service.js";
 import type { Caller } from "../audit/audit-log.service.js";
+import type { MarketStatsService } from "../market/market.service.js";
+import { MARKET_STATS } from "../market/tokens.js";
 import type {
   AdminProviderStatus,
   AuditQuery,
   DisputeAction,
+  ProposalRangeUpdate,
   ProviderStatusUpdate,
   QueueQuery,
   TariffDraft,
@@ -138,6 +141,7 @@ export class AdminService {
     @Inject(AuditLogService) private readonly audit: AuditLogService,
     @Inject(REQUEST_STATE_MACHINE) private readonly state: RequestStateMachine,
     @Inject(RealtimeGateway) private readonly realtime: RealtimeGateway,
+    @Inject(MARKET_STATS) private readonly market: MarketStatsService,
   ) {}
 
   // ── the provider verification queue and decisions ─────────────────────────────────────────────
@@ -675,7 +679,7 @@ export class AdminService {
     }>(
       `SELECT r.id AS request_id, r.status::text AS status, rt.stars, rt.report,
               rt.created_at AS reported_at,
-              r.price_snapshot->>'totalMinor' AS price_total,
+              COALESCE(r.agreed_price_minor, (r.price_snapshot->>'totalMinor')::int) AS price_total,
               r.price_snapshot->>'currency'  AS currency,
               p.legal_name
          FROM service_requests r
@@ -760,6 +764,109 @@ export class AdminService {
     } finally {
       client.release();
     }
+  }
+
+  // ── proposal bands and the market statistic (ADR-0017) ───────────────────────────────────────
+
+  /** Every configured band, so the pricing screen can render the whole matrix. */
+  async proposalRanges(caller: Caller): Promise<{
+    readonly ranges: readonly {
+      readonly serviceType: string;
+      readonly vehicleClass: string;
+      readonly minBp: number;
+      readonly maxBp: number;
+      readonly updatedAt: string;
+    }[];
+  }> {
+    this.assertStaff(caller);
+    const result = await this.pool.query<{
+      service_type: string;
+      vehicle_class: string;
+      min_bp: number;
+      max_bp: number;
+      updated_at: Date;
+    }>(
+      `SELECT service_type::text, vehicle_class::text, min_bp, max_bp, updated_at
+         FROM proposal_ranges
+        ORDER BY service_type, vehicle_class`,
+    );
+    return {
+      ranges: result.rows.map((row) => ({
+        serviceType: row.service_type,
+        vehicleClass: row.vehicle_class,
+        minBp: Number(row.min_bp),
+        maxBp: Number(row.max_bp),
+        updatedAt: row.updated_at.toISOString(),
+      })),
+    };
+  }
+
+  /** Change one band. Audited with the previous values, inside the same transaction. */
+  async updateProposalRange(
+    caller: Caller,
+    serviceType: string,
+    vehicleClass: string,
+    input: ProposalRangeUpdate,
+  ): Promise<{
+    readonly serviceType: string;
+    readonly vehicleClass: string;
+    readonly minBp: number;
+    readonly maxBp: number;
+  }> {
+    this.assertAdmin(caller);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const existing = await client.query<{ min_bp: number; max_bp: number }>(
+        `SELECT min_bp, max_bp FROM proposal_ranges
+          WHERE service_type = $1::service_type AND vehicle_class = $2::vehicle_class
+          FOR UPDATE`,
+        [serviceType, vehicleClass],
+      );
+      const before = existing.rows[0] ?? null;
+      if (before === null) {
+        throw new DomainError("not_found", "no such service type and vehicle class pair");
+      }
+      await client.query(
+        `UPDATE proposal_ranges
+            SET min_bp = $3, max_bp = $4, updated_by = $5, updated_at = now()
+          WHERE service_type = $1::service_type AND vehicle_class = $2::vehicle_class`,
+        [serviceType, vehicleClass, input.minBp, input.maxBp, caller.userId],
+      );
+      await this.audit.recordUsing(client, {
+        action: AuditAction.proposalRangeUpdated,
+        entityType: "proposal_range",
+        entityId: `${serviceType}:${vehicleClass}`,
+        actorId: caller.userId,
+        actorRole: caller.role,
+        before: { minBp: Number(before.min_bp), maxBp: Number(before.max_bp) },
+        after: { minBp: input.minBp, maxBp: input.maxBp },
+        ip: caller.ip ?? null,
+        userAgent: caller.userAgent ?? null,
+      });
+      await client.query("COMMIT");
+      return {
+        serviceType,
+        vehicleClass,
+        minBp: input.minBp,
+        maxBp: input.maxBp,
+      };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** The cached market statistic, with counts. Admins are allowed to see suppressed cells. */
+  async marketStatistics(caller: Caller): Promise<unknown> {
+    this.assertStaff(caller);
+    const snapshot = await this.market.adminSnapshot();
+    if (snapshot === null) {
+      return { available: false, generatedAt: null, windowDays: 30, cells: [] };
+    }
+    return { available: true, ...snapshot };
   }
 
   // ── role guards ──────────────────────────────────────────────────────────────────────────────

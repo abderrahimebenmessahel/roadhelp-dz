@@ -27,9 +27,16 @@ import {
   Inject,
   Param,
   Post,
+  Put,
   Query,
 } from "@nestjs/common";
-import { ValidationError } from "@roadhelp/shared";
+import {
+  SERVICE_TYPES,
+  VEHICLE_CLASSES,
+  ValidationError,
+  type ServiceType,
+  type VehicleClass,
+} from "@roadhelp/shared";
 import { CurrentCaller, requireCaller } from "../audit/caller.decorator.js";
 import { Roles } from "../auth/auth.guard.js";
 import { assertResourceId } from "../audit/resource-ids.js";
@@ -39,11 +46,13 @@ import {
   AuditQuerySchema,
   DisputeActionSchema,
   ProviderStatusUpdateSchema,
+  ProposalRangeUpdateSchema,
   QueueQuerySchema,
   TariffDraftSchema,
   type AuditQuery,
   type DisputeAction,
   type ProviderStatusUpdate,
+  type ProposalRangeUpdate,
   type QueueQuery,
   type TariffDraft,
 } from "./admin.schemas.js";
@@ -78,6 +87,36 @@ export class AdminController {
       assertResourceId(providerId, "provider"),
       parseStatusUpdate(body),
     );
+  }
+
+  @Get("proposal-ranges")
+  async proposalRanges(
+    @CurrentCaller() caller: Caller | null,
+  ): ReturnType<AdminService["proposalRanges"]> {
+    return this.admin.proposalRanges(requireCaller(caller));
+  }
+
+  @Put("proposal-ranges/:serviceType/:vehicleClass")
+  @Roles("ADMIN", "SUPER_ADMIN")
+  @HttpCode(OK)
+  async updateProposalRange(
+    @Param("serviceType") rawServiceType: string,
+    @Param("vehicleClass") rawVehicleClass: string,
+    @Body() body: unknown,
+    @CurrentCaller() caller: Caller | null,
+  ): ReturnType<AdminService["updateProposalRange"]> {
+    const { serviceType, vehicleClass } = parseRangeTarget(rawServiceType, rawVehicleClass);
+    return this.admin.updateProposalRange(
+      requireCaller(caller),
+      serviceType,
+      vehicleClass,
+      parseRangeUpdate(body),
+    );
+  }
+
+  @Get("market-stats")
+  async marketStats(@CurrentCaller() caller: Caller | null): Promise<unknown> {
+    return this.admin.marketStatistics(requireCaller(caller));
   }
 
   @Get("audit")
@@ -147,6 +186,30 @@ export class AdminController {
       parseDispute(body),
     );
   }
+}
+
+/** The pricing matrix's two path segments, checked against the shared enums before SQL. */
+function parseRangeTarget(
+  rawServiceType: string,
+  rawVehicleClass: string,
+): { readonly serviceType: ServiceType; readonly vehicleClass: VehicleClass } {
+  const serviceType = SERVICE_TYPES.find((candidate) => candidate === rawServiceType);
+  const vehicleClass = VEHICLE_CLASSES.find((candidate) => candidate === rawVehicleClass);
+  if (serviceType === undefined || vehicleClass === undefined) {
+    throw new ValidationError("unknown service type or vehicle class");
+  }
+  return { serviceType, vehicleClass };
+}
+
+function parseRangeUpdate(value: unknown): ProposalRangeUpdate {
+  const parsed = ProposalRangeUpdateSchema.safeParse(value);
+  if (!parsed.success) {
+    throw new ValidationError(
+      `invalid proposal range: ${parsed.error.issues[0]?.message ?? "invalid"}`,
+      { issues: parsed.error.issues },
+    );
+  }
+  return parsed.data;
 }
 
 /** Query objects arrive as strings; the schemas coerce and reject unknown keys. */

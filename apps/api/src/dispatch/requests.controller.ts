@@ -233,9 +233,15 @@ export class RequestsController {
       problem_type: string;
       vehicle_class: string;
       price_snapshot: unknown;
+      agreed_price_minor: number | null;
+      agreed_price_source: string | null;
+      selected_offer_id: string | null;
+      max_budget_minor: number | null;
       created_at: Date;
     }>(
-      `SELECT id, status, problem_type, vehicle_class, price_snapshot, created_at
+      `SELECT id, status, problem_type, vehicle_class, price_snapshot,
+              agreed_price_minor, agreed_price_source, selected_offer_id, max_budget_minor,
+              created_at
          FROM service_requests WHERE id = $1`,
       [requestId],
     );
@@ -270,6 +276,18 @@ export class RequestsController {
       problemType: row.problem_type,
       vehicleClass: row.vehicle_class,
       price: row.price_snapshot,
+      // The REFERENCE stays the frozen quote; after a selection this is the AGREED price the customer
+      // chose (ADR-0017). A tracking screen shows agreed when it exists.
+      agreedPrice:
+        row.agreed_price_minor === null
+          ? null
+          : {
+              totalMinor: Number(row.agreed_price_minor),
+              currency: (row.price_snapshot as { readonly currency?: string }).currency ?? "DZD",
+              source: row.agreed_price_source,
+              offerId: row.selected_offer_id,
+            },
+      budgetMinor: row.max_budget_minor,
       createdAt: row.created_at,
       offers: offers.rows.map((offer) => ({
         id: offer.id,

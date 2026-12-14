@@ -15,6 +15,7 @@ import {
   AcceptanceService,
   DispatchService,
   IdempotencyService,
+  ProposalService,
   RequestStateMachine,
   buildPolicy,
   type DispatchQueuePort,
@@ -31,22 +32,25 @@ import {
   DISPATCH_QUEUE,
   DISPATCH_SERVICE,
   IDEMPOTENCY_SERVICE,
+  PROPOSAL_SERVICE,
   REQUEST_STATE_MACHINE,
 } from "./tokens.js";
 import { RateLimitGuard } from "./rate-limit.guard.js";
 import { OffersController } from "./offers.controller.js";
+import { ProposalsController } from "./proposals.controller.js";
 import { ProviderJobsController } from "./provider-jobs.controller.js";
 import { RequestsController } from "./requests.controller.js";
+import { MarketModule } from "../market/market.module.js";
 import { BullMqDispatchQueue } from "./queue.adapter.js";
 
 @Module({
   // AuthModule supplies the rate-limit store the dispatch routes are limited through; RoutingModule
   // the OSRM adapter the dispatch engine ranks with; and TariffModule the engine that computes the
   // fixed price a request is created at (ADR-0010: a price is never client-supplied).
-  imports: [RoutingModule, AuthModule, TariffModule, RealtimeModule],
+  imports: [RoutingModule, AuthModule, TariffModule, RealtimeModule, MarketModule],
   // The rate-limit store is exported by AuthModule, which app.module imports: the dispatch module does
   // not re-declare it, because two stores would be two budgets.
-  controllers: [RequestsController, OffersController, ProviderJobsController],
+  controllers: [RequestsController, OffersController, ProposalsController, ProviderJobsController],
   providers: [
     RateLimitGuard,
     {
@@ -71,6 +75,12 @@ import { BullMqDispatchQueue } from "./queue.adapter.js";
         new AcceptanceService(pool, state),
     },
     {
+      provide: PROPOSAL_SERVICE,
+      inject: [PG_POOL, REQUEST_STATE_MACHINE, ENV_TOKEN],
+      useFactory: (pool: pg.Pool, state: RequestStateMachine, env: Env): ProposalService =>
+        new ProposalService(pool, state, env.PROPOSAL_TTL_SECONDS),
+    },
+    {
       provide: IDEMPOTENCY_SERVICE,
       inject: [PG_POOL],
       useFactory: (pool: pg.Pool): IdempotencyService => new IdempotencyService(pool),
@@ -85,6 +95,7 @@ import { BullMqDispatchQueue } from "./queue.adapter.js";
     RateLimitGuard,
     DISPATCH_SERVICE,
     ACCEPTANCE_SERVICE,
+    PROPOSAL_SERVICE,
     IDEMPOTENCY_SERVICE,
     REQUEST_STATE_MACHINE,
     DISPATCH_QUEUE,
@@ -100,10 +111,12 @@ export class DispatchModule {}
  */
 export function dispatchPolicyFrom(env: {
   readonly OFFER_TIMEOUT_SECONDS: number;
+  readonly OFFER_BATCH_SIZE: number;
   readonly MAX_DISPATCH_ROUNDS: number;
 }): DispatchPolicy {
   return buildPolicy({
     offerTimeoutSeconds: env.OFFER_TIMEOUT_SECONDS,
+    batchSize: env.OFFER_BATCH_SIZE,
     maxRounds: env.MAX_DISPATCH_ROUNDS,
   });
 }

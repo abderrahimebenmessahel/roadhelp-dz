@@ -58,6 +58,13 @@ export const ConfirmRequestSchema = z.object({}).strict();
 
 export const AcceptOfferSchema = z.object({}).strict();
 
+/** PROPOSE: a whole-dinar price. The band is checked against the offer's own snapshot server-side. */
+export const ProposalPriceSchema = z
+  .object({
+    priceDzd: z.number().int().positive().max(1_000_000),
+  })
+  .strict();
+
 export const DeclineOfferSchema = z
   .object({
     reason: z.enum(["TOO_FAR", "BUSY", "OTHER"]),
@@ -178,6 +185,16 @@ export function parseCreateRequest(raw: unknown): CreateRequestInput {
   const parsed = CreateRequestSchema.safeParse(raw);
   if (!parsed.success) reject(parsed.error);
   return parsed.data;
+}
+
+export function parseProposalPrice(raw: unknown): number {
+  const parsed = ProposalPriceSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new ValidationError(`invalid proposal: ${parsed.error.issues[0]?.message ?? "invalid"}`, {
+      issues: parsed.error.issues,
+    });
+  }
+  return parsed.data.priceDzd;
 }
 
 export function parseDeclineOffer(raw: unknown): { reason: "TOO_FAR" | "BUSY" | "OTHER" } {

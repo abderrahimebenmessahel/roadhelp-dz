@@ -1,22 +1,24 @@
 /**
- * The provider's offer surface (docs/API-DESIGN.md §4).
+ * The provider's offer surface (docs/API-DESIGN.md §4, ADR-0017).
  *
- *   POST /v1/offers/{id}/accept   200 to exactly one caller, 409 to everyone else (ADR-0015)
- *   POST /v1/offers/{id}/decline   releases the provider for other jobs
+ *   POST /v1/offers/{id}/accept-reference  submit the reference price; the customer decides
+ *   POST /v1/offers/{id}/propose           submit a whole-dinar price inside the offer's band
+ *   POST /v1/offers/{id}/withdraw          withdraw the active proposal until the customer selects
+ *   POST /v1/offers/{id}/decline           refuse the offer, releasing the provider
  *
- * The rule that overrides everything else in this file: TWO PROVIDERS MUST NEVER ACCEPT THE SAME JOB.
- * The acceptance itself is one guarded UPDATE inside one transaction in `AcceptanceService`; this
- * route's job is to prove who is calling and to translate a lost race into the 409 the contract
- * promises, never into a 500 that means nothing to a provider on a 3G connection.
+ * The old `/accept` route is GONE, not kept as an alias: silently turning "accept and start driving"
+ * into "submit a proposal and wait" would tell a driver they have a job they do not have. A client
+ * built before the pricing change gets a 404 and must be updated.
  *
- * The id in the path is validated before it reaches the database, like the request ids: a non-uuid
- * would otherwise reach PostgreSQL, raise 22P02, and come back as a 500 — a route that says "the
- * server is broken" about a client typo (AGENTS.md §2.7).
+ * Exactly one proposal becomes the job, and that decision is in `ProposalService.select`, under a
+ * request row lock. This controller proves who is calling and turns a lost race into the 409 the
+ * contract promises.
  */
 
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Inject,
@@ -26,110 +28,65 @@ import {
 } from "@nestjs/common";
 import pg from "pg";
 import { DomainError } from "@roadhelp/shared";
-import type { AcceptanceService } from "@roadhelp/dispatch";
+import type { ProposalService, SelectionOutcome } from "@roadhelp/dispatch";
 import { CurrentCaller, requireCaller } from "../audit/caller.decorator.js";
 import type { Caller } from "../audit/audit-log.service.js";
 import { PG_POOL } from "../app.tokens.js";
 import { RealtimeGateway } from "../realtime/realtime.gateway.js";
-import { ACCEPTANCE_SERVICE } from "./tokens.js";
-import { parseDeclineOffer, parseRequestId } from "./request.schemas.js";
+import { PROPOSAL_SERVICE } from "./tokens.js";
+import { parseDeclineOffer, parseProposalPrice, parseRequestId } from "./request.schemas.js";
 import { RateLimit, RateLimitGuard } from "./rate-limit.guard.js";
 
 const OK = HttpStatus.OK;
 
-/** Accepting is the route a provider double-taps, so it has a real but generous budget. */
+/** Answering an offer is the route a provider taps repeatedly, so it has a real budget. */
 const DECIDE_PER_MINUTE = 20;
 
 @Controller("offers")
 @UseGuards(RateLimitGuard)
 export class OffersController {
   constructor(
-    @Inject(ACCEPTANCE_SERVICE) private readonly acceptance: AcceptanceService,
+    @Inject(PROPOSAL_SERVICE) private readonly proposals: ProposalService,
     @Inject(PG_POOL) private readonly pool: pg.Pool,
     @Inject(RealtimeGateway) private readonly realtime: RealtimeGateway,
   ) {}
 
-  /**
-   * Accept an offer.
-   *
-   * 200 carries the request the provider now holds. 409 is `offer_already_taken` — the same body for
-   * "another provider won" and "your offer expired while you were reading it", because a client that
-   * can distinguish them can also be told how to retry into a race.
-   *
-   * The winner's acceptance is announced to the request's room on the socket. Without it the
-   * customer's timeline would sit at "searching" until their app happened to reconnect and re-sync,
-   * and the ETA the dispatch engine already computed for this provider would never reach them.
-   */
-  @Post(":id/accept")
+  /** ACCEPT_REFERENCE: the provider takes the reference price and waits for the customer. */
+  @Post(":id/accept-reference")
   @HttpCode(OK)
   @RateLimit(DECIDE_PER_MINUTE, 60)
-  async accept(
+  async acceptReference(
+    @Param("id") rawOfferId: string,
+    @CurrentCaller() caller: Caller | null,
+  ): Promise<unknown> {
+    return this.answer(rawOfferId, caller, null);
+  }
+
+  /** PROPOSE: a whole-dinar price inside the band snapshotted on the offer. */
+  @Post(":id/propose")
+  @HttpCode(OK)
+  @RateLimit(DECIDE_PER_MINUTE, 60)
+  async propose(
+    @Param("id") rawOfferId: string,
+    @Body() body: unknown,
+    @CurrentCaller() caller: Caller | null,
+  ): Promise<unknown> {
+    return this.answer(rawOfferId, caller, parseProposalPrice(body));
+  }
+
+  /** Withdraw the active proposal, until the customer has selected it. */
+  @Post(":id/withdraw")
+  @HttpCode(OK)
+  @RateLimit(DECIDE_PER_MINUTE, 60)
+  async withdraw(
     @Param("id") rawOfferId: string,
     @CurrentCaller() caller: Caller | null,
   ): Promise<unknown> {
     const user = requireCaller(caller);
     const providerId = await this.providerIdFor(user.userId, user.role);
     const offerId = parseRequestId(rawOfferId);
-
-    const outcome = await this.acceptance.attempt(offerId, providerId, "PROVIDER");
-    if (!outcome.won) {
-      throw new DomainError("offer_already_taken", reasonMessage(outcome.reason), {
-        reason: outcome.reason,
-      });
-    }
-
-    const request = await this.pool.query<{
-      id: string;
-      status: string;
-      lat: number;
-      lng: number;
-      destination_lat: number | null;
-      destination_lng: number | null;
-    }>(
-      `SELECT id, status,
-              ST_Y(pickup::geometry) AS lat, ST_X(pickup::geometry) AS lng,
-              ST_Y(destination::geometry) AS destination_lat,
-              ST_X(destination::geometry) AS destination_lng
-         FROM service_requests WHERE id = $1`,
-      [outcome.requestId],
-    );
-    const row = request.rows[0];
-
-    // The ETA dispatch already computed for this provider is the one that decided the ranking, so it
-    // is the one the customer is told — never a number recomputed for the screen.
-    const offered = await this.pool.query<{ eta_s: number | null }>(
-      "SELECT eta_s FROM offers WHERE id = $1",
-      [offerId],
-    );
-    const eta = offered.rows[0]?.eta_s ?? null;
-
-    // A repeat accept is answered with the same job but announces nothing twice: the customer's
-    // timeline already heard the first acceptance, and a duplicate event would say the job moved
-    // again. `outcome.idempotent` is the engine's own word for it.
-    if (outcome.idempotent !== true) {
-      this.realtime.emitToRequest(String(outcome.requestId), "status.changed", {
-        requestId: String(outcome.requestId),
-        to: "ACCEPTED",
-        at: new Date().toISOString(),
-      });
-      if (eta !== null && eta > 0) {
-        this.realtime.emitToRequest(String(outcome.requestId), "eta.updated", {
-          requestId: String(outcome.requestId),
-          etaSeconds: eta,
-        });
-      }
-    }
-
-    return {
-      requestId: outcome.requestId,
-      status: row?.status ?? "ACCEPTED",
-      // EXACT after acceptance: the provider now holds the job and must drive to the door.
-      pickup: row === undefined ? null : { lat: Number(row.lat), lng: Number(row.lng) },
-      destination:
-        row?.destination_lat === null || row?.destination_lat === undefined
-          ? null
-          : { lat: Number(row.destination_lat), lng: Number(row.destination_lng) },
-    };
+    await this.proposals.withdraw(offerId, providerId);
+    return { offerId, status: "WITHDRAWN" };
   }
 
   /** Decline an offer. The provider is free for the next request immediately. */
@@ -146,8 +103,6 @@ export class OffersController {
     const offerId = parseRequestId(rawOfferId);
     parseDeclineOffer(body);
 
-    // The guarded update is in the engine; a provider whose offer was already closed gets a 409
-    // rather than a success that never happened.
     const result = await this.pool.query(
       `UPDATE offers SET status = 'DECLINED', responded_at = now()
        WHERE id = $1 AND provider_id = $2 AND status = 'OFFERED'`,
@@ -156,11 +111,81 @@ export class OffersController {
     if ((result.rowCount ?? 0) === 0) {
       throw new DomainError(
         "offer_already_taken",
-        "This offer is no longer open: it was accepted, declined or expired.",
+        "This offer is no longer open: it was answered, declined or expired.",
         { reason: "offer_not_open" },
       );
     }
     return { offerId, status: "DECLINED" };
+  }
+
+  /** The active proposal of this provider, for the "waiting for the customer" screen. */
+  @Get(":id/proposal")
+  @RateLimit(DECIDE_PER_MINUTE, 60)
+  async proposal(
+    @Param("id") rawOfferId: string,
+    @CurrentCaller() caller: Caller | null,
+  ): Promise<unknown> {
+    const user = requireCaller(caller);
+    const providerId = await this.providerIdFor(user.userId, user.role);
+    const offerId = parseRequestId(rawOfferId);
+    const proposal = await this.proposals.activeProposal(offerId);
+    if (proposal === null || proposal.providerId !== providerId) {
+      throw new DomainError("not_found", "no active proposal for this offer");
+    }
+    return proposal;
+  }
+
+  private async answer(
+    rawOfferId: string,
+    caller: Caller | null,
+    priceDzd: number | null,
+  ): Promise<unknown> {
+    const user = requireCaller(caller);
+    const providerId = await this.providerIdFor(user.userId, user.role);
+    const offerId = parseRequestId(rawOfferId);
+
+    const outcome = await this.proposals.submit(offerId, providerId, priceDzd, "PROVIDER");
+
+    // The customer may have set a maximum budget before this proposal existed. The auto-selection
+    // runs through the same locked path as a manual tap; a request already selected by somebody else
+    // is not an error for THIS proposal's caller, it is a result.
+    const auto = await this.proposals.autoSelect(outcome.proposal.requestId).catch((error) => {
+      if (error instanceof DomainError && error.code === "conflict") return null;
+      throw error;
+    });
+    this.realtime.emitToRequest(outcome.proposal.requestId, "proposals.changed", {
+      requestId: outcome.proposal.requestId,
+      at: new Date().toISOString(),
+    });
+    if (auto !== null) {
+      this.announceSelection(auto);
+    }
+
+    const selected = auto?.proposalId === outcome.proposal.proposalId;
+    return {
+      offerId,
+      requestId: outcome.proposal.requestId,
+      proposal: outcome.proposal,
+      // The provider app uses this to move from the offer card to "waiting for the customer" without
+      // pretending the job is theirs. `selected` is only true when THIS provider won.
+      waiting: auto === null,
+      selected,
+      result: auto === null ? null : selected ? "SELECTED" : "LOST",
+    };
+  }
+
+  /** The selection is announced to the customer's room and, separately, to the chosen provider. */
+  announceSelection(selection: SelectionOutcome): void {
+    this.realtime.emitToRequest(selection.requestId, "status.changed", {
+      requestId: selection.requestId,
+      to: "ACCEPTED",
+      at: new Date().toISOString(),
+    });
+    this.realtime.emitToProvider(selection.providerId, "offer.selected", {
+      offerId: selection.offerId,
+      requestId: selection.requestId,
+      priceMinor: selection.priceMinor,
+    });
   }
 
   /**
@@ -171,7 +196,7 @@ export class OffersController {
    */
   private async providerIdFor(userId: string, role: string): Promise<string> {
     if (role !== "PROVIDER") {
-      throw new DomainError("forbidden", "only a PROVIDER may accept an offer");
+      throw new DomainError("forbidden", "only a PROVIDER may answer an offer");
     }
     const result = await this.pool.query<{ id: string }>(
       "SELECT id FROM providers WHERE user_id = $1",
@@ -182,19 +207,5 @@ export class OffersController {
       throw new DomainError("forbidden", "this account is not registered as a provider");
     }
     return providerId;
-  }
-}
-
-/** The message a client sees for each lost-race reason. */
-function reasonMessage(reason: string | undefined): string {
-  switch (reason) {
-    case "request_already_accepted":
-      return "This job was accepted by another provider.";
-    case "request_not_searchable":
-      return "This job is no longer looking for a provider.";
-    case "request_vanished":
-      return "This job no longer exists.";
-    default:
-      return "This offer is no longer available: it was accepted, declined or expired.";
   }
 }

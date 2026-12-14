@@ -44,12 +44,14 @@ interface EarningRow {
    * comment beside it says; a type annotation alone would only be a promise the database can break.
    */
   price_snapshot: { readonly totalMinor?: unknown; readonly currency?: unknown } | null;
+  agreed_price_minor: number | null;
   done_at: Date;
 }
 
 const EARNINGS_SQL = `
   SELECT r.id,
          r.price_snapshot,
+         r.agreed_price_minor,
          h.created_at AS done_at
     FROM offers o
     JOIN service_requests r       ON r.id = o.request_id
@@ -118,7 +120,11 @@ export class EarningsController {
       // typechecker's rather than a real case — but a total that silently dropped a null job would be
       // worse than one that said zero for it, so they stay and they say zero.
       totalMinor:
-        typeof row.price_snapshot?.totalMinor === "number" ? row.price_snapshot.totalMinor : 0,
+        typeof row.agreed_price_minor === "number"
+          ? row.agreed_price_minor
+          : typeof row.price_snapshot?.totalMinor === "number"
+            ? row.price_snapshot.totalMinor
+            : 0,
       currency:
         typeof row.price_snapshot?.currency === "string" ? row.price_snapshot.currency : "DZD",
     }));

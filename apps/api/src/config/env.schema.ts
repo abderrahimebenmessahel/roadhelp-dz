@@ -111,7 +111,11 @@ export const envSchema = z.object({
   SEED_REMOTE_THRESHOLD_KM: z.coerce.number().int().nonnegative().default(40),
 
   // Dispatch defaults (Phase 2 wires the engine; these are the values the engine will read).
-  OFFER_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(45),
+  OFFER_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(60),
+  /** How many nearest eligible providers are offered one request at once (ADR-0017 default 5). */
+  OFFER_BATCH_SIZE: z.coerce.number().int().positive().default(5),
+  /** How long a driver's proposal stays active while the customer decides (ADR-0017 default 60). */
+  PROPOSAL_TTL_SECONDS: z.coerce.number().int().positive().default(60),
   /**
    * How close the provider's reported position must be for an AUTOMATIC arrival.
    *

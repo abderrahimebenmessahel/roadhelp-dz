@@ -68,6 +68,7 @@ type HttpAgent = ReturnType<typeof request>;
 export interface CallerAgent {
   get(path: string): ReturnType<HttpAgent["get"]>;
   post(path: string): ReturnType<HttpAgent["post"]>;
+  put(path: string): ReturnType<HttpAgent["put"]>;
 }
 
 export interface TestApp {
@@ -195,6 +196,8 @@ export async function createApiTestApp(options: TestAppOptions): Promise<TestApp
         agent.get(path).set({ "x-test-user": userId, "x-test-role": role }),
       post: (path: string): ReturnType<HttpAgent["post"]> =>
         agent.post(path).set({ "x-test-user": userId, "x-test-role": role }),
+      put: (path: string): ReturnType<HttpAgent["put"]> =>
+        agent.put(path).set({ "x-test-user": userId, "x-test-role": role }),
     }),
     anonymous: (): HttpAgent => agent,
   };

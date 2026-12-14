@@ -60,6 +60,7 @@ export const AuditAction = {
   // Phase 5, trust and safety. The names are stable so an auditor's query is a query, not a LIKE.
   providerStatusChanged: "provider.status_changed",
   tariffVersionCreated: "tariff.version_created",
+  proposalRangeUpdated: "proposal_range.updated",
   requestDisputed: "request.disputed",
   requestResolved: "request.resolved",
 } as const;

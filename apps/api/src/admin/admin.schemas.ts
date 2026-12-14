@@ -46,6 +46,20 @@ export const QueueQuerySchema = z
   .strict();
 export type QueueQuery = z.infer<typeof QueueQuerySchema>;
 
+/** A proposal band, in basis points of the reference price. */
+export const ProposalRangeUpdateSchema = z
+  .object({
+    minBp: z.number().int().positive().max(20_000),
+    maxBp: z.number().int().positive().max(20_000),
+  })
+  .strict()
+  .refine((value) => value.maxBp >= value.minBp, {
+    message: "maxBp must be at least minBp",
+    path: ["maxBp"],
+  });
+
+export type ProposalRangeUpdate = z.infer<typeof ProposalRangeUpdateSchema>;
+
 export const AuditQuerySchema = z
   .object({
     entityType: z.string().trim().min(1).max(100).optional(),

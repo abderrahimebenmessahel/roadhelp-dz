@@ -713,4 +713,45 @@ describe("the admin surface against a real database", () => {
       await stopStack(stack);
     }
   });
+
+  it("changes a proposal band and audits it; a moderator is refused", async () => {
+    const stack = await startStack();
+    try {
+      const listed = await stack.app
+        .as(stack.seeded.adminUserId, "ADMIN")
+        .get("/v1/admin/proposal-ranges");
+      expect(listed.status).toBe(200);
+      const ranges = bodyOf<{ ranges: readonly { minBp: number; maxBp: number }[] }>(listed);
+      expect(ranges.ranges.length).toBeGreaterThanOrEqual(30);
+
+      const updated = await stack.app
+        .as(stack.seeded.adminUserId, "ADMIN")
+        .put("/v1/admin/proposal-ranges/TYRE_CHANGE/CITADINE")
+        .send({ minBp: 8500, maxBp: 14000 });
+      expect(updated.status, JSON.stringify(updated.body)).toBe(200);
+      expect(bodyOf<{ minBp: number; maxBp: number }>(updated)).toMatchObject({
+        minBp: 8500,
+        maxBp: 14000,
+      });
+
+      const row = await stack.db.client.query<{ min_bp: number; max_bp: number }>(
+        `SELECT min_bp, max_bp FROM proposal_ranges
+          WHERE service_type = 'TYRE_CHANGE' AND vehicle_class = 'CITADINE'`,
+      );
+      expect(row.rows[0]).toMatchObject({ min_bp: 8500, max_bp: 14000 });
+
+      const audit = await stack.db.client.query<{ after: unknown }>(
+        `SELECT after FROM audit_log WHERE action = 'proposal_range.updated'`,
+      );
+      expect(audit.rows[0]?.after).toMatchObject({ minBp: 8500, maxBp: 14000 });
+
+      const refused = await stack.app
+        .as(stack.seeded.moderatorUserId, "MODERATOR")
+        .put("/v1/admin/proposal-ranges/TYRE_CHANGE/CITADINE")
+        .send({ minBp: 9000, maxBp: 14000 });
+      expect(refused.status).toBe(403);
+    } finally {
+      await stopStack(stack);
+    }
+  }, 120_000);
 });

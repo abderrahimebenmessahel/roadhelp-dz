@@ -69,7 +69,7 @@ async function seedRequest(db: TestDatabase, key: string, status: string): Promi
        status, price_snapshot, tariff_version_id
      ) VALUES ($1, $2, 'FLAT_TYRE', 'CITADINE',
        ST_SetSRID(ST_MakePoint(5.41, 36.19), 4326)::geography,
-       'DRAFT', '{"total":{"amountMinor":124500,"currency":"DZD"}}', $3)
+       'DRAFT', '{"totalMinor":124500,"currency":"DZD","distanceMeters":0,"capApplied":false}', $3)
      RETURNING id`,
     [key, customerId, String(tariff.rows[0]?.["id"])],
   );

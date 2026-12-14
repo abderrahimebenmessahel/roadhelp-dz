@@ -14,6 +14,7 @@ import { PG_POOL } from "../app.tokens.js";
 import { REQUEST_STATE_MACHINE } from "../dispatch/tokens.js";
 import { ProvidersModule } from "../providers/providers.module.js";
 import { RealtimeModule } from "../realtime/realtime.module.js";
+import { MarketModule } from "../market/market.module.js";
 import { AdminController } from "./admin.controller.js";
 import { AdminService } from "./admin.service.js";
 
@@ -27,7 +28,7 @@ import { AdminService } from "./admin.service.js";
  * is still `@roadhelp/dispatch`'s — there is one implementation of the legal transitions.
  */
 @Module({
-  imports: [ProvidersModule, RealtimeModule],
+  imports: [ProvidersModule, RealtimeModule, MarketModule],
   controllers: [AdminController],
   providers: [
     AdminService,

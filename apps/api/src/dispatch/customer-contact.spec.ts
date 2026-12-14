@@ -31,6 +31,7 @@ function controllerWith(pool: ConstructorParameters<typeof ProviderJobsControlle
     undefined as never,
     undefined as never,
     undefined as never,
+    undefined as never,
   );
 }
 
