@@ -586,3 +586,30 @@ device:doctor` and `device:prepare` walk the tree and print every unreadable ent
   new routes (expecting 401, refusing on 404), printing the exact rebuild commands. _If wrong_: the
   probe is the authority; a fresh dist with an old image still fails only if the image path is used
   without the mounts, which is the non-dev configuration.
+- **A90 — The proposal band is keyed by the problem's customer-facing service, not by every capable
+  service.** A flat tyre maps to `TYRE_CHANGE` first (`PROBLEM_TO_SERVICE`), and that service ×
+  vehicle class row supplies the band for the whole request. A tow truck answering the same flat-tyre
+  request sees the tyre-change band. _If wrong_: add a per-offer band chosen by the provider's
+  capability; the offer already snapshots its band, so the database change is additive.
+- **A91 — "One active proposal per offer" means one row per offer in this version.** Withdrawing
+  closes the offer (`WITHDRAWN`) and frees the provider; the driver cannot re-open the same offer to
+  undercut their own withdrawn price. The customer can still choose another driver. _If wrong_: allow
+  a new ACTIVE row after withdrawal and keep the partial unique index on `(offer_id) WHERE
+status='ACTIVE'`.
+- **A92 — The customer's decision window equals the proposal TTL.** `PROPOSAL_TTL_SECONDS` (default 60) is both how long a driver's proposal stays active and how long the customer has to choose. When
+  every proposal expires, the existing expiry sweep returns the request to `SEARCHING` and runs the
+  next round until `MAX_DISPATCH_ROUNDS`. A separate decision timer would be a second clock with no
+  user-visible difference.
+- **A93 — Display order and budget order are different on purpose.** The customer's list is cheapest
+  first, then ETA; a maximum budget picks the soonest ETA at or below the budget, then the cheaper
+  price, then the earlier proposal, then the id. Both tails are deterministic so a retry cannot pick
+  differently. _If wrong_: the rule lives once in `packages/shared/src/proposals.ts` and its tests.
+- **A94 — The market statistic is cached in Redis, not stored in Postgres.** The worker recomputes one
+  JSON snapshot every five minutes (30-day window, explicit `PROPOSE` only, 5 proposals / 3 providers
+  floor) under `market:stats:v1`, TTL 15 minutes. If Redis is empty or unavailable, clients show "—";
+  the guidance never blocks a request. _If wrong_: persist the snapshots in a table for audit; the
+  published shape does not change.
+- **A95 — Region means the request's `wilaya` label, or `UNKNOWN`.** The label is already computed at
+  creation for reporting. A request with no wilaya does not publish a customer-facing cell (the API
+  asks for a specific region), but the admin snapshot still counts it under `UNKNOWN`. _If wrong_:
+  map the pickup to a wilaya centre at read time; that is a reporting change, not a pricing one.

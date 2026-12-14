@@ -26,9 +26,11 @@ Kabylie faces:
 
 A free, non-profit platform that:
 
-- Publishes a **fixed, transparent price before confirmation** that the provider cannot change.
-- Dispatches the **nearest eligible provider** using PostGIS + real road routing, with sequential
-  offers, timeouts and fair re-dispatch (no commission, no bidding).
+- Publishes a **fixed reference price before confirmation** (the tariff engine's output, frozen) and
+  lets nearby drivers answer it or **propose a price inside an admin-configured band**; the customer
+  chooses one proposal or sets a maximum budget (ADR-0017).
+- Dispatches to up to five **nearest eligible providers at once** using PostGIS + real road routing,
+  with timeouts, fairness and re-dispatch (no commission, no free-form auction).
 - Shows **live tracking and ETA** on a map, with a status timeline and a share-trip link.
 - Maintains a **free community directory** of mechanics, vulcanisateurs and fuel stations, with
   moderation and duplicate detection.
@@ -48,13 +50,15 @@ A free, non-profit platform that:
 ### 3.1 Customer jobs
 
 - **"I'm stuck, I need help now."** Pick problem type, vehicle type, location (GPS with manual pin
-  fallback), destination. See the fixed price. Confirm. Track. Rate.
+  fallback), destination. See the reference price. Confirm. Compare the drivers' proposals (price,
+  ETA, rating, vehicle) and choose one, or set a maximum budget. Track. Rate.
 - **"I need to tell my family."** One-tap shareable location link + an SOS path that works offline.
 - **"Is my data safe?"** Consent, export, deletion. Law 18-07 duty.
 
 ### 3.2 Provider jobs
 
-- **"Tell me about nearby work."** Online/offline toggle; offers with accept/decline and timeout;
+- **"Tell me about nearby work."** Online/offline toggle; offers with a reference price and an
+  allowed band; accept the reference or propose a whole-dinar price; wait for the customer's choice;
   recommendations of good waiting points from a demand heatmap.
 - **"Take me to the customer."** Navigation hand-off to a native maps app.
 - **"Track what I earned."** Informational earnings history (informational only, not accounting).
@@ -89,8 +93,13 @@ A free, non-profit platform that:
 
 - Request flow: problem type, vehicle type, location, destination (map pin / fuel station /
   directory mechanic).
-- **Fixed price shown before confirmation**: base fare + per-km + vehicle class + optional night
-  and remote surcharges set by admin, with a **hard price cap**. Computed server-side only.
+- **Reference price shown before confirmation**: base fare + per-km + vehicle class + optional night
+  and remote surcharges set by admin, with a **hard price cap**. Computed server-side only and frozen.
+- **Proposals**: drivers answer at the reference or propose a whole-dinar price inside the configured
+  band. The customer sees price, OSRM ETA, rating and vehicle, can select one, or set a maximum budget
+  and let the soonest arrival under it be selected. The selected price is frozen and immutable.
+- **Market guidance**: a suppressed-when-small aggregate of explicit driver proposals ("متوسط أسعار
+  السائقين"), never an individual driver's price, never the reference price.
 - Live provider tracking, ETA, status timeline, call button, share-trip button.
 - Cancel with explicit rules (free window, then a fee), shown before cancelling.
 - Rating and report after completion.
@@ -104,7 +113,9 @@ A free, non-profit platform that:
 - Onboarding with document upload (ID, licence, vehicle papers, truck photos) → status
   `PENDING` / `VERIFIED` / `SUSPENDED`.
 - Online/offline toggle; background location while online and on a job.
-- Offers with accept/decline and a timeout; re-dispatch if declined or unanswered.
+- Offers with a reference price, an allowed band and a market-average hint; accept the reference or
+  propose a price; one active proposal with a timeout; "waiting for the customer" and result states;
+  re-dispatch if declined or unanswered.
 - Navigation hand-off to a native maps app.
 - Job states: `ACCEPTED → EN_ROUTE → ARRIVED → LOADING → DONE` (plus `CANCELLED`).
 - Earnings history (informational only).
@@ -139,7 +150,8 @@ A free, non-profit platform that:
   the same provider).
 - Re-dispatch on decline/no-response, with escalation after N attempts (manual admin review).
 - **Strict request state machine with legal transitions only.**
-- **Concurrency-safe**: no double acceptance, enforced in the database.
+- **Concurrency-safe**: exactly one proposal can be selected per request, enforced by row locks and a
+  database constraint; a provider holds at most one open offer (`OFFERED` or `PROPOSED`).
 
 ### 6.7 Simple diagnostic
 
@@ -157,7 +169,8 @@ A free, non-profit platform that:
 
 ## 7. Non-goals (explicit)
 
-- No commission, no bidding, no auction.
+- No commission, and no free-form bidding or auction. Proposals are whole-dinar prices inside an
+  admin-configured band around the reference; the customer alone selects.
 - No in-app payment rails in v1 beyond `CASH` (adapter + flag only).
 - No chat/messaging between customer and provider in v1 (call and share-trip only).
 - No fleet-management features for businesses in v1.
@@ -174,14 +187,14 @@ A free, non-profit platform that:
 
 ## 9. Risks
 
-| Risk                                        | Mitigation                                                                       |
-| ------------------------------------------- | -------------------------------------------------------------------------------- |
-| Chicken-and-egg: no providers, no customers | Seeded simulator with realistic fake providers, plus a field pilot in one region |
-| Providers work off-app                      | Off-app-payment reporting, ratings, transparency of the fixed price              |
-| Legal exposure (licences, liability)        | `docs/LEGAL-CHECKLIST.md`, lawyer review before launch                           |
-| Map data freshness                          | Geofabrik extract refresh procedure documented                                   |
-| Weak-network expectations unrealistic       | Offline queue + SMS SOS tested on a throttled connection                         |
-| Model context limits during long builds     | Small phases, verifiable `/goal` objectives, phase reports as evidence           |
+| Risk                                        | Mitigation                                                                            |
+| ------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Chicken-and-egg: no providers, no customers | Seeded simulator with realistic fake providers, plus a field pilot in one region      |
+| Providers work off-app                      | Off-app-payment reporting, ratings, transparency of the reference price and proposals |
+| Legal exposure (licences, liability)        | `docs/LEGAL-CHECKLIST.md`, lawyer review before launch                                |
+| Map data freshness                          | Geofabrik extract refresh procedure documented                                        |
+| Weak-network expectations unrealistic       | Offline queue + SMS SOS tested on a throttled connection                              |
+| Model context limits during long builds     | Small phases, verifiable `/goal` objectives, phase reports as evidence                |
 
 ## 10. Open questions
 

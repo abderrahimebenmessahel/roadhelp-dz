@@ -53,7 +53,8 @@ separate from platform configuration; nothing in the code asserts an entity type
    a mere information service (_mise en relation_, annuaire) that never touches the vehicle?** As a
    courtier or operator we may need our own authorisation and insurance; as an information service we
    may not. **Unverified — the single blocking question.**
-5. Given the **fixed price** published before confirmation, does that make us a party to the
+5. Given the **reference price** and the bounded driver proposals published before confirmation,
+   does that make us a party to the
    transport contract, or only the publisher of a tariff the provider adopts? **To be confirmed.**
 
 `Engineering:` the `providers` module stores per provider the **licence/authorisation document**
@@ -115,12 +116,12 @@ revocable, time-limited and logged.
 **Unverified — confirm with counsel**, including the number and currency of the Algerian consumer
 protection text (commonly cited as loi n° 09-03; verify it in the Arabic and French _Journal Officiel_).
 
-| Question                                                                                                                                 | Engineering obligation                                                                  |
-| ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Must a **fixed price** be published before confirmation, or is it good practice only?                                                    | Price computed server-side and frozen in `price_snapshot` before the customer confirms  |
-| Is a **hard price cap** legally required for towing? We compute one today as a product decision                                          | Tariff `cap` enforced server-side; every cap hit instrumented as a metric               |
-| Are **cancellation fees** permissible, and must the fee be disclosed _before_ cancelling?                                                | Cancellation rules evaluated server-side; the fee is shown before the customer confirms |
-| Is **distance-based pricing** from the declared start point permissible, and must we disclose that distance is **road distance** (OSRM)? | Routing distance and the declared start pin stored on the request, with their source    |
+| Question                                                                                                                                 | Engineering obligation                                                                                   |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Must a **reference price** be published before confirmation, or is it good practice only?                                                | Reference computed server-side and frozen in `price_snapshot`; the agreed price is the selected proposal |
+| Is a **hard price cap** legally required for towing? We compute one today as a product decision                                          | Tariff `cap` enforced server-side; every cap hit instrumented as a metric                                |
+| Are **cancellation fees** permissible, and must the fee be disclosed _before_ cancelling?                                                | Cancellation rules evaluated server-side; the fee is shown before the customer confirms                  |
+| Is **distance-based pricing** from the declared start point permissible, and must we disclose that distance is **road distance** (OSRM)? | Routing distance and the declared start pin stored on the request, with their source                     |
 
 ---
 
@@ -253,24 +254,96 @@ Each record is provable from the database, and each writes an audit-log entry.
 
 ## 14. Open legal questions register
 
-| #   | Question                                                                                                          | Who answers         | Blocking?     | Engineering work affected                                |
-| --- | ----------------------------------------------------------------------------------------------------------------- | ------------------- | ------------- | -------------------------------------------------------- |
-| L1  | Licence classes for tow truck, vulcanisateur, mobile mechanic, fuel delivery                                      | Counsel             | **Yes**       | Provider verification fields, class mapping, launch gate |
-| L2  | Are we courtier, transport operator or information service — and does publishing the fixed price make us a party? | Counsel             | **Yes**       | ToS, liability, insurance, price-snapshot semantics      |
-| L3  | Liability for damage and injury; insurance required of providers                                                  | Counsel             | Yes           | ToS, disclaimers, insurance fields, dispatch eligibility |
-| L4  | ToS and disclaimer duties; Arabic or French in legal documents                                                    | Counsel             | Yes           | Legal-doc endpoints, versioning, locale storage          |
-| L5  | Declaration/authorisation mechanism under Law 18-07                                                               | Counsel             | Yes           | Data register, launch filing                             |
-| L6  | Cross-border transfer of location data; processor list, DPAs and required clauses                                 | Counsel             | Yes           | Processor region register, hosting, enablement gate      |
-| L7  | Emergency numbers and SOS disclaimer wording                                                                      | Counsel + services  | Yes           | SOS screen, config                                       |
-| L8  | Consumer duties: price display, hard cap, cancellation fees; directory disclaimer                                 | Counsel             | No            | Tariff display, cancellation notice, directory copy      |
-| L9  | Trademark status of name / «نجدة الطريق» / logo / partner names                                                   | Counsel             | No            | Branding, partner copy                                   |
-| L10 | Source licence: copyleft, permissive, or none                                                                     | **Owner** + counsel | No (business) | LICENSE placeholder, partner clause                      |
-| L11 | Duties created by recording cash; off-app payment reporting                                                       | Counsel             | No            | Cash records, report flow copy                           |
-| L12 | Reclassification risk of providers as employees                                                                   | Counsel             | Yes           | Provider model, earnings labelling                       |
-| L13 | Entity form and registration steps for the association                                                            | Counsel             | **Yes**       | `legal_entity` record, contracting                       |
+| #   | Question                                                                                                                                    | Who answers         | Blocking?     | Engineering work affected                                |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ------------- | -------------------------------------------------------- |
+| L1  | Licence classes for tow truck, vulcanisateur, mobile mechanic, fuel delivery                                                                | Counsel             | **Yes**       | Provider verification fields, class mapping, launch gate |
+| L2  | Are we courtier, transport operator or information service — and does publishing the reference price and bounded proposals make us a party? | Counsel             | **Yes**       | ToS, liability, insurance, price-snapshot semantics      |
+| L3  | Liability for damage and injury; insurance required of providers                                                                            | Counsel             | Yes           | ToS, disclaimers, insurance fields, dispatch eligibility |
+| L4  | ToS and disclaimer duties; Arabic or French in legal documents                                                                              | Counsel             | Yes           | Legal-doc endpoints, versioning, locale storage          |
+| L5  | Declaration/authorisation mechanism under Law 18-07                                                                                         | Counsel             | Yes           | Data register, launch filing                             |
+| L6  | Cross-border transfer of location data; processor list, DPAs and required clauses                                                           | Counsel             | Yes           | Processor region register, hosting, enablement gate      |
+| L7  | Emergency numbers and SOS disclaimer wording                                                                                                | Counsel + services  | Yes           | SOS screen, config                                       |
+| L8  | Consumer duties: price display, hard cap, cancellation fees; directory disclaimer                                                           | Counsel             | No            | Tariff display, cancellation notice, directory copy      |
+| L9  | Trademark status of name / «نجدة الطريق» / logo / partner names                                                                             | Counsel             | No            | Branding, partner copy                                   |
+| L10 | Source licence: copyleft, permissive, or none                                                                                               | **Owner** + counsel | No (business) | LICENSE placeholder, partner clause                      |
+| L11 | Duties created by recording cash; off-app payment reporting                                                                                 | Counsel             | No            | Cash records, report flow copy                           |
+| L12 | Reclassification risk of providers as employees                                                                                             | Counsel             | Yes           | Provider model, earnings labelling                       |
+| L13 | Entity form and registration steps for the association                                                                                      | Counsel             | **Yes**       | `legal_entity` record, contracting                       |
 
 Nothing in this register may be closed by an engineer: closure requires counsel's answer, dated, and
 a corresponding entry in `docs/KNOWN-LIMITS.md` if the resulting work is deferred. Related reading:
 `AGENTS.md`, `docs/PRD.md` §5, `docs/ARCHITECTURE.md` §6, `docs/ASSUMPTIONS.md`. **Next step:** turn
 this register into a dated brief for counsel, in Arabic and French, with every _Journal Officiel_
 reference verified in both languages.
+
+---
+
+## Annex P — Price-coordination (competition-law) brief for counsel
+
+**This is a factual brief, not a legal conclusion.** The pricing model changed on 2026-12-14
+(ADR-0017): the platform still computes a server-side **reference price**, and drivers may answer at
+that reference or propose a **whole-dinar price inside an administratively configured band**
+(default 80%–150%). The customer selects one proposal. The platform also publishes an aggregate
+statistic called **"متوسط أسعار السائقين"**.
+
+### What the platform publishes
+
+- Only prices a driver **explicitly proposed** (`price_source = 'PROPOSAL'`). Reference prices and
+  `ACCEPT_REFERENCE` answers are excluded by the query.
+- Mean and median of the proposal total and of the price per kilometre, grouped by vehicle class ×
+  customer trip distance band (0–5, 5–10, 10–20, 20–40, 40+ km) × wilaya, rolling 30 days.
+- A cell is **suppressed** unless it contains at least **5 proposals from at least 3 distinct
+  providers**. Suppressed cells show "—"; admins see counts but no identity.
+- A separate series contains only proposals a customer actually selected.
+- **No individual proposal, provider identity, phone, position or rating is ever part of the
+  statistic.** A provider's app shows only that aggregate; it never shows another provider's price.
+
+### Why this may attract competition-law attention
+
+1. Competitors (independent providers) can observe a common, recent price signal for the same
+   service and area. Even aggregate and delayed data can, in some markets, be treated as a
+   price-signalling or information-exchange facility that reduces independent pricing.
+2. The band is set administratively around a platform reference. A narrow band could be argued to
+   amount to resale-price maintenance or a collectively imposed price, even though each driver
+   chooses a number.
+3. The "selected" series tells drivers what customers accepted, which is closer to a target price
+   than a generic market statistic.
+4. The platform is a hub connecting independent businesses; a hub-and-spoke information flow is a
+   recognised theory of harm in some jurisdictions.
+
+### Mitigations implemented
+
+- Aggregates only; minimum 5 proposals / 3 providers; no identities; no per-provider history.
+- Explicit proposals only: a driver's `ACCEPT_REFERENCE` is never fed into the statistic, so the
+  published number is not simply the platform's own reference.
+- Drivers are free to decline and to propose anywhere inside the band; there is no obligation to
+  propose, no ranking penalty for proposing low/high, and no requirement to match the average.
+- The band is a consumer-protection ceiling/floor around the reference (hard tariff cap and minimum
+  fare still apply), configured per service × vehicle class and audited.
+- No channel for drivers to communicate with each other; no identity in the aggregate.
+- The customer sees the reference and the proposals, and selects; the platform does not recommend a
+  particular driver or a particular price.
+- The agreed price is frozen and cannot be changed after selection; extra charges need an
+  admin-approved audited flow.
+
+### Questions for counsel (Algerian competition and consumer law)
+
+1. Does publishing this aggregate to drivers risk being characterised as an exchange of
+   competitively sensitive information or a price-coordination facility under Ordonnance 03-03
+   (as amended) and the Conseil de la concurrence's practice?
+2. Is the 5-proposal / 3-provider suppression floor sufficient, or should the delay, band width,
+   regional granularity or recipient set be restricted further (e.g. publish to customers only, or
+   delay provider access by 7/30 days)?
+3. Does the "selected proposals" series increase the risk compared with the all-proposals series;
+   should it be admin-only or removed from the driver app?
+4. Does an administratively fixed band around a platform reference create a resale-price-maintenance
+   or "recommended price" issue, and what wording in the provider ToS keeps pricing independent?
+5. Should the statistic be framed and labelled as **informational only**, with an explicit statement
+   that it is not a recommended or minimum price?
+6. Are there consumer-law duties to explain the reference, the band and the average before the
+   customer confirms, and in which language(s)?
+7. Record-keeping: how long should the underlying proposals and the published snapshots be retained
+   for a competition authority, and who may access them?
+
+**Owner action:** send this annex to counsel with ADR-0017 and `docs/PRD.md` §6.1–6.3; do not launch
+the provider-facing average until counsel has answered questions 1–5.

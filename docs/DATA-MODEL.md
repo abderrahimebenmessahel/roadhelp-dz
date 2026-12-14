@@ -163,7 +163,12 @@ Drives dispatch ordering so the same nearby provider is not offered every job an
 | `destination_type`              | enum (`CUSTOM_PIN`, `FUEL_STATION`, `DIRECTORY_ENTRY`, `NONE`)                                            |                                                    |
 | `distance_m`, `duration_s`      | int null                                                                                                  | OSRM result, frozen at match time                  |
 | `status`                        | enum `request_status`                                                                                     | see the state machine in `docs/ARCHITECTURE.md` §4 |
-| `price_snapshot`                | jsonb not null                                                                                            | immutable, ADR-0010                                |
+| `price_snapshot`                | jsonb not null                                                                                            | immutable REFERENCE price, ADR-0010/0017           |
+| `agreed_price_minor`            | int null                                                                                                  | selected proposal price; immutable once set        |
+| `agreed_price_source`           | text null (`REFERENCE`/`PROPOSAL`)                                                                        | how the driver answered                            |
+| `selected_offer_id`             | uuid fk offers null                                                                                       | the one selected proposal                          |
+| `selected_at`, `selection_key`  | timestamptz, text unique null                                                                             | selection audit + idempotency                      |
+| `max_budget_minor`              | int null                                                                                                  | customer's maximum; auto-select threshold          |
 | `tariff_version_id`             | uuid fk tariffs                                                                                           | denormalised for audit                             |
 | `dispatch_attempts`             | int                                                                                                       | incremented on re-dispatch; drives escalation      |
 | `offered_providers`             | uuid[]                                                                                                    | fairness accounting                                |
@@ -236,22 +241,59 @@ The only path to a price change after confirmation (ADR-0010 §5); writes a new 
 
 ### `offers`
 
-| Column                       | Type                                                             | Notes                          |
-| ---------------------------- | ---------------------------------------------------------------- | ------------------------------ |
-| `id`                         | uuid pk                                                          |                                |
-| `request_id`                 | uuid fk                                                          |                                |
-| `provider_id`                | uuid fk                                                          |                                |
-| `rank`                       | int                                                              | candidate order for this round |
-| `status`                     | enum (`OFFERED`, `ACCEPTED`, `DECLINED`, `EXPIRED`, `CANCELLED`) |                                |
-| `expires_at`                 | timestamptz                                                      | offer timeout                  |
-| `distance_m`, `eta_s`        | int null                                                         | OSRM at offer time             |
-| `created_at`, `responded_at` | timestamptz                                                      |                                |
+| Column                               | Type                                                                                      | Notes                              |
+| ------------------------------------ | ----------------------------------------------------------------------------------------- | ---------------------------------- |
+| `id`                                 | uuid pk                                                                                   |                                    |
+| `request_id`                         | uuid fk                                                                                   |                                    |
+| `provider_id`                        | uuid fk                                                                                   |                                    |
+| `rank`                               | int                                                                                       | candidate order for this round     |
+| `status`                             | enum (`OFFERED`, `PROPOSED`, `ACCEPTED`, `DECLINED`, `WITHDRAWN`, `EXPIRED`, `CANCELLED`) |                                    |
+| `expires_at`                         | timestamptz                                                                               | offer response timeout             |
+| `distance_m`, `eta_s`                | int null                                                                                  | OSRM at offer time                 |
+| `reference_price_minor`              | int not null                                                                              | the request's frozen reference     |
+| `range_min_minor`, `range_max_minor` | int not null                                                                              | band snapshotted on the offer      |
+| `service_type`                       | enum                                                                                      | pricing service whose band applies |
+| `selected_price_minor`               | int null                                                                                  | the price the customer agreed      |
+| `price_source`, `selected_at`        | text null, timestamptz null                                                               | REFERENCE/PROPOSAL + selection     |
+| `created_at`, `responded_at`         | timestamptz                                                                               |                                    |
 
 Constraints (ADR-0015):
 
 - **Partial unique index** on `request_id WHERE status = 'ACCEPTED'` — a request can be accepted once.
-- **Partial unique index** on `provider_id WHERE status = 'OFFERED'` — a provider holds one open offer.
-- `expires_at > created_at` (a check constraint).
+- **Partial unique index** on `provider_id WHERE status IN ('OFFERED','PROPOSED')` — a provider holds
+  one open offer, and waiting for the customer still counts as holding it.
+- `expires_at > created_at` (a check constraint); the pricing columns are positive and the max is at
+  least the min.
+- A BEFORE INSERT trigger fills the reference/band/service from the request's frozen quote and the
+  tariff floor/cap if a writer omits them, so an offer without a reference cannot exist.
+
+### `proposal_ranges`
+
+`id, service_type enum, vehicle_class enum, min_bp int, max_bp int, updated_by uuid null, created_at,
+updated_at`. Unique `(service_type, vehicle_class)`, check `0 < min_bp <= max_bp <= 20000`. Defaults
+(8000, 15000) are seeded for every pair. Every change is audited (`proposal_range.updated`).
+
+### `offer_proposals`
+
+`id, offer_id unique, request_id, provider_id, price_minor int > 0, price_source
+(REFERENCE|PROPOSAL), status (ACTIVE|WITHDRAWN|EXPIRED|SELECTED|CANCELLED), expires_at, created_at,
+withdrawn_at, selected_at`. One row per offer (a withdrawn offer cannot be re-used; the driver remains
+free for another request). Active proposals expire after `PROPOSAL_TTL_SECONDS`; the expiry sweep
+closes the offer and lets dispatch re-dispatch when no open offer remains.
+
+Selection is serialised on the request row (`SELECT … FOR UPDATE`), then the proposal/offer rows. The
+selected proposal becomes `SELECTED`, its offer `ACCEPTED`, every sibling `CANCELLED`, and
+`service_requests.agreed_price_minor` is written once. A trigger refuses any later change to the
+agreed price or selected offer. `offer_proposals` is append-only evidence: withdrawals, expiry and
+selection are status moves, never deletes.
+
+### The market statistic
+
+There is **no stored per-provider statistic**. The worker computes one JSON snapshot (rolling 30 days,
+explicit `PROPOSE` rows only, grouped by vehicle class × distance band × wilaya), suppresses cells
+with fewer than 5 proposals or fewer than 3 providers, and caches it under `market:stats:v1` in Redis.
+Customers and providers see one published cell; admins see every cell and its counts. No individual
+proposal is exposed.
 
 ---
 

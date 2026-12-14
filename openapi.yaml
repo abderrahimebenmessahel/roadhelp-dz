@@ -803,47 +803,77 @@ paths:
         "429":
           $ref: "#/components/responses/ProblemDetails"
 
-  /offers/{offerId}/accept:
+  /offers/{offerId}/accept-reference:
     post:
       tags: [offers]
-      summary: Accept an offer — exactly one provider wins
+      summary: Answer an offer at the reference price and wait for the customer
       description: |
-        TWO PROVIDERS MUST NEVER ACCEPT THE SAME JOB (ADR-0015). The acceptance is one guarded
-        UPDATE inside one transaction in the dispatch package, and the request row is locked before
-        the offer is, so two providers racing on two offers of one request cannot both win.
-
-        `409` is `offer_already_taken`, with the SAME body for "another provider won" and "your
-        offer expired while you were reading it": a client that can tell them apart can be told how
-        to retry into a race.
-
-        A REPEAT accept from the provider who already holds the job is the idempotent success (200,
-        same request, `idempotent: true` internally): a double tap must not tell a provider that
-        someone else took the job they are holding. A repeat from a DIFFERENT provider is still the
-        409, so the invariant is untouched. Clients send `Idempotency-Key` per attempt; the server's
-        answer is stable even without it.
-      operationId: acceptOffer
+        ADR-0017: this is a PROPOSAL, not an acceptance. It creates one active proposal for this
+        offer; the customer later selects one proposal and only then does a provider hold the job.
+        The reference price is the request's frozen snapshot and is never recomputed here.
+      operationId: acceptOfferReference
       parameters:
         - $ref: "#/components/parameters/OfferId"
-        - name: Idempotency-Key
-          in: header
-          required: false
-          schema: { type: string, maxLength: 200 }
-          description: An opaque key for one accept attempt; retries of the same tap reuse it.
       responses:
         "200":
-          description: The request this provider now holds.
+          description: The proposal, and whether this provider is still waiting.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AcceptedOffer"
-        "401":
-          $ref: "#/components/responses/ProblemDetails"
-        "403":
-          $ref: "#/components/responses/ProblemDetails"
-        "409":
-          $ref: "#/components/responses/ProblemDetails"
-        "429":
-          $ref: "#/components/responses/ProblemDetails"
+                $ref: "#/components/schemas/ProposalAnswer"
+        "401": { $ref: "#/components/responses/ProblemDetails" }
+        "403": { $ref: "#/components/responses/ProblemDetails" }
+        "409": { $ref: "#/components/responses/ProblemDetails" }
+        "429": { $ref: "#/components/responses/ProblemDetails" }
+
+  /offers/{offerId}/propose:
+    post:
+      tags: [offers]
+      summary: Propose a whole-dinar price inside the offer's allowed band
+      operationId: proposeOfferPrice
+      parameters:
+        - $ref: "#/components/parameters/OfferId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProposalPriceRequest"
+      responses:
+        "200":
+          description: The proposal, and whether this provider is still waiting.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProposalAnswer"
+        "400": { $ref: "#/components/responses/ProblemDetails" }
+        "401": { $ref: "#/components/responses/ProblemDetails" }
+        "403": { $ref: "#/components/responses/ProblemDetails" }
+        "409": { $ref: "#/components/responses/ProblemDetails" }
+        "429": { $ref: "#/components/responses/ProblemDetails" }
+
+  /offers/{offerId}/withdraw:
+    post:
+      tags: [offers]
+      summary: Withdraw the active proposal before the customer selects
+      operationId: withdrawOfferProposal
+      parameters:
+        - $ref: "#/components/parameters/OfferId"
+      responses:
+        "200":
+          description: The offer is withdrawn and the provider is free.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [offerId, status]
+                properties:
+                  offerId: { type: string, format: uuid }
+                  status: { type: string, enum: [WITHDRAWN] }
+        "401": { $ref: "#/components/responses/ProblemDetails" }
+        "403": { $ref: "#/components/responses/ProblemDetails" }
+        "409": { $ref: "#/components/responses/ProblemDetails" }
+        "429": { $ref: "#/components/responses/ProblemDetails" }
 
   /offers/{offerId}/decline:
     post:
@@ -899,6 +929,31 @@ paths:
           $ref: "#/components/responses/ProblemDetails"
         "403":
           $ref: "#/components/responses/ProblemDetails"
+
+  /providers/me/proposals:
+    get:
+      tags: [providers]
+      summary: The provider's proposal states, including the customer's result
+      description: |
+        ACTIVE means "waiting for the customer". SELECTED carries the exact pickup because the
+        provider now holds the job. CANCELLED/EXPIRED/WITHDRAWN are results, never an invitation to
+        undercut another driver.
+      operationId: listProviderProposals
+      responses:
+        "200":
+          description: Recent proposals, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [proposals]
+                properties:
+                  proposals:
+                    type: array
+                    items:
+                      type: object
+        "401": { $ref: "#/components/responses/ProblemDetails" }
+        "403": { $ref: "#/components/responses/ProblemDetails" }
 
   /providers/me/location:
     post:
@@ -1489,9 +1544,46 @@ components:
           oneOf:
             - $ref: "#/components/schemas/GeoPoint"
             - type: "null"
-          description: |
-            Null only when the journey cannot be started: the offer's request row vanished before
-            the position could be read, and the caller is told `ACCEPTED` with nothing to drive to.
+        destination:
+          oneOf:
+            - $ref: "#/components/schemas/GeoPoint"
+            - type: "null"
+
+    ProposalPriceRequest:
+      type: object
+      additionalProperties: false
+      required: [priceDzd]
+      properties:
+        priceDzd:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+          description: A whole number of dinars inside the offer's snapshotted band.
+
+    ProposalAnswer:
+      type: object
+      required: [offerId, requestId, proposal, waiting, selected, result]
+      properties:
+        offerId: { type: string, format: uuid }
+        requestId: { type: string, format: uuid }
+        proposal:
+          type: object
+          required: [proposalId, priceMinor, priceSource, status, expiresAt]
+          properties:
+            proposalId: { type: string, format: uuid }
+            priceMinor: { type: integer, minimum: 1 }
+            priceSource: { type: string, enum: [REFERENCE, PROPOSAL] }
+            status: { type: string, enum: [ACTIVE] }
+            expiresAt: { type: string, format: date-time }
+        waiting:
+          type: boolean
+          description: True while no budget has auto-selected a proposal for this request.
+        selected:
+          type: boolean
+          description: True only when THIS provider's proposal is the one selected.
+        result:
+          type: [string, "null"]
+          enum: [SELECTED, LOST, null]
 
     ProviderOffers:
       type: object
@@ -1509,14 +1601,36 @@ components:
               expiresAt: { type: string, format: date-time }
               distanceMeters: { type: [number, "null"], minimum: 0 }
               etaSeconds: { type: [number, "null"], minimum: 0 }
-              status: { type: string, enum: [OFFERED] }
+              status: { type: string, enum: [OFFERED, PROPOSED] }
               problemType: { $ref: "#/components/schemas/ProblemType" }
               vehicleClass: { $ref: "#/components/schemas/VehicleClass" }
               price:
                 $ref: "#/components/schemas/PriceSnapshot"
-                description: |
-                  The fixed price, shown to the provider too: an offer that hides its price is an
-                  offer that gets declined for the wrong reason (ADR-0010).
+                description: The frozen REFERENCE price (ADR-0010/0017).
+              referencePriceMinor: { type: integer, minimum: 1 }
+              range:
+                type: object
+                required: [minMinor, maxMinor, minDzd, maxDzd, serviceType]
+                properties:
+                  minMinor: { type: integer, minimum: 1 }
+                  maxMinor: { type: integer, minimum: 1 }
+                  minDzd: { type: integer, minimum: 1 }
+                  maxDzd: { type: integer, minimum: 1 }
+                  serviceType: { $ref: "#/components/schemas/ServiceType" }
+              proposal:
+                oneOf:
+                  - type: object
+                    required: [proposalId, priceMinor, priceSource, expiresAt]
+                    properties:
+                      proposalId: { type: string, format: uuid }
+                      priceMinor: { type: integer, minimum: 1 }
+                      priceSource: { type: string, enum: [REFERENCE, PROPOSAL] }
+                      expiresAt: { type: string, format: date-time }
+                  - type: "null"
+              marketAverage:
+                oneOf:
+                  - type: object
+                  - type: "null"
               pickup: { $ref: "#/components/schemas/GeoPoint" }
 
     ProviderAvailability:
@@ -2113,6 +2227,15 @@ components:
       type: string
       description: ISO 4217. Algeria uses DZD.
       const: DZD
+
+    ServiceType:
+      type: string
+      enum:
+        - TOW_TO_DESTINATION
+        - JUMP_START
+        - TYRE_CHANGE
+        - FUEL_DELIVERY
+        - MOBILE_MECHANIC_ON_SITE
 
     VehicleClass:
       type: string

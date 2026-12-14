@@ -73,3 +73,35 @@ device:doctor` passes, but the EAS build remains unproven (KL-50).
 - **Map tiles in every state**: tiles rendered in most screenshots but the map was briefly blank after
   returning from the job on the emulator; the attribution and camera were correct. This is not
   reproduced in a phone build and is recorded here rather than claimed as fixed.
+
+## 5. Proposal-pricing walk (2026-12-14, ADR-0017)
+
+The same AVD (`roadhelp_google`) and local debug build, against the rebuilt API/worker with
+migrations 012–014 applied. Screenshots `11-provider-start.png` … `16-selected-job.png`.
+
+1. Opened the app with the Metro deep link; it restored the session and showed the map. The power
+   control went red → green (`11`, `12`).
+2. `pnpm device:scenario --lat 36.19 --lng 5.41 --provider +213555000101` created a real request and
+   offered it: accident / tow / `POIDS_LOURD`, pickup 3.0 km away by road (`13`).
+3. The offer sheet showed the **reference** price (2 184 DZD), both legs, the frozen breakdown, the
+   **allowed band** (1 748–3 276 DZD), the market average as `—` (no cell has 5 proposals/3 providers
+   in this dev database yet), a whole-dinar input, and both answers (`13`).
+4. Entered **2 400 DZD** and sent the proposal (`14`). The sheet became
+   **"بانتظار اختيار العميل"**, showing the offer, the reference, a 59-second proposal countdown and
+   the withdraw button — it did **not** navigate to a job (`15`).
+5. The customer selected the proposal through the API with the seeded customer's session. Within one
+   poll the provider app moved to the job screen: "تم قبول المهمة", the customer leg, "بدء التوجه" and
+   the GPS-waiting banner (`16`).
+
+**Honesty note:** a human-paced walk cannot tap inside a 60-second proposal window between model
+turns, so the offer/proposal `expires_at` was extended in the dev database for observation. The
+60-second default itself is asserted by the server tests and the simulator; it was not weakened in
+code.
+
+**Defect found during this walk:** the running worker container had been started before the proposal
+code was built; its minute sweep still used the pre-ADR-0017 "no OFFERED offer" query and moved the
+request to `SEARCHING` while a `PROPOSED` offer existed, so the first selection attempt got
+`409 request_not_offered`. Restarting the worker (`docker restart roadhelp-worker`) loaded the current
+`dist` (its log now reports proposal and offer expiries) and the same selection succeeded. This is an
+environment/stale-process issue, not a schema bug; `device:prepare` already refuses a stale API but
+does not restart the worker. Recorded for the operator: **restart the worker after rebuilding it**.

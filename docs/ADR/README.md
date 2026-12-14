@@ -20,5 +20,7 @@ ADR that supersedes the old one (status `Superseded by ADR-NNNN`); never edit hi
 | [0013](0013-expo-for-provider-app.md) | Expo (React Native) for the provider app | Accepted |
 | [0014](0014-deferred-licence-and-legal-form.md) | Licence and legal form deferred; placeholder only | Accepted |
 | [0015](0015-dispatch-concurrency-in-the-database.md) | Dispatch concurrency is enforced in the database, not only in code | Accepted |
+| [0016](0016-map-worker-without-blob-urls.md) | Map worker without blob URLs | Accepted |
+| [0017](0017-reference-price-driver-proposal.md) | Reference price, driver proposal, customer selection | Accepted; supersedes no-bidding |
 
 Template: [TEMPLATE.md](TEMPLATE.md)

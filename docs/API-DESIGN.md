@@ -94,7 +94,35 @@ POST /v1/requests/{id}/confirm
 GET  /v1/requests/{id}
 => { …, "status": "EN_ROUTE", "provider": { "name": "Karim", "class": "TOW_TRUCK",
          "phoneMasked": "+213 555 …", "rating": 4.7, "position": {…} },
-     "etaSeconds": 540, "priceSnapshot": { … }, "timeline": [ … ] }
+     "etaSeconds": 540,
+     "price": { …the frozen REFERENCE snapshot… },
+     "agreedPrice": { "totalMinor": 520000, "currency": "DZD",
+                      "source": "PROPOSAL", "offerId": "…" } | null,
+     "budgetMinor": null, "timeline": [ … ] }
+
+GET  /v1/requests/{id}/proposals
+=> { "requestId": "…", "status": "OFFERED",
+     "reference": { "totalMinor": 480000, "currency": "DZD", … },
+     "range": { "minMinor": 384000, "maxMinor": 720000, "minDzd": 3840, "maxDzd": 7200 },
+     "budgetMinor": null, "selected": null,
+     "marketAverage": { "meanTotalMinor": 512000, "medianTotalMinor": 500000,
+                        "meanPerKmMinor": 64000, "medianPerKmMinor": 62000 } | null,
+     "proposals": [ { "proposalId": "…", "priceMinor": 500000, "priceSource": "PROPOSAL",
+                      "etaSeconds": 420, "expiresAt": "…",
+                      "provider": { "name": "Karim", "providerClass": "VULCANISATEUR",
+                                    "rating": 4.7 } } ] }
+
+POST /v1/requests/{id}/proposals/{proposalId}/select   Idempotency-Key required
+=> 200 { "requestId": "…", "status": "ACCEPTED", "agreedPriceMinor": 500000,
+         "priceSource": "PROPOSAL", "replayed": false }
+=> 409 conflict "already_selected" | "proposal_not_active" | "proposal_expired"
+
+PUT  /v1/requests/{id}/budget  { "maxBudgetDzd": 5200 }   # null clears it
+=> 200 { "maxBudgetMinor": 520000, "selected": { "proposalId": "…", … } | null }
+
+GET  /v1/requests/{id}/market-average
+=> 200 { "requestId": "…", "available": true, "marketAverage": { … } }
+   or { "available": false, "marketAverage": null }   # clients render "—"
 
 GET  /v1/requests?status=SEARCHING,EN_ROUTE&cursor=…
 ```
@@ -123,8 +151,11 @@ The fee is displayed in the cancel confirmation dialog before the request is sen
 
 ```http
 GET   /v1/providers/me/offers              # open offers, nearest first; points COARSENED (~110 m)
-POST  /v1/offers/{id}/accept               # ADR-0015: single conditional update; Idempotency-Key
+POST  /v1/offers/{id}/accept-reference     # submit the reference price; wait for the customer
+POST  /v1/offers/{id}/propose              { "priceDzd": 5200 }  # whole dinars, inside the band
+POST  /v1/offers/{id}/withdraw             # withdraw the active proposal before selection
 POST  /v1/offers/{id}/decline              { "reason": "TOO_FAR" | "BUSY" | "OTHER" }
+GET   /v1/providers/me/proposals           # ACTIVE (waiting), SELECTED, CANCELLED, EXPIRED results
 GET   /v1/providers/me/offers/{id}/route   # both legs + OSRM steps; coarsened until ACCEPTED
 PATCH /v1/providers/me/availability        { "isOnline": true }
 POST  /v1/providers/me/location            { "lat": …, "lng": …, "accuracy": 12, "speed": 8.4 }
@@ -135,11 +166,19 @@ GET   /v1/providers/me/earnings?month=2026-11
 GET   /v1/providers/me/staging-suggestions
 ```
 
-- `POST /v1/offers/{id}/accept` returns **`200` to exactly one caller** and **`409 offer_already_taken`**
-  to every other caller, in the same millisecond; a repeat from the provider already holding it is the
-  same `200` (idempotent, ADR-0015). Integration tests: `apps/api/test/dispatch.integration.spec.ts`
-  (two providers racing on two offers of one request), `apps/api/test/simulator.integration.spec.ts`
-  (500 requests, zero double acceptance) and `apps/api/test/requests-http.integration.spec.ts`.
+- An offer answer is a **proposal**, not an acceptance (ADR-0017). `accept-reference` and `propose`
+  each create one ACTIVE proposal and return `waiting: true`; the provider does not hold the job yet.
+  A price outside the offer's snapshot band is `400 invalid_input` with `minDzd`/`maxDzd`. A second
+  proposal on the same offer is `409 conflict` (`proposal_exists`); a repeat at the same price is the
+  same `200` (idempotent).
+- `POST /v1/requests/{id}/proposals/{pid}/select` locks the request, then the proposal/offer. Exactly
+  one selection wins; a repeat of the same proposal is `200 replayed`; a different proposal after a
+  selection is `409 already_selected`. The database has a partial unique index on one ACCEPTED offer
+  per request as the backstop. Tests: `apps/api/test/proposals-http.integration.spec.ts` (band, list,
+  select, replay, double selection), `apps/api/test/simulator.integration.spec.ts` (500 requests, zero
+  double selections, SQL statistics oracle) and `apps/api/test/requests-http.integration.spec.ts`.
+- The old `POST /v1/offers/{id}/accept` does **not** exist: a client from the fixed-price build gets a
+  404 rather than a silent change of meaning.
 - `POST /v1/providers/me/jobs/{id}/status` validates the transition against the shared state machine
   and returns `409 invalid_state_transition`. An `ARRIVED` is re-validated against the provider's stored
   position: `409 arrival_too_far` beyond `ARRIVAL_RADIUS_METERS` (default 150 m), or beyond
@@ -217,6 +256,9 @@ POST /v1/admin/tariffs                             a NEW version (never an edit)
 GET  /v1/admin/disputes                            DISPUTED requests + ratings that carry a report
 POST /v1/admin/requests/{id}/dispute               DONE -> DISPUTED, reason required
 POST /v1/admin/requests/{id}/resolve               DISPUTED -> RESOLVED, reason required
+GET  /v1/admin/proposal-ranges                     the service × vehicle matrix
+PUT  /v1/admin/proposal-ranges/{service}/{class}   { "minBp": 8000, "maxBp": 15000 }; audited
+GET  /v1/admin/market-stats                        cached cells, counts and suppression flags
 ```
 
 Existing provider-document routes also serve the queue: `GET/POST/PATCH /v1/admin/document-requirements`,
@@ -275,6 +317,8 @@ mapping table.
 | `request.created`                                     | request accepted and priced         |
 | `offer.sent`                                          | an offer was dispatched (debug/ops) |
 | `request.accepted`                                    | a provider accepted                 |
+| `proposals.changed`                                   | a proposal arrived/was withdrawn    |
+| `offer.selected`                                      | this provider's proposal won        |
 | `request.en_route`, `request.arrived`, `request.done` | job state changes                   |
 | `request.cancelled`                                   | cancellation, with `cancelledBy`    |
 | `extra_charge.requested`, `extra_charge.resolved`     | admin-approved price change         |

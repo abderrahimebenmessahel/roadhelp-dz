@@ -105,29 +105,31 @@ roadhelp-dz/
 
 ## 3. Module map (inside `apps/api`)
 
-| Module          | Responsibility                                                                                                                                                                                  |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `auth`          | OTP login (`+213`), access tokens (short-lived), rotating refresh tokens, RBAC guards                                                                                                           |
-| `users`         | Customer and provider profiles, consent, export/delete                                                                                                                                          |
-| `providers`     | Onboarding, document upload, status lifecycle, online/offline, capability profile                                                                                                               |
-| `requests`      | Request creation, pricing snapshot, state machine, cancellation rules                                                                                                                           |
-| `tariff`        | Tariff versioning, surcharges, hard cap, price computation (server-side only)                                                                                                                   |
-| `dispatch`      | Candidate search, offer sequencing, timeouts, re-dispatch, fairness, concurrency (the engine itself is `packages/dispatch`, shared with the worker; this module is its HTTP surface and wiring) |
-| `tracking`      | Provider location ingest (precision-bounded, throttled), ETA, live events over Socket.IO — every connection authenticated at the handshake, every room authorized from the database             |
-| `directory`     | Community mechanics/stations, moderation, duplicate detection                                                                                                                                   |
-| `notifications` | SMS/OTP, push (FCM, Web Push), email fallback — behind ports                                                                                                                                    |
-| `messaging`     | `tel:` / `sms:` link builders, SOS escalation, share-trip tokens                                                                                                                                |
-| `admin`         | Verification queue, disputes, reports, bans, audit log, metrics                                                                                                                                 |
-| `partner`       | `/v1` API keys with scopes, rate limits, HMAC webhooks, sandbox mode                                                                                                                            |
-| `diagnostic`    | Rule-based question tree, pluggable (disabled) diagnosis interface                                                                                                                              |
-| `observability` | Structured logs, OpenTelemetry traces, Prometheus metrics, health/readiness                                                                                                                     |
+| Module          | Responsibility                                                                                                                                                                           |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth`          | OTP login (`+213`), access tokens (short-lived), rotating refresh tokens, RBAC guards                                                                                                    |
+| `users`         | Customer and provider profiles, consent, export/delete                                                                                                                                   |
+| `providers`     | Onboarding, document upload, status lifecycle, online/offline, capability profile                                                                                                        |
+| `requests`      | Request creation, frozen reference snapshot, proposal list/selection, budget, state machine, cancellation rules                                                                          |
+| `tariff`        | Tariff versioning, surcharges, hard cap, price computation (server-side only)                                                                                                            |
+| `dispatch`      | Candidate search, five-offer batches, reference+band snapshots, proposal submit/withdraw/select, timeouts, re-dispatch, fairness, concurrency (the engine itself is `packages/dispatch`) |
+| `tracking`      | Provider location ingest (precision-bounded, throttled), ETA, live events over Socket.IO — every connection authenticated at the handshake, every room authorized from the database      |
+| `directory`     | Community mechanics/stations, moderation, duplicate detection                                                                                                                            |
+| `notifications` | SMS/OTP, push (FCM, Web Push), email fallback — behind ports                                                                                                                             |
+| `messaging`     | `tel:` / `sms:` link builders, SOS escalation, share-trip tokens                                                                                                                         |
+| `admin`         | Verification queue, disputes, reports, bans, audit log, metrics                                                                                                                          |
+| `partner`       | `/v1` API keys with scopes, rate limits, HMAC webhooks, sandbox mode                                                                                                                     |
+| `diagnostic`    | Rule-based question tree, pluggable (disabled) diagnosis interface                                                                                                                       |
+| `observability` | Structured logs, OpenTelemetry traces, Prometheus metrics, health/readiness                                                                                                              |
 
 The rule: **money and state transitions live in exactly one module each**, and they call
 `packages/shared` for the pure rules (tariff formula, state machine) so those rules are unit-tested
 without a database. Phase 2 added one more: **the dispatch engine lives in exactly one package**
 (`packages/dispatch`), which the API and the worker both construct, because the worker's dispatch
 round and the API's accept route must be the same code — a second copy is a second place for the
-ranking, the offers and the guarded acceptance to be wrong.
+ranking, the offers and the guarded selection to be wrong. ADR-0017 extends that same package with
+`ProposalService`: the request row is locked before the proposal/offer, exactly one selection wins, and
+`agreed_price_minor` is written once beside the untouched reference snapshot.
 
 ---
 
@@ -142,9 +144,9 @@ stateDiagram-v2
     DRAFT --> PENDING_PRICING: location + problem type resolved
     PENDING_PRICING --> AWAITING_CONFIRMATION: price computed and shown
     AWAITING_CONFIRMATION --> SEARCHING: customer confirms (price frozen in snapshot)
-    SEARCHING --> OFFERED: provider found (offer sent, timeout running)
-    OFFERED --> SEARCHING: offer declined / timed out → re-dispatch (fairness counter++)
-    OFFERED --> ACCEPTED: provider accepts (DB-conditional, single winner)
+    SEARCHING --> OFFERED: up to five offers sent (response timeout running)
+    OFFERED --> SEARCHING: offers declined/withdrawn/expired → re-dispatch (fairness++)
+    OFFERED --> ACCEPTED: customer selects one proposal (row lock, single winner)
     ACCEPTED --> EN_ROUTE: provider starts navigation
     EN_ROUTE --> ARRIVED: provider at pickup (geofence confirmed)
     ARRIVED --> LOADING: non-towing help → IN_PROGRESS instead

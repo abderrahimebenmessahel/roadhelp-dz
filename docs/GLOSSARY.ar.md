@@ -24,7 +24,7 @@ The banned list at the end is what the provider app used before this file existe
 | A request offered to one provider             | العرض               | Offre                         | Has a deadline (`expiresAt`)             |
 | An accepted request the provider is executing | المهمة              | Intervention                  | What the job screen shows                |
 | A completed job in the history                | الرحلة              | Trajet                        | The trips tab's row                      |
-| Accept an offer                               | قبول                | Accepter                      |                                          |
+| Answer an offer with a proposal               | تقديم عرض           | Proposer un prix              | Not an acceptance (ADR-0017)             |
 | Decline an offer                              | رفض                 | Refuser                       | A normal answer, not a punishment        |
 | Release an accepted job                       | إلغاء المهمة        | Annuler l'intervention        | Returns it to dispatch                   |
 | Arrive at the customer                        | الوصول              | Arrivée                       |                                          |
@@ -34,6 +34,18 @@ The banned list at the end is what the provider app used before this file existe
 | On duty, receiving offers                     | في الخدمة           | En service                    | Green dot                                |
 | Off duty                                      | خارج الخدمة         | Hors service                  | Red dot                                  |
 | Go on duty / off duty                         | اتصل / أوقف الاتصال | Se connecter / Se déconnecter | The power control's action               |
+
+| The price the tariff engine computed before dispatch | السعر المرجعي | Prix de référence | Frozen; never recomputed. Not the final amount |
+| A driver's whole-dinar answer to an offer | عرض السعر | Proposition de prix | `ACCEPT_REFERENCE` or a price inside the band |
+| The allowed range around the reference | نطاق العرض | Bande de proposition | Percentage of the reference, clamped by the tariff floor/cap |
+| Accept the reference price | قبول السعر المرجعي | Accepter le prix de référence | Creates a proposal; does not win the job |
+| Withdraw a proposal | سحب العرض | Retirer la proposition | Allowed until the customer selects |
+| Choose a driver's proposal | اختيار العرض | Choisir la proposition | Only the customer; exactly one wins |
+| The price after selection | السعر المتفق عليه | Prix convenu | Immutable; used for earnings and disputes |
+| A customer's maximum price | الحد الأقصى للميزانية | Budget maximum | If a proposal fits, the soonest arrival is selected |
+| Average of drivers' explicit prices | متوسط أسعار السائقين | Moyenne des prix des chauffeurs | Aggregate only; shown as — below the sample floor |
+| A proposal was not chosen | لم يختر العميل عرضك | Proposition non retenue | A result, not a failure |
+| Waiting for the customer's choice | بانتظار اختيار العميل | En attente du choix du client | The provider is still holding the job |
 
 ## 3. Money (informational — the platform takes no commission)
 
