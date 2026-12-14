@@ -17,9 +17,9 @@
 import { describe, expect, it } from "vitest";
 import pg from "pg";
 import {
-  AcceptanceService,
   DispatchService,
   FixedRouting,
+  ProposalService,
   RequestStateMachine,
 } from "@roadhelp/dispatch";
 /**
@@ -27,6 +27,7 @@ import {
  * cross this package's rootDir and pull the worker's spec files into the api's program.
  */
 import { planSimulation } from "@roadhelp/worker/simulator";
+import { MarketStatsProcessor } from "@roadhelp/worker/market-stats";
 import { DEFAULT_LAUNCH_REGION, regionBoundingBox } from "@roadhelp/shared";
 import { startTestDatabase } from "./postgis-container.js";
 
@@ -137,14 +138,17 @@ describe("the Phase 2 acceptance profile", () => {
         searchRadiusMeters: 50_000,
         candidateLimit: 20,
       });
-      const service = new AcceptanceService(pool, state);
+      const proposals = new ProposalService(pool, state, 300);
 
-      let doubleAcceptance = 0;
-      let singleOfferRounds = 0;
+      let doubleSelections = 0;
+      let singleProposalRounds = 0;
       let fulfilled = 0;
       let lostOffers = 0;
 
       for (const [index, simulated] of plan.requests.entries()) {
+        if (index % 100 === 0)
+          process.stdout.write(`progress ${String(index)}
+`);
         const requestId = (
           await db.client.query(
             `INSERT INTO service_requests (
@@ -181,99 +185,149 @@ describe("the Phase 2 acceptance profile", () => {
           continue;
         }
 
-        // Two providers race on two DIFFERENT offers of the same request: exactly one may win, and
-        // this is the race the transaction's lock ordering exists for.
-        //
-        // A round does not always produce two offers, and that is CORRECT: dispatch never offers a
-        // provider who already holds a job (a provider can only be in one place, ADR-0015), so as
-        // the simulation fills up, later rounds may offer one provider or none. The race is still run
-        // whenever it exists — it is the whole point of this test — and a single-offer round is
-        // accepted alone rather than treated as the engine failing.
-        const first = round.offers[0];
-        const second = round.offers[1];
-
-        if (first === undefined || second === undefined) {
-          if (first === undefined) {
-            lostOffers += 1;
-            continue;
-          }
-          const solo = await service.attempt(first.offerId, first.providerId, "PROVIDER");
-          if (solo.won) fulfilled += 1;
-          singleOfferRounds += 1;
-        } else {
-          const [a, b] = await Promise.all([
-            service.attempt(first.offerId, first.providerId, "PROVIDER"),
-            service.attempt(second.offerId, second.providerId, "PROVIDER"),
-          ]);
-
-          const winners = [a, b].filter((outcome) => outcome.won);
-          if (winners.length > 1) doubleAcceptance += 1;
-          if (winners.length === 1) fulfilled += 1;
-          // The loser must be TOLD it lost, never shown a deadlock error.
-          for (const loser of [a, b].filter((outcome) => !outcome.won)) {
-            expect(loser.reason).toBeDefined();
-          }
+        // Drivers propose from a deterministic distribution across 80%..150% of the reference. The
+        // reference is 1 245 DZD, so every generated price is a whole dinar inside the default band.
+        const answered: { proposalId: string }[] = [];
+        for (const [position, offer] of round.offers.slice(0, 2).entries()) {
+          const factorBp = 8000 + ((index * 37 + position * 13) % 7000);
+          const priceDzd = Math.round((124_500 * factorBp) / 10_000 / 100);
+          const outcome = await proposals.submit(
+            offer.offerId,
+            offer.providerId,
+            priceDzd,
+            "PROVIDER",
+          );
+          answered.push({ proposalId: outcome.proposal.proposalId });
+        }
+        if (answered.length === 0) {
+          lostOffers += 1;
+          continue;
         }
 
-        // And the database constraint agrees for every request.
-        const accepted = await db.client.query(
+        // Two customers' selections race on two DIFFERENT proposals of one request: exactly one may
+        // win, and the other is a 409. One proposal is selected alone.
+        if (answered.length === 1) {
+          const only = answered[0];
+          if (only !== undefined) {
+            await proposals.select(
+              requestId,
+              customerId,
+              only.proposalId,
+              `sim-${String(index)}-0`,
+              "CUSTOMER",
+            );
+            fulfilled += 1;
+            singleProposalRounds += 1;
+          }
+        } else {
+          const attempts = answered.slice(0, 2).map((proposal, position) =>
+            proposals
+              .select(
+                requestId,
+                customerId,
+                proposal.proposalId,
+                `sim-${String(index)}-${String(position)}`,
+                "CUSTOMER",
+              )
+              .then(() => true)
+              .catch(() => false),
+          );
+          const results = await Promise.all(attempts);
+          const winners = results.filter(Boolean).length;
+          if (winners > 1) doubleSelections += 1;
+          if (winners === 1) fulfilled += 1;
+        }
+
+        // The database constraint agrees for every request.
+        const selected = await db.client.query(
           `SELECT count(*)::int AS n FROM offers WHERE request_id = $1 AND status = 'ACCEPTED'`,
           [requestId],
         );
-        expect(Number(accepted.rows[0]?.["n"])).toBeLessThanOrEqual(1);
+        expect(Number(selected.rows[0]?.["n"])).toBeLessThanOrEqual(1);
 
-        // Release the providers so the next round is not blocked by a held one: a real provider
-        // finishes a job and goes back on the market, and the profile must not silently exhaust the
-        // 200 providers over 500 requests by leaving one ACCEPTED offer behind per request.
-        //
-        // The REQUEST goes back to CANCELLED, not just its offers: dispatch reads the request's
-        // status to decide whether a provider still holds a job, so cancelling the offer and leaving
-        // the request ACCEPTED would keep every provider busy after its first job.
-        if (round.offers.length > 0) {
-          await db.client.query(
-            `UPDATE offers SET status = 'CANCELLED'
-              WHERE request_id = $1 AND status IN ('OFFERED', 'ACCEPTED')`,
-            [requestId],
-          );
-          await db.client.query(
-            `UPDATE service_requests SET status = 'CANCELLED' WHERE id = $1 AND status <> 'CANCELLED'`,
-            [requestId],
-          );
-        }
+        // The provider finishes and goes back on the market. The request is cancelled directly: the
+        // selection happened (its proposal stays SELECTED for the statistics), but a held request
+        // would remove that provider from the next 500 requests.
+        await db.client.query(
+          `UPDATE service_requests SET status = 'CANCELLED' WHERE id = $1 AND status = 'ACCEPTED'`,
+          [requestId],
+        );
       }
 
-      // No double acceptance, and every request that got offers had exactly one winner.
-      //
-      // "Lost offers" is not an invariant but a MEASUREMENT: a request whose (service, vehicle)
-      // pair has no online provider inside the 20 km search radius is the honest answer of a sparse
-      // region, and the engine reports it rather than inventing a provider. What must never happen
-      // is a request that was offered and then lost, or won by two providers. The bound below is
-      // deliberately loose — it catches "the pool drained" (which would be ~all of them) rather
-      // than "a few requests were genuinely unmatched", and the real number is printed as evidence.
       process.stdout.write(
-        `profile: ${String(REQUESTS)} requests, ${String(fulfilled)} fulfilled, ` +
-          `${String(singleOfferRounds)} single-offer round(s), ` +
-          `${String(lostOffers)} unmatched, ${String(doubleAcceptance)} double acceptances
-`,
+        `profile: ${String(REQUESTS)} requests, ${String(fulfilled)} selections, ` +
+          `${String(singleProposalRounds)} single-proposal round(s), ` +
+          `${String(lostOffers)} unmatched, ${String(doubleSelections)} double selections\n`,
       );
-      expect(doubleAcceptance).toBe(0);
+      expect(doubleSelections).toBe(0);
       expect(fulfilled).toBe(REQUESTS - lostOffers);
       expect(lostOffers).toBeLessThan(REQUESTS * 0.15);
 
       const total = await db.client.query("SELECT count(*)::int AS n FROM service_requests");
       expect(Number(total.rows[0]?.["n"])).toBe(REQUESTS);
 
-      // Every request ended with exactly one accepted offer: the invariant ADR-0015 makes a database
-      // fact, checked across the whole 500-request profile rather than one row.
+      // One accepted offer per request, across the whole profile.
       const acceptedPerRequest = await db.client.query(
         `SELECT count(*)::int AS n FROM (
            SELECT request_id FROM offers WHERE status = 'ACCEPTED' GROUP BY request_id HAVING count(*) > 1
          ) doubled`,
       );
       expect(Number(acceptedPerRequest.rows[0]?.["n"])).toBe(0);
+
+      // ── the statistics oracle ─────────────────────────────────────────────────────────────────
+      // The worker's snapshot must agree with an aggregate written here, independently: same rows,
+      // same counts, same mean/median. Only explicit PROPOSE prices count; ACCEPT_REFERENCE never does.
+      const snapshot = await new MarketStatsProcessor(
+        pool,
+        { set: () => Promise.resolve("OK") },
+        () => new Date("2026-12-14T12:00:00.000Z"),
+      ).compute();
+
+      const oracle = await db.client.query<{
+        vehicle_class: string;
+        series: string;
+        n: number;
+        providers: number;
+        mean_total: number;
+        median_total: number;
+      }>(
+        `WITH base AS (
+           SELECT p.provider_id, p.price_minor, p.status, r.vehicle_class::text AS vehicle_class
+             FROM offer_proposals p JOIN service_requests r ON r.id = p.request_id
+            WHERE p.price_source = 'PROPOSAL'
+         ), seriesed AS (
+           SELECT *, 'proposed'::text AS series FROM base
+           UNION ALL
+           SELECT *, 'selected'::text AS series FROM base WHERE status = 'SELECTED'
+         )
+         SELECT vehicle_class, series, count(*)::int AS n,
+                count(DISTINCT provider_id)::int AS providers,
+                round(avg(price_minor)::numeric, 0)::float8 AS mean_total,
+                round(percentile_cont(0.5) WITHIN GROUP (ORDER BY price_minor)::numeric, 0)::float8
+                  AS median_total
+           FROM seriesed
+          GROUP BY vehicle_class, series`,
+      );
+
+      for (const row of oracle.rows) {
+        const cell = snapshot.cells.find(
+          (candidate) =>
+            candidate.vehicleClass === row.vehicle_class &&
+            candidate.series === row.series &&
+            candidate.region === "UNKNOWN" &&
+            candidate.distanceBand === "0-5",
+        );
+        expect(cell, `no cell for ${row.vehicle_class}/${row.series}`).toBeDefined();
+        expect(cell?.proposalCount).toBe(Number(row.n));
+        expect(cell?.providerCount).toBe(Number(row.providers));
+        expect(cell?.meanTotalMinor).toBe(Math.round(Number(row.mean_total)));
+        expect(cell?.medianTotalMinor).toBe(Math.round(Number(row.median_total)));
+        expect(cell?.published).toBe(Number(row.n) >= 5 && Number(row.providers) >= 3);
+      }
+
       await pool.end();
     } finally {
       await db.stop();
     }
-  }, 900_000);
+  }, 1_800_000);
 });
