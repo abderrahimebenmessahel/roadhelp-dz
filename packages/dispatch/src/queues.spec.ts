@@ -28,6 +28,7 @@ describe("the queue names", () => {
       "retention-purge",
       "webhook-delivery",
       "demand-heatmap",
+      "market-stats",
     ]);
     expect(new Set(QUEUE_NAMES).size).toBe(QUEUE_NAMES.length);
   });

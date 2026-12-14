@@ -110,10 +110,13 @@ function fakeEngine(
         return Promise.resolve(options.expired ?? 0);
       },
     } as unknown as DispatchEngineLike["dispatch"],
+    proposals: {
+      expireOverdueProposals: () => Promise.resolve(0),
+    } as unknown as DispatchEngineLike["proposals"],
     policy: {
       maxRounds: 5,
-      batchSize: 3,
-      offerTimeoutSeconds: 45,
+      batchSize: 5,
+      offerTimeoutSeconds: 60,
       searchRadiusMeters: 20_000,
       candidateLimit: 20,
     },
@@ -275,8 +278,8 @@ describe("needsEscalation and jobFor", () => {
   it("escalates exactly when the rounds are exhausted", () => {
     const policy = {
       maxRounds: 5,
-      batchSize: 3,
-      offerTimeoutSeconds: 45,
+      batchSize: 5,
+      offerTimeoutSeconds: 60,
       searchRadiusMeters: 20_000,
       candidateLimit: 20,
     };
@@ -309,7 +312,7 @@ describe("DispatchEngine", () => {
 
     expect(engine.policy.offerTimeoutSeconds).toBe(90);
     expect(engine.policy.maxRounds).toBe(5);
-    expect(engine.policy.batchSize).toBe(3);
+    expect(engine.policy.batchSize).toBe(5);
     void engine.close();
   });
 
@@ -321,8 +324,8 @@ describe("DispatchEngine", () => {
 
     expect(engine.policy).toEqual({
       maxRounds: 5,
-      batchSize: 3,
-      offerTimeoutSeconds: 45,
+      batchSize: 5,
+      offerTimeoutSeconds: 60,
       searchRadiusMeters: 20_000,
       candidateLimit: 20,
     });

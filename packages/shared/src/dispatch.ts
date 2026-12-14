@@ -48,8 +48,8 @@ export interface DispatchPolicy {
  */
 export const DEFAULT_DISPATCH_POLICY: DispatchPolicy = {
   maxRounds: 5,
-  batchSize: 3,
-  offerTimeoutSeconds: 45,
+  batchSize: 5,
+  offerTimeoutSeconds: 60,
   searchRadiusMeters: 20_000,
   candidateLimit: 20,
 };

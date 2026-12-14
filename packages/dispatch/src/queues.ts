@@ -23,6 +23,8 @@ export const RoadHelpQueue = {
   WEBHOOK: "webhook-delivery",
   /** Aggregating coarse demand for the provider staging suggestions. */
   HEATMAP: "demand-heatmap",
+  /** Recomputing the price market statistic from explicit driver proposals (ADR-0017). */
+  MARKET_STATS: "market-stats",
 } as const;
 
 export type RoadHelpQueueName = (typeof RoadHelpQueue)[keyof typeof RoadHelpQueue];
@@ -72,6 +74,13 @@ export const JOBS: Readonly<Record<RoadHelpQueueName, JobDescriptor>> = {
     purpose:
       "Aggregate past requests into coarse geohash counts, which drive the provider staging " +
       "suggestions. Aggregates only — never another provider's exact position.",
+  },
+  [RoadHelpQueue.MARKET_STATS]: {
+    queue: RoadHelpQueue.MARKET_STATS,
+    phase: 7,
+    purpose:
+      "Recompute the 30-day market statistic from explicit driver proposals only, suppress cells " +
+      "with fewer than five proposals or three providers, and publish one cached snapshot.",
   },
 };
 

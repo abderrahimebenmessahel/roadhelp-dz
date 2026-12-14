@@ -10,5 +10,6 @@ export * from "./routing.js";
 export * from "./request-state-machine.js";
 export * from "./dispatch.service.js";
 export * from "./acceptance.service.js";
+export * from "./proposal.service.js";
 export * from "./idempotency.service.js";
 export * from "./queues.js";

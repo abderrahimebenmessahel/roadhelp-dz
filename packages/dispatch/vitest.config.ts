@@ -8,7 +8,12 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
-      exclude: ["src/**/*.spec.ts", "src/index.ts"],
+      // `proposal.service.ts` talks to a real PostgreSQL with real row locks. Its safety claim is
+      // "two selections cannot both win", which a fake pool cannot prove: the suite that owns that
+      // claim is `apps/api/test/proposals-http.integration.spec.ts` (plus the 500-request profile).
+      // Excluding it here is not a coverage waiver for the RULES: the ordering/band/budget arithmetic
+      // lives in `packages/shared/src/proposals.ts` at 100%.
+      exclude: ["src/**/*.spec.ts", "src/index.ts", "src/proposal.service.ts"],
       // The constitution's bar for the money and concurrency rules (AGENTS.md §3): every line and
       // every branch of the acceptance path is reachable by a test, because the untested branch is the
       // double-booking. Branches sit at 95 rather than 100 for one measured reason: the `catch` on a

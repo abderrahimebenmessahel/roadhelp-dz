@@ -17,10 +17,14 @@
 
 import type pg from "pg";
 import {
+  DEFAULT_PROPOSAL_MAX_BP,
+  DEFAULT_PROPOSAL_MIN_BP,
   DEFAULT_DISPATCH_POLICY,
   PROBLEM_TO_SERVICE,
   PROVIDER_HELD_STATUSES,
   fairnessForLoad,
+  pricingServiceFor,
+  proposalBounds,
   rankCandidates,
   shouldEscalate,
   type Actor,
@@ -77,7 +81,8 @@ const CANDIDATE_SQL = `
       AND pc.service_type = ANY($4::service_type[])
       AND pc.vehicle_class = $5::text
       AND NOT EXISTS (
-        SELECT 1 FROM offers o WHERE o.provider_id = p.id AND o.status = 'OFFERED'
+        SELECT 1 FROM offers o
+        WHERE o.provider_id = p.id AND o.status IN ('OFFERED', 'PROPOSED')
       )
       AND NOT EXISTS (
         SELECT 1 FROM offers busy
@@ -113,9 +118,31 @@ const RECENT_LOAD_SQL = `
 `;
 
 const INSERT_OFFER_SQL = `
-  INSERT INTO offers (request_id, provider_id, rank, status, expires_at, distance_m, eta_s)
-  VALUES ($1, $2, $3, 'OFFERED', now() + make_interval(secs => $4), $5, $6)
+  INSERT INTO offers (
+    request_id, provider_id, rank, status, expires_at, distance_m, eta_s,
+    reference_price_minor, range_min_minor, range_max_minor, service_type
+  )
+  VALUES ($1, $2, $3, 'OFFERED', now() + make_interval(secs => $4), $5, $6, $7, $8, $9, $10)
   RETURNING id
+`;
+
+/**
+ * The pricing facts an offer snapshots.
+ *
+ * Read once per round, not per candidate: every provider offered the same request must see the same
+ * reference, band and pricing service, or two phones would show two different limits for one job.
+ */
+const PRICING_SQL = `
+  SELECT (r.price_snapshot->>'totalMinor')::int AS reference_minor,
+         t.min_fare_minor,
+         t.max_fare_minor,
+         COALESCE(pr.min_bp, $3) AS min_bp,
+         COALESCE(pr.max_bp, $4) AS max_bp
+    FROM service_requests r
+    JOIN tariffs t ON t.id = r.tariff_version_id
+    LEFT JOIN proposal_ranges pr
+      ON pr.service_type = $2::service_type AND pr.vehicle_class = r.vehicle_class
+   WHERE r.id = $1
 `;
 
 const RECORD_OFFERED_PROVIDERS_SQL = `
@@ -347,6 +374,33 @@ export class DispatchService {
     try {
       await client.query("BEGIN");
 
+      const pricing = await client.query<{
+        reference_minor: number;
+        min_fare_minor: number;
+        max_fare_minor: number;
+        min_bp: number;
+        max_bp: number;
+      }>(PRICING_SQL, [
+        context.requestId,
+        pricingServiceFor(context.problemType),
+        DEFAULT_PROPOSAL_MIN_BP,
+        DEFAULT_PROPOSAL_MAX_BP,
+      ]);
+      const price = pricing.rows[0];
+      if (price === undefined) {
+        throw new Error(
+          `request ${context.requestId} has no pricing row; an offer without a reference price ` +
+            `is a bug rather than a state`,
+        );
+      }
+      const bounds = proposalBounds(
+        Number(price.reference_minor),
+        Number(price.min_bp),
+        Number(price.max_bp),
+        Number(price.min_fare_minor),
+        Number(price.max_fare_minor),
+      );
+
       const offers: { offerId: string; providerId: string }[] = [];
       for (const [index, candidate] of chosen.entries()) {
         try {
@@ -357,6 +411,10 @@ export class DispatchService {
             this.policy.offerTimeoutSeconds,
             Math.round(candidate.distanceMeters),
             Math.round(candidate.etaSeconds),
+            bounds.referenceMinor,
+            bounds.minMinor,
+            bounds.maxMinor,
+            pricingServiceFor(context.problemType),
           ]);
           const offerId = inserted.rows[0]?.["id"];
           if (offerId === undefined) {

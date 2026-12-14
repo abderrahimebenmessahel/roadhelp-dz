@@ -17,6 +17,7 @@ import { DEFAULT_DISPATCH_POLICY, DomainError, type DispatchPolicy } from "@road
 import {
   DispatchService,
   OsrmRouting,
+  ProposalService,
   RequestStateMachine,
   dispatchJobFor,
   parseDispatchJob,
@@ -32,6 +33,7 @@ export interface DispatchEngineOptions {
   /** Overrides on top of the shared defaults, so a deployment tunes a round without a rebuild. */
   readonly policy?: Partial<DispatchPolicy>;
   readonly osrmTimeoutMs?: number;
+  readonly proposalTtlSeconds?: number;
 }
 
 /**
@@ -44,6 +46,7 @@ export interface DispatchEngineOptions {
 export interface DispatchEngineLike {
   readonly dispatch: DispatchService;
   readonly state: RequestStateMachine;
+  readonly proposals: ProposalService;
   readonly pool: pg.Pool;
   readonly policy: DispatchPolicy;
 }
@@ -63,6 +66,7 @@ export class DispatchEngine implements DispatchEngineLike {
   readonly pool: pg.Pool;
   readonly dispatch: DispatchService;
   readonly state: RequestStateMachine;
+  readonly proposals: ProposalService;
   readonly policy: DispatchPolicy;
 
   constructor(options: DispatchEngineOptions) {
@@ -78,6 +82,7 @@ export class DispatchEngine implements DispatchEngineLike {
       this.state,
       this.policy,
     );
+    this.proposals = new ProposalService(this.pool, this.state, options.proposalTtlSeconds ?? 60);
   }
 
   async close(): Promise<void> {
@@ -145,6 +150,9 @@ export class OfferExpiryProcessor {
    */
   async process(payload: unknown): Promise<readonly RoundOutcome[]> {
     const job: ExpiryJob = parseExpiryJob(payload);
+    // Proposals first: a proposal whose TTL ended closes its offer, and only then is the request
+    // "without an open offer" and eligible for another round.
+    const proposalsExpired = await this.engine.proposals.expireOverdueProposals(job.requestId);
     const expired = await this.engine.dispatch.expireOverdueOffers(job.requestId);
 
     const outcomes: RoundOutcome[] = [];
@@ -187,7 +195,10 @@ export class OfferExpiryProcessor {
       `SELECT r.id FROM service_requests r
         WHERE r.status IN ('OFFERED', 'SEARCHING')
           AND r.dispatch_attempts >= $1
-          AND NOT EXISTS (SELECT 1 FROM offers o WHERE o.request_id = r.id AND o.status = 'OFFERED')`,
+          AND NOT EXISTS (
+            SELECT 1 FROM offers o
+             WHERE o.request_id = r.id AND o.status IN ('OFFERED', 'PROPOSED')
+          )`,
       [this.engine.policy.maxRounds],
     );
     for (const row of exhausted.rows) {
@@ -198,7 +209,8 @@ export class OfferExpiryProcessor {
     }
 
     this.logger.log(
-      `expired ${String(expired)} offer(s); ${String(outcomes.length)} request(s) re-dispatched; ` +
+      `expired ${String(proposalsExpired)} proposal(s) and ${String(expired)} offer(s); ` +
+        `${String(outcomes.length)} request(s) re-dispatched; ` +
         `${String(exhausted.rows.length)} escalated`,
     );
     return outcomes;
@@ -219,7 +231,10 @@ export class OfferExpiryProcessor {
       `SELECT r.id FROM service_requests r
         WHERE r.status IN ('OFFERED', 'SEARCHING')
           AND r.dispatch_attempts < $1
-          AND NOT EXISTS (SELECT 1 FROM offers o WHERE o.request_id = r.id AND o.status = 'OFFERED')`,
+          AND NOT EXISTS (
+            SELECT 1 FROM offers o
+             WHERE o.request_id = r.id AND o.status IN ('OFFERED', 'PROPOSED')
+          )`,
       [this.engine.policy.maxRounds],
     );
     return result.rows.map((row) => row.id);

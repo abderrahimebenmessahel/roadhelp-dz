@@ -167,6 +167,18 @@ function roundHandlers(status = "SEARCHING", attempts = 1): Handler[] {
     { match: /SELECT id, customer_id/, rows: [{ ...REQUEST_ROW, status }] },
     { match: /SELECT provider_id, provider_class/, rows: CANDIDATE_ROWS },
     { match: /SELECT provider_id, count/, rows: [{ provider_id: "p-near", recent_jobs: 2 }] },
+    {
+      match: /SELECT \(r\.price_snapshot/,
+      rows: [
+        {
+          reference_minor: 50_000,
+          min_fare_minor: 10_000,
+          max_fare_minor: 800_000,
+          min_bp: 8000,
+          max_bp: 15_000,
+        },
+      ],
+    },
     { match: /INSERT INTO offers/, rows: [{ id: "offer-1" }] },
     {
       match: /UPDATE service_requests\s+SET offered_providers/,
@@ -376,16 +388,32 @@ describe("createOffers", () => {
     );
     expect(statements.map((entry) => entry.text.trim().split("\n")[0])).toEqual([
       "BEGIN",
-      "INSERT INTO offers (request_id, provider_id, rank, status, expires_at, distance_m, eta_s)",
-      "INSERT INTO offers (request_id, provider_id, rank, status, expires_at, distance_m, eta_s)",
+      "INSERT INTO offers (",
+      "INSERT INTO offers (",
       "COMMIT",
     ]);
     // Rank is 1-based in the given order, the timeout is the policy's, and the distance is the routed one.
     expect(statements[1]?.values?.[0]).toBe("r-1");
     expect(statements[1]?.values?.[2]).toBe(1);
-    expect(statements[1]?.values?.[3]).toBe(45);
+    expect(statements[1]?.values?.[3]).toBe(60);
     expect(statements[1]?.values?.[4]).toBe(4000);
+    // Every offer carries the same frozen reference, band and pricing service (ADR-0017).
+    expect(statements[1]?.values?.[6]).toBe(50_000);
+    expect(statements[1]?.values?.[7]).toBe(40_000);
+    expect(statements[1]?.values?.[8]).toBe(75_000);
+    expect(statements[1]?.values?.[9]).toBe("TYRE_CHANGE");
     expect(statements[2]?.values?.[2]).toBe(2);
+  });
+
+  it("refuses to insert offers when the request has no pricing row", async () => {
+    // A handler placed first wins: this one answers the pricing query with no row.
+    const { pool } = scriptedPool([
+      { match: /SELECT \(r\.price_snapshot/, rows: [] },
+      ...roundHandlers(),
+    ]);
+    const service = new DispatchService(pool, routing(), recordingState());
+
+    await expect(service.createOffers(CONTEXT, CANDIDATES)).rejects.toThrow(/has no pricing row/);
   });
 
   it("offers only the batch size, however many candidates there are", async () => {
@@ -519,7 +547,7 @@ describe("the pure helpers", () => {
     expect(buildPolicy({ batchSize: 5 })).toEqual({
       maxRounds: 5,
       batchSize: 5,
-      offerTimeoutSeconds: 45,
+      offerTimeoutSeconds: 60,
       searchRadiusMeters: 20_000,
       candidateLimit: 20,
     });

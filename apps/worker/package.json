@@ -45,6 +45,10 @@
     "./simulator": {
       "types": "./dist/simulate/simulator.d.ts",
       "default": "./dist/simulate/simulator.js"
+    },
+    "./market-stats": {
+      "types": "./dist/jobs/market-stats.processor.d.ts",
+      "default": "./dist/jobs/market-stats.processor.js"
     }
   },
   "files": [
