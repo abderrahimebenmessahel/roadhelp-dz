@@ -99,11 +99,30 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "destination.mechanic": "ميكانيكي قريب",
 
     "price.fixed": "الثمن النهائي",
-    "price.fixedNote": "هذا ثمن ثابت، ما يتبدّلش. ما تخلعش أكثر من هذا.",
+    "price.fixedNote":
+      "هذا هو السعر المرجعي المحسوب من التسعيرة. يمكن للسائق أن يقترح سعراً داخل النطاق المعروض، وأنت تختار.",
     "price.distance": "المسافة",
     "price.breakdown": "التفصيل",
     "price.confirm": "وافقنا، نبعثوا لميكانيكي",
     "price.capApplied": "الثمن محدود بأقصى ثمن في التسعيرة",
+
+    "proposals.title": "عروض السائقين",
+    "proposals.reference": "السعر المرجعي: {price}",
+    "proposals.range": "النطاق المسموح: من {min} إلى {max}",
+    "proposals.average": "متوسط أسعار السائقين: المتوسط {mean} · الوسيط {median}",
+    "proposals.averageUnavailable": "متوسط أسعار السائقين: —",
+    "proposals.budget": "الحد الأقصى لميزانيتك (بالدينار)",
+    "proposals.budgetApply": "طبّق الميزانية",
+    "proposals.budgetHint": "إن وُجد عرض داخل ميزانيتك، نختار الأقرب وصولاً تلقائياً.",
+    "proposals.waiting": "ننتظر عروض السائقين...",
+    "proposals.listLabel": "العروض المتاحة",
+    "proposals.eta": "الوصول خلال {minutes} دقيقة",
+    "proposals.rating": "التقييم {rating}",
+    "proposals.newProvider": "سائق جديد",
+    "proposals.choose": "اختر هذا العرض",
+    "proposals.manage": "متابعة الطلب",
+    "proposals.taken": "تم اختيار عرض آخر بالفعل.",
+
     "price.loading": "جاري حساب الثمن…",
 
     "tracking.waiting": "قاعدين نلطلّعو عليك لميكانيكي…",
@@ -131,7 +150,7 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "status.PENDING_PRICING": "قاعد نحسبو الثمن",
     "status.AWAITING_CONFIRMATION": "نستنى تأكيدك على الثمن",
     "status.SEARCHING": "قاعدين نلقلبو على ميكانيكي",
-    "status.OFFERED": "عرضنا الطلب على ميكانيكي",
+    "status.OFFERED": "وصلت عروض السائقين، اختر واحداً",
     "status.ACCEPTED": "ميكانيكي قبل الخدمة",
     "status.EN_ROUTE": "الميكانيكي في الطريق",
     "status.ARRIVED": "الميكانيكي وصل",
@@ -270,11 +289,31 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "destination.mechanic": "Mécanicien à proximité",
 
     "price.fixed": "Le prix final",
-    "price.fixedNote": "Le prix est fixe, il ne changera pas. Vous ne paierez pas plus.",
+    "price.fixedNote":
+      "Ceci est le prix de référence calculé par le tarif. Le chauffeur peut proposer un prix dans la bande affichée, et vous choisissez.",
     "price.distance": "La distance",
     "price.breakdown": "Le détail",
     "price.confirm": "Je confirme, envoyez un mécanicien",
     "price.capApplied": "Le prix est plafonné par le tarif",
+
+    "proposals.title": "Propositions des chauffeurs",
+    "proposals.reference": "Prix de référence : {price}",
+    "proposals.range": "Bande autorisée : de {min} à {max}",
+    "proposals.average": "Moyenne des chauffeurs : moyenne {mean} · médiane {median}",
+    "proposals.averageUnavailable": "Moyenne des chauffeurs : —",
+    "proposals.budget": "Votre budget maximum (en dinars)",
+    "proposals.budgetApply": "Appliquer le budget",
+    "proposals.budgetHint":
+      "Si une proposition rentre dans votre budget, la plus proche arrive automatiquement.",
+    "proposals.waiting": "En attente des propositions des chauffeurs...",
+    "proposals.listLabel": "Propositions disponibles",
+    "proposals.eta": "Arrivée dans {minutes} min",
+    "proposals.rating": "Note {rating}",
+    "proposals.newProvider": "Nouveau chauffeur",
+    "proposals.choose": "Choisir cette proposition",
+    "proposals.manage": "Suivre la demande",
+    "proposals.taken": "Une autre proposition a déjà été choisie.",
+
     "price.loading": "Calcul du prix…",
 
     "tracking.waiting": "Nous cherchons un mécanicien…",
@@ -301,7 +340,7 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "status.PENDING_PRICING": "Calcul du prix",
     "status.AWAITING_CONFIRMATION": "En attente de votre confirmation",
     "status.SEARCHING": "Recherche d'un dépanneur",
-    "status.OFFERED": "Proposition envoyée",
+    "status.OFFERED": "Des propositions sont arrivées, choisissez-en une",
     "status.ACCEPTED": "Dépanneur assigné",
     "status.EN_ROUTE": "Le dépanneur est en route",
     "status.ARRIVED": "Le dépanneur est arrivé",
@@ -357,7 +396,6 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
       "Les liens expirent quatre heures après leur création. Si vous avez demandé l'intervention, suivez-la depuis l'application.",
     "trip.privacy":
       "Cette page montre l'état de l'intervention et une position approximative — sans numéro de téléphone ni adresse complète.",
-
     "providerClass.TOW_TRUCK": "Dépanneuse",
     "providerClass.MOBILE_MECHANIC": "Mécanicien mobile",
     "providerClass.VULCANISATEUR": "Vulcanisateur",

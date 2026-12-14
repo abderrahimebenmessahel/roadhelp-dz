@@ -30,7 +30,6 @@ import {
   releaseStaleJobs,
   resetBudgets,
   signIn,
-  visibleText,
   type EligibleProvider,
 } from "./helpers.js";
 
@@ -98,29 +97,38 @@ async function waitForOffer(
 }
 
 /**
- * The provider accepts, and publishes a position while driving.
+ * The provider answers at the reference price and waits for the customer.
  *
- * The position is what the customer's live map consumes: the server routes it to the request's room,
- * which the app is already in.
+ * ADR-0017: this is NOT an acceptance. The customer selects the proposal in the UI; only then does
+ * the provider hold the job. The returned proposal id is the one the browser clicks.
  */
-async function acceptJob(
+async function answerAtReference(
   request: APIRequestContext,
   providerToken: string,
   offerId: string,
-  requestId: string,
-  provider: EligibleProvider,
-): Promise<void> {
-  const accepted = await request.post(`${API}/offers/${offerId}/accept`, {
+): Promise<string> {
+  const answered = await request.post(`${API}/offers/${offerId}/accept-reference`, {
     headers: { authorization: `Bearer ${providerToken}` },
   });
   expect(
-    accepted.ok(),
-    `the provider could not accept its own offer: ${await accepted.text()}`,
+    answered.ok(),
+    `the provider could not answer its own offer: ${await answered.text()}`,
   ).toBeTruthy();
+  const body = (await answered.json()) as { proposal?: { proposalId?: string } };
+  const proposalId = body.proposal?.proposalId ?? "";
+  expect(proposalId, "the API did not return the proposal it created").not.toBe("");
+  return proposalId;
+}
 
-  // The route's own throttle is one update per provider per five seconds (a phone that reports every
-  // second does not have a better position), so the suite waits for the window rather than reading a
-  // truthful 429 as a failure.
+/** Publish the provider's position after the customer selected them. */
+async function publishPosition(
+  request: APIRequestContext,
+  providerToken: string,
+  requestId: string,
+  provider: EligibleProvider,
+): Promise<void> {
+  // The route's own throttle is one update per provider per five seconds, so the suite waits for the
+  // window rather than reading a truthful 429 as a failure.
   await new Promise((resolve) => setTimeout(resolve, 5_500));
   const moved = await request.post(`${API}/providers/me/location`, {
     headers: { authorization: `Bearer ${providerToken}` },
@@ -206,8 +214,11 @@ test.describe("the request flow", () => {
 
     await page.getByRole("button", { name: "وافقنا، نبعثوا لميكانيكي" }).click();
 
-    await expect(page.getByTestId("tracking-status")).toBeVisible();
-    expect(await visibleText(page)).toContain("قاعدين نلطلّعو عليك لميكانيكي");
+    // The reference is frozen, but the job is not dispatched yet: the customer is choosing a driver's
+    // proposal. Seeing the proposals screen (and its waiting message) is the contract.
+    await expect(page.getByTestId("proposals")).toBeVisible();
+    await expect(page.getByTestId("proposal-waiting")).toBeVisible();
+    await expect(page.getByTestId("proposal-reference")).toContainText("DZD");
   });
 
   test("the price comes from the API, not from the client", async ({ page, request }) => {
@@ -283,9 +294,8 @@ test.describe("the request flow", () => {
     await expect(page.getByTestId("price")).toBeVisible();
     await page.getByRole("button", { name: "وافقنا، نبعثوا لميكانيكي" }).click();
 
-    // Tracking starts, and the driver is told the search is on.
-    await expect(page.getByTestId("tracking-status")).toBeVisible();
-    expect(await visibleText(page)).toContain("قاعدين نلطلّعو عليك لميكانيكي");
+    // The customer is now choosing; nothing is dispatched as "accepted" yet.
+    await expect(page.getByTestId("proposals")).toBeVisible();
 
     const requestId = ids.current;
     expect(requestId, "the app's POST was not answered with a request id").not.toBe("");
@@ -294,12 +304,16 @@ test.describe("the request flow", () => {
     const providerToken = providerSession.accessToken;
     const offerId = await waitForOffer(request, providerToken, requestId);
 
-    // The provider accepts. The customer's screen follows the job ON THE SOCKET: this is the live
-    // tracking the Phase asked for, and it is asserted on the screen rather than on the API's body.
-    await acceptJob(request, providerToken, offerId, requestId, provider);
+    // The provider answers at the reference; the CUSTOMER selects it through the real screen, which
+    // is the interaction this test exists to prove. Only then does the provider hold the job.
+    const proposalId = await answerAtReference(request, providerToken, offerId);
+    const choose = page.getByTestId(`proposal-choose-${proposalId}`);
+    await expect(choose).toBeVisible({ timeout: 30_000 });
+    await choose.click();
     await expect(page.getByTestId("tracking-status")).toContainText("واحد قبل الخدمة", {
       timeout: 30_000,
     });
+    await publishPosition(request, providerToken, requestId, provider);
 
     // Then the job is finished, and the customer is told it is done — not left looking.
     await finishJob(request, providerToken, requestId, pin);
@@ -326,6 +340,10 @@ test.describe("the request flow", () => {
     await page.getByRole("button", { name: "بلا وجهة (نصلحو هنا)" }).click();
     await page.getByRole("button", { name: "الخطوة التالية" }).click();
     await page.getByRole("button", { name: "وافقنا، نبعثوا لميكانيكي" }).click();
+    await expect(page.getByTestId("proposals")).toBeVisible();
+    // The fee rules live on the tracking screen; this is the driver choosing to manage the request,
+    // not a silent cancellation.
+    await page.getByRole("button", { name: "متابعة الطلب" }).click();
     await expect(page.getByTestId("tracking-status")).toBeVisible();
 
     // Cancelling is a two-step: the rules first, the action second. Inside the grace window the
@@ -562,8 +580,8 @@ test.describe("the flow in French", () => {
     await expect(page.getByTestId("price")).toBeVisible();
     await page.getByRole("button", { name: "Je confirme, envoyez un mécanicien" }).click();
 
-    await expect(page.getByTestId("tracking-status")).toBeVisible();
-    expect(await visibleText(page)).toContain("Nous cherchons un mécanicien");
+    await expect(page.getByTestId("proposals")).toBeVisible();
+    await expect(page.getByTestId("proposal-waiting")).toContainText("En attente des propositions");
   });
 
   test("the whole job runs in French too, and the driver rates it", async ({ page, request }) => {
@@ -591,15 +609,19 @@ test.describe("the flow in French", () => {
     await page.getByRole("button", { name: "Continuer" }).click();
     await expect(page.getByTestId("price")).toBeVisible();
     await page.getByRole("button", { name: "Je confirme, envoyez un mécanicien" }).click();
-    await expect(page.getByTestId("tracking-status")).toBeVisible();
+    await expect(page.getByTestId("proposals")).toBeVisible();
 
     const providerSession = await loginWithPhone(request, provider.phone);
     const providerToken = providerSession.accessToken;
     const offerId = await waitForOffer(request, providerToken, ids.current);
-    await acceptJob(request, providerToken, offerId, ids.current, provider);
+    const proposalId = await answerAtReference(request, providerToken, offerId);
+    const choose = page.getByTestId(`proposal-choose-${proposalId}`);
+    await expect(choose).toBeVisible({ timeout: 30_000 });
+    await choose.click();
     await expect(page.getByTestId("tracking-status")).toContainText("Un mécanicien a accepté", {
       timeout: 30_000,
     });
+    await publishPosition(request, providerToken, ids.current, provider);
 
     await finishJob(request, providerToken, ids.current, pin);
     await expect(page.getByTestId("tracking-status")).toContainText("Le service est terminé", {

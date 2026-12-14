@@ -58,6 +58,14 @@ export interface RequestRecord {
   readonly price?: PriceSnapshot;
   readonly replayed?: boolean;
   readonly createdAt?: string;
+  /** The AGREED price after a proposal selection; absent before one (ADR-0017). */
+  readonly agreedPrice?: {
+    readonly totalMinor: number;
+    readonly currency: string;
+    readonly source: "REFERENCE" | "PROPOSAL" | null;
+    readonly offerId: string | null;
+  } | null;
+  readonly budgetMinor?: number | null;
   /** The offers made for this request, when the caller may see them. */
   readonly offers?: readonly {
     readonly id: string;
@@ -154,6 +162,94 @@ export async function cancelRequest(id: string, reason: string): Promise<Request
   });
   if (!response.ok) throw await parseError(response);
   return (await response.json()) as RequestRecord;
+}
+
+/** One driver's live price proposal, as the customer list reports it. */
+export interface OfferProposal {
+  readonly proposalId: string;
+  readonly offerId: string;
+  readonly priceMinor: number;
+  readonly priceSource: "REFERENCE" | "PROPOSAL";
+  readonly etaSeconds: number;
+  readonly distanceMeters: number | null;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  readonly provider: {
+    readonly name: string;
+    readonly providerClass: string;
+    readonly rating: number | null;
+  };
+}
+
+/** The aggregates the market statistic publishes, or null while it is suppressed. */
+export interface MarketAverage {
+  readonly published: boolean;
+  readonly meanTotalMinor: number | null;
+  readonly medianTotalMinor: number | null;
+  readonly meanPerKmMinor: number | null;
+  readonly medianPerKmMinor: number | null;
+}
+
+export interface ProposalBoard {
+  readonly requestId: string;
+  readonly status: RequestStatus;
+  readonly reference: {
+    readonly totalMinor: number;
+    readonly currency: string;
+    readonly distanceMeters: number;
+    readonly capApplied: boolean;
+  };
+  readonly range: {
+    readonly minMinor: number;
+    readonly maxMinor: number;
+    readonly minDzd: number;
+    readonly maxDzd: number;
+  };
+  readonly budgetMinor: number | null;
+  readonly selected: { readonly priceMinor: number; readonly offerId: string | null } | null;
+  readonly marketAverage: MarketAverage | null;
+  readonly proposals: readonly OfferProposal[];
+}
+
+/** The live proposal list. */
+export async function readProposals(id: string): Promise<ProposalBoard> {
+  const response = await apiRequest(`/requests/${encodeURIComponent(id)}/proposals`);
+  if (!response.ok) throw await parseError(response);
+  return (await response.json()) as ProposalBoard;
+}
+
+/** Select one proposal. The key makes a double tap a replay, never a second job. */
+export async function selectProposal(
+  id: string,
+  proposalId: string,
+  idempotencyKey: string,
+): Promise<{ readonly status: string; readonly agreedPriceMinor: number }> {
+  const response = await apiRequest(
+    `/requests/${encodeURIComponent(id)}/proposals/${encodeURIComponent(proposalId)}/select`,
+    { method: "POST" },
+    { "idempotency-key": idempotencyKey },
+  );
+  if (!response.ok) throw await parseError(response);
+  return (await response.json()) as { readonly status: string; readonly agreedPriceMinor: number };
+}
+
+/** A maximum budget in whole dinars; null clears it. */
+export async function setBudget(
+  id: string,
+  maxBudgetDzd: number | null,
+): Promise<{
+  readonly maxBudgetMinor: number | null;
+  readonly selected: { readonly proposalId: string } | null;
+}> {
+  const response = await apiRequest(`/requests/${encodeURIComponent(id)}/budget`, {
+    method: "PUT",
+    body: JSON.stringify({ maxBudgetDzd }),
+  });
+  if (!response.ok) throw await parseError(response);
+  return (await response.json()) as {
+    readonly maxBudgetMinor: number | null;
+    readonly selected: { readonly proposalId: string } | null;
+  };
 }
 
 /** Rate a finished job. */

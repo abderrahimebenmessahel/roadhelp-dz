@@ -544,3 +544,51 @@ button:disabled {
     transition: none !important;
   }
 }
+
+/* ── Proposals ─────────────────────────────────────────────────────────────── */
+.step__budget {
+  display: grid;
+  gap: 0.4rem;
+  padding: 1rem;
+  border: 1px solid #d8e3de;
+  border-radius: var(--rh-radius);
+  background: #f7fbf9;
+}
+
+.proposals {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.proposal {
+  display: grid;
+  gap: 0.35rem;
+  padding: 1rem;
+  border: 1px solid #d8e3de;
+  border-radius: var(--rh-radius);
+  background: #fff;
+}
+
+.proposal__price {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--rh-teal-900);
+  font-variant-numeric: tabular-nums;
+}
+
+.proposal__meta {
+  margin: 0;
+  color: var(--rh-ink-500);
+  font-size: 0.95rem;
+}
+
+.step__waiting {
+  padding: 1.25rem;
+  border-radius: var(--rh-radius);
+  background: #fdf6e7;
+  text-align: center;
+}

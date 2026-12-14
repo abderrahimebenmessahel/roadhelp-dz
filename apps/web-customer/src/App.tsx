@@ -41,12 +41,17 @@ import {
   emergencyNumbers,
   formatMoney,
   mintIdempotencyKey,
+  readProposals,
   readRequest,
+  selectProposal,
+  setBudget,
   shareLink,
   signOut,
   type EmergencyNumberEntry,
   type GeoPoint,
+  type OfferProposal,
   type PriceSnapshot,
+  type ProposalBoard,
   type RequestRecord,
 } from "./api/client.js";
 import { useRoute } from "./router.js";
@@ -65,7 +70,7 @@ import { useTracking, smsLink } from "./tracking/useTracking.js";
 import { enqueue, flushQueue, loadQueue, type QueuedRequest } from "./offline/queue.js";
 
 /** The steps of the flow, in order. */
-type Step = "problem" | "vehicle" | "location" | "destination" | "price" | "tracking";
+type Step = "problem" | "vehicle" | "location" | "destination" | "price" | "proposals" | "tracking";
 
 /** What the driver has chosen so far. */
 interface Draft {
@@ -125,6 +130,10 @@ export function App({ locale, onLocaleChange }: AppProps): ReactElement {
   const [error, setError] = useState<string | null>(null);
   const [queue, setQueue] = useState<readonly QueuedRequest[]>(() => loadQueue());
   const [rating, setRating] = useState(0);
+  const [board, setBoard] = useState<ProposalBoard | null>(null);
+  const [selectionKey, setSelectionKey] = useState(() => mintIdempotencyKey());
+  const [proposalBusy, setProposalBusy] = useState(false);
+  const [proposalError, setProposalError] = useState<string | null>(null);
 
   // The queue is flushed whenever the browser says the network is back, and once a SESSION exists:
   // an item queued on a previous visit is still there (localStorage), and this is what sends it.
@@ -184,6 +193,37 @@ export function App({ locale, onLocaleChange }: AppProps): ReactElement {
       [request],
     ),
   });
+
+  // While the customer is choosing, the proposal list is polled: a driver's proposal arrives from a
+  // phone, not from this tab, and the socket event is only a hint to re-read. A status of ACCEPTED
+  // (another tab selected, or the budget auto-selected) moves the flow to tracking.
+  useEffect(() => {
+    if (step !== "proposals" || request === null) return;
+    const cancelled = { value: false };
+    const load = async (): Promise<void> => {
+      try {
+        const fresh = await readProposals(request.id);
+        if (cancelled.value) return;
+        setBoard(fresh);
+        if (fresh.status === "ACCEPTED") {
+          setRequest(await readRequest(request.id));
+          setStep("tracking");
+        }
+      } catch {
+        // Keep the last list on a transient failure; the next poll re-reads the server's truth.
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 2_500);
+    return () => {
+      cancelled.value = true;
+      window.clearInterval(timer);
+    };
+  }, [step, request?.id]);
+
+  useEffect(() => {
+    if (step === "proposals" && request?.status === "ACCEPTED") setStep("tracking");
+  }, [step, request?.status]);
 
   // The emergency numbers, from CONFIGURATION: the deployment's EMERGENCY_NUMBERS, served by
   // `GET /v1/emergency-numbers` (AGENTS.md §6). They are never hard-coded here — a wrong 14 is the
@@ -315,7 +355,8 @@ export function App({ locale, onLocaleChange }: AppProps): ReactElement {
       setQueue(await flushQueue());
       await confirmRequest(created.id);
       setRequest(await readRequest(created.id));
-      setStep("tracking");
+      setSelectionKey(mintIdempotencyKey());
+      setStep("proposals");
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         // The request was NOT created: without a session the queue holds it locally and the server
@@ -484,6 +525,55 @@ export function App({ locale, onLocaleChange }: AppProps): ReactElement {
               {busy ? t("common.loading") : t("price.confirm")}
             </button>
           </section>
+        )}
+
+        {step === "proposals" && (
+          <ProposalsStep
+            board={board}
+            locale={locale}
+            t={t}
+            busy={proposalBusy}
+            error={proposalError}
+            onSelect={async (proposal) => {
+              if (request === null) return;
+              setProposalBusy(true);
+              setProposalError(null);
+              try {
+                await selectProposal(request.id, proposal.proposalId, selectionKey);
+                setRequest(await readRequest(request.id));
+                setStep("tracking");
+              } catch (cause) {
+                setProposalError(
+                  cause instanceof ApiError && cause.status === 409
+                    ? t("proposals.taken")
+                    : t("error.generic"),
+                );
+              } finally {
+                setProposalBusy(false);
+              }
+            }}
+            onBudget={async (maxBudgetDzd) => {
+              if (request === null) return;
+              setProposalBusy(true);
+              setProposalError(null);
+              try {
+                await setBudget(request.id, maxBudgetDzd);
+                const fresh = await readProposals(request.id);
+                setBoard(fresh);
+                if (fresh.status === "ACCEPTED") {
+                  setRequest(await readRequest(request.id));
+                  setStep("tracking");
+                }
+              } catch {
+                setProposalError(t("error.generic"));
+              } finally {
+                setProposalBusy(false);
+              }
+            }}
+            // The fee rules live on the tracking screen, where cancelling is a two-step decision.
+            // This button opens that screen; it does not cancel behind the driver's back.
+            onCancel={() => setStep("tracking")}
+          />
         )}
 
         {step === "tracking" && (
@@ -759,11 +849,163 @@ function DestinationStep({
   );
 }
 
+interface ProposalsStepProps {
+  readonly board: ProposalBoard | null;
+  readonly locale: Locale;
+  readonly t: Translator;
+  readonly busy: boolean;
+  readonly error: string | null;
+  readonly onSelect: (proposal: OfferProposal) => Promise<void>;
+  readonly onBudget: (maxBudgetDzd: number | null) => Promise<void>;
+  readonly onCancel: () => void;
+}
+
+/**
+ * The customer's selection screen.
+ *
+ * The reference price and the band come from the server; the proposals are the drivers' own prices.
+ * The client adds no arithmetic: it formats what the API sent and posts the customer's choice.
+ */
+function ProposalsStep({
+  board,
+  locale,
+  t,
+  busy,
+  error,
+  onSelect,
+  onBudget,
+  onCancel,
+}: ProposalsStepProps): ReactElement {
+  const [budget, setBudget] = useState(
+    board?.budgetMinor === null || board?.budgetMinor === undefined
+      ? ""
+      : String(Math.round(board.budgetMinor / 100)),
+  );
+  const parsedBudget = Number(budget);
+  const budgetValid = budget.trim() === "" || (Number.isInteger(parsedBudget) && parsedBudget > 0);
+
+  return (
+    <section className="step" data-testid="proposals" aria-labelledby="proposals-title">
+      <h2 id="proposals-title">{t("proposals.title")}</h2>
+      {board === null ? (
+        <p>{t("common.loading")}</p>
+      ) : (
+        <>
+          <p className="price" data-testid="proposal-reference">
+            {t("proposals.reference", {
+              price: formatMoney(board.reference.totalMinor, board.reference.currency, locale),
+            })}
+          </p>
+          <p className="price__note">
+            {t("proposals.range", {
+              min: formatMoney(board.range.minMinor, board.reference.currency, locale),
+              max: formatMoney(board.range.maxMinor, board.reference.currency, locale),
+            })}
+          </p>
+          {board.marketAverage !== null && board.marketAverage.published ? (
+            <p className="price__note" data-testid="proposal-average">
+              {t("proposals.average", {
+                mean: formatMoney(
+                  board.marketAverage.meanTotalMinor ?? 0,
+                  board.reference.currency,
+                  locale,
+                ),
+                median: formatMoney(
+                  board.marketAverage.medianTotalMinor ?? 0,
+                  board.reference.currency,
+                  locale,
+                ),
+              })}
+            </p>
+          ) : (
+            <p className="price__note" data-testid="proposal-average">
+              {t("proposals.averageUnavailable")}
+            </p>
+          )}
+
+          <form
+            className="step__budget"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!budgetValid) return;
+              void onBudget(budget.trim() === "" ? null : parsedBudget);
+            }}
+          >
+            <label htmlFor="budget">{t("proposals.budget")}</label>
+            <input
+              id="budget"
+              data-testid="proposal-budget"
+              type="number"
+              min="1"
+              step="1"
+              inputMode="numeric"
+              value={budget}
+              onChange={(event) => setBudget(event.target.value)}
+              disabled={busy}
+            />
+            <button type="submit" disabled={busy || !budgetValid}>
+              {busy ? t("common.loading") : t("proposals.budgetApply")}
+            </button>
+            <p className="price__note">{t("proposals.budgetHint")}</p>
+          </form>
+
+          {error === null ? null : (
+            <p className="app__error" role="alert">
+              {error}
+            </p>
+          )}
+
+          {board.proposals.length === 0 ? (
+            <p className="step__waiting" data-testid="proposal-waiting">
+              {t("proposals.waiting")}
+            </p>
+          ) : (
+            <ul className="proposals" aria-label={t("proposals.listLabel")}>
+              {board.proposals.map((proposal) => (
+                <li key={proposal.proposalId} className="proposal">
+                  <p className="proposal__price">
+                    {formatMoney(proposal.priceMinor, board.reference.currency, locale)}
+                  </p>
+                  <p className="proposal__meta">
+                    {t("proposals.eta", {
+                      minutes: String(Math.max(1, Math.ceil(proposal.etaSeconds / 60))),
+                    })}
+                    {" · "}
+                    {proposal.provider.rating === null
+                      ? t("proposals.newProvider")
+                      : t("proposals.rating", { rating: proposal.provider.rating.toFixed(1) })}
+                  </p>
+                  <p className="proposal__meta">
+                    {t(`providerClass.${proposal.provider.providerClass}`)} ·{" "}
+                    {proposal.provider.name}
+                  </p>
+                  <button
+                    type="button"
+                    data-testid={`proposal-choose-${proposal.proposalId}`}
+                    onClick={() => void onSelect(proposal)}
+                    disabled={busy}
+                  >
+                    {t("proposals.choose")}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <button type="button" className="step__cancel" onClick={onCancel} disabled={busy}>
+            {t("proposals.manage")}
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
 interface TrackingStepProps {
   readonly request: RequestRecord | null;
   readonly tracking: ReturnType<typeof useTracking>;
   readonly t: Translator;
-  readonly onCancel: () => Promise<void>;
+  readonly onCancel: () => Promise<void> | void;
   readonly onRate: (stars: number) => Promise<void>;
   readonly rating: number;
   readonly onDone: () => void;
