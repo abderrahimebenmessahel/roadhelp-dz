@@ -445,6 +445,11 @@ test.describe("the request flow", () => {
     const session = await login(page.request);
     await signIn(page, session);
     await page.goto("/");
+    // Boot exchanges the refresh token and ROTATES it. A reload that interrupts that exchange can
+    // leave the tab holding a token the server has already consumed, and then every retry below is
+    // unauthenticated (401) while the screen still looks signed out. Wait for the badge the exchange
+    // renders before touching the queue.
+    await expect(page.locator(".session__phone")).toBeVisible();
 
     // The queue is local, so this test drives the queue's own storage — which is what the driver's
     // retry goes through — rather than trying to break the network under it.
@@ -476,6 +481,8 @@ test.describe("the request flow", () => {
     await page.reload();
 
     await expect(page.getByText("1 طلب محتاج يتبعت")).toBeVisible();
+    // The reload boots a SECOND exchange; the retry is only meaningful once it has a session.
+    await expect(page.locator(".session__phone")).toBeVisible();
     await page.unroute(/\/v1\/requests$/);
     // A driver taps again when the first retry does not go through, and the queue is built for
     // exactly that: the stored idempotency key makes the second tap a replay, not a second request.
