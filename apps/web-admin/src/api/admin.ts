@@ -293,3 +293,58 @@ export async function directoryDecision(
     }),
   );
 }
+
+// ── proposal bands and the market statistic (ADR-0017) ─────────────────────────────────────────
+
+export interface ProposalRange {
+  readonly serviceType: string;
+  readonly vehicleClass: string;
+  readonly minBp: number;
+  readonly maxBp: number;
+  readonly updatedAt: string;
+}
+
+export interface MarketStatRow {
+  readonly vehicleClass: string;
+  readonly distanceBand: string;
+  readonly region: string;
+  readonly series: "proposed" | "selected";
+  readonly proposalCount: number;
+  readonly providerCount: number;
+  readonly published: boolean;
+  readonly meanTotalMinor: number | null;
+  readonly medianTotalMinor: number | null;
+  readonly meanPerKmMinor: number | null;
+  readonly medianPerKmMinor: number | null;
+  readonly generatedAt: string;
+}
+
+export async function proposalRanges(): Promise<readonly ProposalRange[]> {
+  const body = await readJson<{ ranges: readonly ProposalRange[] }>(
+    await apiRequest("/admin/proposal-ranges"),
+  );
+  return body.ranges;
+}
+
+export async function updateProposalRange(
+  serviceType: string,
+  vehicleClass: string,
+  minBp: number,
+  maxBp: number,
+): Promise<ProposalRange> {
+  return readJson<ProposalRange>(
+    await apiRequest(
+      `/admin/proposal-ranges/${encodeURIComponent(serviceType)}/${encodeURIComponent(vehicleClass)}`,
+      { method: "PUT", body: JSON.stringify({ minBp, maxBp }) },
+    ),
+  );
+}
+
+export async function marketStats(): Promise<{
+  readonly available: boolean;
+  readonly generatedAt: string | null;
+  readonly windowDays: number;
+  readonly cells: readonly MarketStatRow[];
+}> {
+  return readJson(await apiRequest("/admin/market-stats"));
+}

@@ -31,13 +31,23 @@ import { Disputes } from "./screens/Disputes.js";
 import { Audit } from "./screens/Audit.js";
 import { Metrics } from "./screens/Metrics.js";
 import { Directory } from "./screens/Directory.js";
+import { Pricing } from "./screens/Pricing.js";
 
-type Tab = "queue" | "live" | "tariffs" | "disputes" | "audit" | "metrics" | "directory";
+type Tab =
+  | "queue"
+  | "live"
+  | "tariffs"
+  | "pricing"
+  | "disputes"
+  | "audit"
+  | "metrics"
+  | "directory";
 
 const TABS: readonly Tab[] = [
   "queue",
   "live",
   "tariffs",
+  "pricing",
   "disputes",
   "audit",
   "metrics",
@@ -157,6 +167,7 @@ export function App(): ReactElement {
                 {tab === "queue" ? <Queue t={t} isAdmin={isAdmin} /> : null}
                 {tab === "live" ? <Live t={t} /> : null}
                 {tab === "tariffs" ? <Tariffs t={t} locale={locale} isAdmin={isAdmin} /> : null}
+                {tab === "pricing" ? <Pricing t={t} locale={locale} isAdmin={isAdmin} /> : null}
                 {tab === "disputes" ? <Disputes t={t} /> : null}
                 {tab === "audit" ? <Audit t={t} /> : null}
                 {tab === "metrics" ? <Metrics t={t} /> : null}

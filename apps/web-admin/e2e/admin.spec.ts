@@ -228,6 +228,7 @@ test("every signed-in screen passes axe", async ({ page }) => {
     "Vérifications",
     "Carte en direct",
     "Tarifs",
+    "Prix des courses",
     "Litiges",
     "Journal d'audit",
     "Indicateurs",

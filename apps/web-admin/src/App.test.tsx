@@ -14,7 +14,13 @@
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { PROVIDER_CLASSES, PROVIDER_STATUSES, REQUEST_STATUSES } from "@roadhelp/shared";
+import {
+  PROVIDER_CLASSES,
+  PROVIDER_STATUSES,
+  REQUEST_STATUSES,
+  SERVICE_TYPES,
+  VEHICLE_CLASSES,
+} from "@roadhelp/shared";
 
 import { App } from "./App.js";
 import { DEFAULT_LOCALE, MESSAGES, useMessages } from "./i18n/messages.js";
@@ -38,6 +44,8 @@ describe("the admin catalog", () => {
       ...REQUEST_STATUSES.map((status) => `status.${status}`),
       ...PROVIDER_STATUSES.map((status) => `status.${status}`),
       ...PROVIDER_CLASSES.map((providerClass) => `providerClass.${providerClass}`),
+      ...VEHICLE_CLASSES.map((vehicleClass) => `vehicleClass.${vehicleClass}`),
+      ...SERVICE_TYPES.map((serviceType) => `serviceType.${serviceType}`),
       ...[
         "MISSING",
         "NOT_SUBMITTED",
