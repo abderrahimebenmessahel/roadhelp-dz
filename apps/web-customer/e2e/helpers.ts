@@ -96,7 +96,53 @@ export async function loginWithPhone(
  */
 export async function login(request: APIRequestContext): Promise<AuthSession> {
   resetBudgets();
+  cancelStaleE2eRequests();
   return loginWithPhone(request, freshPhone());
+}
+
+/**
+ * Cancel requests an earlier test (or an earlier run) left open.
+ *
+ * Every test signs in with a fresh `+2135554` number, so its requests are recognisable without
+ * touching a real account. Left open they keep the dispatch worker running offers and expiries
+ * forever — one gate run adds dozens — which slows the whole stack and eventually makes unrelated
+ * tests time out. Direct SQL is deliberate: there is no admin route for "cancel test litter", and
+ * the state machine still enforces every transition (each open status may go to CANCELLED). The
+ * matching offers are cancelled first, so no provider stays held by a request that is gone.
+ */
+export function cancelStaleE2eRequests(): void {
+  const query = (sql: string): string =>
+    execFileSync(
+      "docker",
+      [
+        "exec",
+        "roadhelp-postgres",
+        "psql",
+        "-U",
+        "roadhelp",
+        "-d",
+        "roadhelp",
+        "-t",
+        "-A",
+        "-c",
+        sql,
+      ],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    ).trim();
+
+  query(
+    "WITH stale AS (" +
+      " SELECT r.id FROM service_requests r JOIN users u ON u.id = r.customer_id" +
+      " WHERE u.phone_e164 LIKE '+2135554%'" +
+      " AND r.status NOT IN ('DONE','CANCELLED','RESOLVED','DISPUTED'))" +
+      " UPDATE offers SET status = 'CANCELLED'" +
+      " WHERE status IN ('OFFERED','ACCEPTED') AND request_id IN (SELECT id FROM stale);",
+  );
+  query(
+    "UPDATE service_requests r SET status = 'CANCELLED'" +
+      " WHERE r.customer_id IN (SELECT id FROM users WHERE phone_e164 LIKE '+2135554%')" +
+      " AND r.status NOT IN ('DONE','CANCELLED','RESOLVED','DISPUTED');",
+  );
 }
 
 /**
