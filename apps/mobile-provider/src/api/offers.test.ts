@@ -17,7 +17,7 @@ import {
   offerPrice,
 } from "./offers";
 
-/** A complete offer, with the deadline the server wrote. */
+/** A complete offer, with the deadline the server wrote and the band ADR-0017 snapshots on it. */
 function offer(overrides: Partial<ProviderOffer> = {}): ProviderOffer {
   return {
     offerId: "offer-1",
@@ -30,6 +30,16 @@ function offer(overrides: Partial<ProviderOffer> = {}): ProviderOffer {
     problemType: "FLAT_TYRE",
     vehicleClass: "CITADINE",
     price: { totalMinor: 4500, currency: "DZD", distanceMeters: 1000, capApplied: false },
+    referencePriceMinor: 4500,
+    range: {
+      minMinor: 3600,
+      maxMinor: 6750,
+      minDzd: 36,
+      maxDzd: 67,
+      serviceType: "TYRE_CHANGE",
+    },
+    proposal: null,
+    marketAverage: null,
     pickup: { lat: 36.753, lng: 3.059 },
     destination: null,
     ...overrides,
@@ -70,18 +80,30 @@ describe("an open offer", () => {
     expect(nearly.expired).toBe(true);
   });
 
-  it("keeps only the offers whose deadline has not passed", () => {
-    // There is deliberately NO status case here: the offers route filters on
-    // `status = 'OFFERED'` in SQL, and `ProviderOffer.status` is typed as that one literal — so a
-    // provider can never hold a row this function would have to filter by status. A test of that
-    // branch would assert a state the API cannot produce.
+  it("keeps an expired proposal out of the waiting card, and an accepted row out of the list", () => {
     const now = NOON;
-    const live = offer({ offerId: "live" });
-    const gone = offer({ offerId: "gone", expiresAt: new Date(NOON - 60_000).toISOString() });
+    const waiting = offer({
+      offerId: "waiting",
+      status: "PROPOSED",
+      proposal: {
+        proposalId: "proposal-1",
+        priceMinor: 5000,
+        priceSource: "PROPOSAL",
+        expiresAt: new Date(NOON + 60_000).toISOString(),
+      },
+      expiresAt: new Date(NOON + 60_000).toISOString(),
+    });
+    const closed = offer({
+      offerId: "closed",
+      status: "PROPOSED",
+      expiresAt: new Date(NOON - 1_000).toISOString(),
+    });
+    // The app builds this one for the job screen; it must never be offered back as answerable.
+    const held = offer({ offerId: "held", status: "ACCEPTED" });
 
-    const answerable_ = answerable([live, gone], now);
+    const answerable_ = answerable([waiting, closed, held], now);
 
-    expect(answerable_.map((entry) => entry.offer.offerId)).toEqual(["live"]);
+    expect(answerable_.map((entry) => entry.offer.offerId)).toEqual(["waiting"]);
   });
 
   it("answers the first of the server's own ordering, and never re-sorts", () => {

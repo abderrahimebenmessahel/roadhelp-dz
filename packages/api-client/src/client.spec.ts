@@ -486,18 +486,58 @@ describe("the Phase 3 request surface (docs/API-DESIGN.md §3)", () => {
     ]);
   });
 
-  it("answers a lost race with the RFC 7807 error, never with which provider won", async () => {
-    const problem = {
-      type: "about:blank",
-      title: "Conflict",
-      status: 409,
-      code: "offer_already_taken",
-      detail: "This offer is no longer available: it was accepted, declined or expired.",
-      requestId: "req-1",
-    };
-    const client = authenticatedClientWith(() => jsonResponse(problem, { status: 409 }));
+  it("submits the reference price and a whole-dinar proposal to the ADR-0017 routes", async () => {
+    const calls: { url: string; method: string; body: string | null; key: string | null }[] = [];
+    const client = authenticatedClientWith((url, init) => {
+      calls.push({
+        url,
+        method: init?.method ?? "GET",
+        body: typeof init?.body === "string" ? init.body : null,
+        key: new Headers(init?.headers).get("idempotency-key"),
+      });
+      return jsonResponse({
+        offerId: "offer-1",
+        requestId: "req-1",
+        proposal: {
+          proposalId: "proposal-1",
+          priceMinor: 250000,
+          priceSource: "PROPOSAL",
+          expiresAt: "2026-01-01T00:01:00.000Z",
+        },
+        waiting: true,
+        selected: false,
+        result: null,
+      });
+    });
 
-    await expect(client.acceptOffer("offer-1")).rejects.toThrow(ApiError);
+    const answer = await client.providerAcceptReference("offer-1");
+    await client.providerProposePrice("offer-1", 2500, "key-1");
+
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
+      `POST ${BASE}/offers/offer-1/accept-reference`,
+      `POST ${BASE}/offers/offer-1/propose`,
+    ]);
+    // The price travels as an integer number of dinars, never as a string or a float.
+    expect(calls[1]?.body).toBe('{"priceDzd":2500}');
+    expect(calls[1]?.key).toBe("key-1");
+    expect(answer.waiting).toBe(true);
+  });
+
+  it("withdraws a proposal and reads the provider's own proposal list", async () => {
+    const urls: string[] = [];
+    const client = authenticatedClientWith((url) => {
+      urls.push(url);
+      return url.endsWith("/withdraw")
+        ? jsonResponse({ offerId: "offer-1", status: "WITHDRAWN" })
+        : jsonResponse({ proposals: [] });
+    });
+
+    const withdrawn = await client.providerWithdrawProposal("offer-1");
+    const listed = await client.listProviderProposals();
+
+    expect(withdrawn.status).toBe("WITHDRAWN");
+    expect(listed.proposals).toEqual([]);
+    expect(urls).toEqual([`${BASE}/offers/offer-1/withdraw`, `${BASE}/providers/me/proposals`]);
   });
 
   it("reads the emergency numbers without a token, because a stranded driver may have none", async () => {

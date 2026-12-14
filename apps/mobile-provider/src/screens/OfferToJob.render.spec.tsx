@@ -1,15 +1,21 @@
 /**
- * The flow the owner's phone broke: offer -> accept -> job screen -> every state -> completion.
+ * The flow ADR-0017 changed: offer -> answer (waiting) -> customer selection -> job screen -> every
+ * state -> completion.
  *
- * WHY A FLOW TEST AND NOT TWO SCREEN TESTS: the defect was in the SEAM. HomeScreen accepted, the app
- * set a job without a status, and ActiveJobScreen never mounted. Neither screen's own test could see
- * that. This test renders Home, accepts, takes the answer the app would navigate with, then renders
- * the job screen and walks the state machine's four steps to DONE.
+ * WHY A FLOW TEST AND NOT TWO SCREEN TESTS: the dangerous seam is the answer. It used to look like a
+ * job; now it must show "waiting for the customer" and navigate only when a SELECTED proposal comes
+ * back. Neither screen's own test can see a navigation that fires too early.
  */
 
 import * as mockReact from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
-import type { AcceptedOffer, ProviderOffer, RequestDetail } from "@roadhelp/api-client";
+import type {
+  AcceptedOffer,
+  OfferProposalAnswer,
+  ProviderOffer,
+  ProviderProposal,
+  RequestDetail,
+} from "@roadhelp/api-client";
 
 import { ActiveJobScreen } from "./ActiveJobScreen";
 import { HomeScreen } from "./HomeScreen";
@@ -81,15 +87,55 @@ const OFFER: ProviderOffer = {
   problemType: "ACCIDENT",
   vehicleClass: "POIDS_LOURD",
   price: { totalMinor: 218430, currency: "DZD", distanceMeters: 2181, capApplied: false },
+  referencePriceMinor: 218430,
+  range: {
+    minMinor: 174744,
+    maxMinor: 327645,
+    minDzd: 1748,
+    maxDzd: 3276,
+    serviceType: "TOW_TO_DESTINATION",
+  },
+  proposal: null,
+  marketAverage: null,
   pickup: { lat: 36.20435, lng: 5.42778 },
   destination: null,
+};
+
+/** The answer: submitted, waiting for the customer — NOT a job. */
+const ANSWER: OfferProposalAnswer = {
+  offerId: "offer-1",
+  requestId: "req-1",
+  proposal: {
+    proposalId: "proposal-1",
+    priceMinor: 250_000,
+    priceSource: "PROPOSAL",
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  },
+  waiting: true,
+  selected: false,
+  result: null,
+};
+
+/** The customer's selection: exact points and a held request. */
+const SELECTED: ProviderProposal = {
+  proposalId: "proposal-1",
+  offerId: "offer-1",
+  requestId: "req-1",
+  priceMinor: 250_000,
+  priceSource: "PROPOSAL",
+  status: "SELECTED",
+  createdAt: new Date().toISOString(),
+  expiresAt: ANSWER.proposal.expiresAt,
+  requestStatus: "ACCEPTED",
+  pickup: { lat: 36.20435, lng: 5.42778 },
+  destination: { lat: 36.19001, lng: 5.41002 },
 };
 
 const ACCEPTED: AcceptedOffer = {
   requestId: "req-1",
   status: "ACCEPTED",
-  pickup: OFFER.pickup,
-  destination: null,
+  pickup: SELECTED.pickup,
+  destination: SELECTED.destination,
 };
 
 const PROVIDER = { lat: 36.19, lng: 5.41 };
@@ -109,15 +155,24 @@ function detail(status: RequestDetail["status"]): RequestDetail {
   };
 }
 
-describe("offer -> accept -> job -> done", () => {
-  it("navigates with the accept answer and walks every state button to completion", async () => {
-    // ---- offer ----
+describe("offer -> propose -> customer selection -> job -> done", () => {
+  it("waits after the answer, navigates on the selection, and walks every state to completion", async () => {
+    // ---- offer: answer the reference price ----
     let acceptedByApp: { offer: ProviderOffer; accepted: AcceptedOffer } | null = null;
+    let proposalReads = 0;
     mockApiRequest.mockImplementation((call: (api: unknown) => unknown) =>
       Promise.resolve().then(() =>
         call({
           listProviderOffers: () => Promise.resolve({ offers: [OFFER] }),
-          acceptOffer: () => Promise.resolve(ACCEPTED),
+          // The first read is the mount poll (no selection yet). The read after the answer is the
+          // customer's choice, which is what opens the job screen.
+          listProviderProposals: () => {
+            proposalReads += 1;
+            return Promise.resolve({
+              proposals: proposalReads === 1 ? [] : [SELECTED],
+            });
+          },
+          providerAcceptReference: () => Promise.resolve(ANSWER),
         }),
       ),
     );
@@ -136,12 +191,24 @@ describe("offer -> accept -> job -> done", () => {
       />,
     );
 
-    fireEvent.press(await screen.findByTestId("offer-accept"));
+    fireEvent.press(await screen.findByTestId("offer-accept-reference"));
+    // The answer is not a job: the sheet becomes the waiting card first.
+    expect(await screen.findByTestId("offer-waiting")).toBeTruthy();
     await waitFor(() => expect(acceptedByApp).not.toBeNull());
-    expect(acceptedByApp).toMatchObject({ accepted: ACCEPTED, offer: { requestId: "req-1" } });
+    expect(acceptedByApp).toMatchObject({
+      accepted: ACCEPTED,
+      offer: {
+        requestId: "req-1",
+        status: "ACCEPTED",
+        // The agreed proposal price, not the reference snapshot.
+        price: { totalMinor: 250_000, currency: "DZD" },
+        pickup: SELECTED.pickup,
+        destination: SELECTED.destination,
+      },
+    });
     home.unmount();
 
-    // ---- job: the status is the accept answer's, then the server's re-reads ----
+    // ---- job: the status is the selection's, then the server's re-reads ----
     let current: RequestDetail["status"] = ACCEPTED.status;
     const updateProviderJobStatus = jest.fn(
       (_id: string, body: { readonly status: RequestDetail["status"] }) => {
@@ -165,8 +232,8 @@ describe("offer -> accept -> job -> done", () => {
         locale="ar"
         providerClass="TOW_TRUCK"
         requestId="req-1"
-        pickup={OFFER.pickup}
-        destination={null}
+        pickup={SELECTED.pickup}
+        destination={SELECTED.destination}
         provider={PROVIDER}
         onStatusChange={() => undefined}
         onFinished={onFinished}
@@ -210,7 +277,7 @@ describe("offer -> accept -> job -> done", () => {
         within(screen.getByTestId("job-status")).getByText(t("job.status.LOADING")),
       ).toBeTruthy(),
     );
-    expect(screen.getByText(t("job.next.DONE"))).toBeTruthy();
+    expect(within(screen.getByTestId("job-advance")).getByText(t("job.next.DONE"))).toBeTruthy();
 
     // LOADING -> DONE, and the job leaves the screen
     fireEvent.press(screen.getByTestId("job-advance"));

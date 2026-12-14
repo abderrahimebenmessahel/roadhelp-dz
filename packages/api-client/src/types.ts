@@ -494,11 +494,10 @@ export interface DeclinedOffer {
 }
 
 /**
- * `POST /v1/offers/{id}/accept` response.
+ * The agreed job, as the provider app carries it to the job screen.
  *
- * `pickup` is null only when the journey cannot be started because the request row vanished
- * between the acceptance and the read — the caller is told `ACCEPTED` with nothing to drive to,
- * which is the honest state rather than a silently dropped race.
+ * ADR-0017 replaced "accept and drive" with "propose, then wait for the customer"; this shape is
+ * still what the job screen reads (request, exact points, held status), so it stays.
  */
 export interface AcceptedOffer {
   readonly requestId: string;
@@ -508,22 +507,122 @@ export interface AcceptedOffer {
   readonly destination: GeoPoint | null;
 }
 
-/** One open offer for a provider. The fixed price travels with it (ADR-0010). */
+/** How a provider answered an offer: the reference price, or an explicit proposal (ADR-0017). */
+export type ProposalPriceSource = "REFERENCE" | "PROPOSAL";
+
+/**
+ * The whole-dinar band an offer was made under, snapshotted on the offer (ADR-0017).
+ *
+ * When no whole dinar exists inside the band, `maxDzd < minDzd` and only the reference is possible.
+ */
+export interface ProviderProposalRange {
+  /** The band in minor units, as the server clamped it to the tariff's floor and hard cap. */
+  readonly minMinor: number;
+  readonly maxMinor: number;
+  /** The whole-dinar limits the input must fall inside. */
+  readonly minDzd: number;
+  readonly maxDzd: number;
+  readonly serviceType: ServiceType;
+}
+
+/** The provider's own proposal on one offer. */
+export interface ProviderProposalSummary {
+  readonly proposalId: string;
+  readonly priceMinor: number;
+  readonly priceSource: ProposalPriceSource;
+  readonly expiresAt: string;
+}
+
+/**
+ * The aggregated market guidance for a request's class and distance band (ADR-0017).
+ *
+ * An AGGREGATE of drivers' proposals, never another provider's individual price: below the sample
+ * floor the server answers `null` rather than a number the data cannot support.
+ */
+export interface ProviderMarketAverage {
+  readonly published: boolean;
+  readonly meanTotalMinor: number | null;
+  readonly medianTotalMinor: number | null;
+  readonly meanPerKmMinor: number | null;
+  readonly medianPerKmMinor: number | null;
+}
+
+/**
+ * The status of an offer a provider holds.
+ *
+ * `OFFERED` needs an answer; `PROPOSED` means the answer was submitted and the customer is choosing;
+ * `ACCEPTED` is what the app builds from a SELECTED proposal when it opens the job screen.
+ */
+export type ProviderOfferStatus = "OFFERED" | "PROPOSED" | "ACCEPTED";
+
+/** One open offer for a provider. The reference price travels with it (ADR-0010). */
 export interface ProviderOffer {
   readonly offerId: string;
   readonly requestId: string;
   readonly rank: number;
+  /** The deadline that applies now: the offer's, or the active proposal's after answering. */
   readonly expiresAt: string;
   readonly distanceMeters: number | null;
   readonly etaSeconds: number | null;
-  readonly status: "OFFERED";
+  readonly status: ProviderOfferStatus;
   readonly problemType: ProblemType;
   readonly vehicleClass: VehicleClass;
+  /** The customer's frozen reference price. Read, never sent back as a proposal (ADR-0017). */
   readonly price: PriceSnapshot;
-  /** COARSENED (~110 m) before acceptance; the exact point arrives with the accepted job. */
+  /** The same reference in minor units, so the proposal band can be checked without re-deriving it. */
+  readonly referencePriceMinor: number;
+  readonly range: ProviderProposalRange;
+  /** Null until this provider answered; then the active proposal, including its own deadline. */
+  readonly proposal: ProviderProposalSummary | null;
+  /** Null when the market statistic is below its sample floor or not published yet. */
+  readonly marketAverage: ProviderMarketAverage | null;
+  /** COARSENED (~110 m) before selection; the exact point arrives with the selected proposal. */
   readonly pickup: GeoPoint;
-  /** COARSENED before acceptance, null when the service has no destination. */
+  /** COARSENED before selection, null when the service has no destination. */
   readonly destination: GeoPoint | null;
+}
+
+/** `POST /v1/offers/{id}/accept-reference` and `/propose` response (ADR-0017). */
+export interface OfferProposalAnswer {
+  readonly offerId: string;
+  readonly requestId: string;
+  readonly proposal: ProviderProposalSummary;
+  /** True when nobody has been selected yet: the app shows "waiting for the customer". */
+  readonly waiting: boolean;
+  /** True only when THIS proposal won immediately (a customer budget was already in place). */
+  readonly selected: boolean;
+  readonly result: "SELECTED" | "LOST" | null;
+}
+
+/** `POST /v1/offers/{id}/withdraw` response. */
+export interface WithdrawnProposal {
+  readonly offerId: string;
+  readonly status: "WITHDRAWN";
+}
+
+/** The lifecycle of one proposal, as the provider's own list reports it. */
+export type ProviderProposalStatus = "ACTIVE" | "SELECTED" | "WITHDRAWN" | "EXPIRED" | "CANCELLED";
+
+/** One recent proposal of this provider (`GET /v1/providers/me/proposals`). */
+export interface ProviderProposal {
+  readonly proposalId: string;
+  readonly offerId: string;
+  readonly requestId: string;
+  readonly priceMinor: number;
+  readonly priceSource: ProposalPriceSource;
+  readonly status: ProviderProposalStatus;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  /** The request's own status, so a restored job knows whether it is still held. */
+  readonly requestStatus: RequestStatus;
+  /** EXACT only for a SELECTED proposal; coarsened while the customer is still choosing. */
+  readonly pickup: GeoPoint;
+  readonly destination: GeoPoint | null;
+}
+
+/** `GET /v1/providers/me/proposals` response: newest first, at most ten. */
+export interface ProviderProposals {
+  readonly proposals: readonly ProviderProposal[];
 }
 
 /** One manoeuvre from OSRM, as the navigation banner reads it. */

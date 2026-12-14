@@ -38,15 +38,18 @@ export function openOffer(offer: ProviderOffer, now: number): OpenOffer {
 }
 
 /**
- * The offers that still matter: not expired.
+ * The offers that still matter: answerable or waiting, and not expired.
  *
- * No status filter: the route only ever returns `OFFERED` rows (`GET /providers/me/offers` filters
- * on it in SQL), and `ProviderOffer.status` is typed as that one literal. A filter here would be a
- * second, weaker copy of a guarantee the API already makes — and a test of it would assert a branch
- * that cannot exist.
+ * Both statuses are shown because both need the provider's attention: `OFFERED` asks for an answer,
+ * `PROPOSED` is the "waiting for the customer" card that must stay until the customer chooses. An
+ * `ACCEPTED` entry never comes back from the route, but the app builds one for the job screen, so the
+ * filter is explicit rather than "everything the route returned".
  */
 export function answerable(offers: readonly ProviderOffer[], now: number): readonly OpenOffer[] {
-  return offers.map((offer) => openOffer(offer, now)).filter((entry) => !entry.expired);
+  return offers
+    .filter((offer) => offer.status === "OFFERED" || offer.status === "PROPOSED")
+    .map((offer) => openOffer(offer, now))
+    .filter((entry) => !entry.expired);
 }
 
 /** A countdown as the screen shows it: `1:45`, and `0:00` never a negative number. */

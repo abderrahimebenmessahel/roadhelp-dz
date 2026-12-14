@@ -1,30 +1,37 @@
 /**
- * The incoming offer, as a bottom sheet.
+ * The incoming offer, as a bottom sheet — and, after it is answered, the waiting card.
  *
  * WHY A SHEET AND NOT A CARD IN A LIST: an offer has a twenty-second window and it interrupts whatever
  * the provider is looking at. The sheet covers the map's lower half, keeps the route visible above it,
- * and puts the two answers at thumb height. Accept is green and full width; Decline is an outline, not
- * a red button — refusing a job is normal, not dangerous.
+ * and puts the answers at thumb height.
+ *
+ * THE PRICING RULE (ADR-0017): the customer's reference price is the platform's; a provider may take
+ * it, or ask for a whole-dinar price inside the band snapshotted on the offer. The input starts at the
+ * reference, the client checks the band before sending, and the server checks it again. A price the
+ * band refuses is refused here first, with the range on screen.
+ *
+ * AFTER AN ANSWER THE SHEET DOES NOT NAVIGATE. It becomes "waiting for the customer": the proposal's
+ * price, its own deadline, and one withdraw button. Only a SELECTED proposal becomes a job.
  *
  * TWO LEGS, TWO COLOURS — the same colours the map draws: green to the customer, ink to the
  * destination. Each leg shows its own distance and ETA, so "3 km" can never again be mistaken for the
  * trip when it was the approach (the price audit's finding, docs/PRICE-AUDIT.md).
- *
- * THE PRICE IS THE SERVER'S FROZEN QUOTE, with its own breakdown when the snapshot carries one. The
- * sheet does not multiply anything.
- *
- * The countdown is the server's `expiresAt` (api/offers.ts), so a sheet opened late shows the truth.
- * When it reaches zero the sheet closes itself and the list says another provider took it.
  */
 
-import type { ReactElement } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { useEffect, useState, type ReactElement } from "react";
+import { StyleSheet, Text, TextInput, View } from "react-native";
 import type { Locale } from "@roadhelp/shared";
 import type { OfferRoute, PriceSnapshot, ProviderOffer } from "@roadhelp/api-client";
 import { countdownLabel, type OpenOffer } from "../api/offers";
 import { failureMessageKey, type FailureKind } from "../api/failure";
 import { formatDistance, formatEta, formatMoney } from "../api/format";
 import { isPoint } from "../api/geo";
+import {
+  checkProposalPrice,
+  initialProposalDzd,
+  priceProblemMessageKey,
+  waitingPriceMinor,
+} from "../api/proposals";
 import { CountdownRing } from "../components/CountdownRing";
 import type { Translator } from "../i18n/messages";
 import { align } from "../components/Screen";
@@ -40,11 +47,16 @@ export interface OfferSheetProps {
   readonly route: OfferRoute | null;
   /** The preview failed: say so, and keep both answers available. */
   readonly routeFailed: boolean;
-  readonly onAccept: (offer: ProviderOffer) => void;
+  readonly onAcceptReference: (offer: ProviderOffer) => void;
+  readonly onPropose: (offer: ProviderOffer, priceDzd: number) => void;
+  readonly onWithdraw: (offer: ProviderOffer) => void;
   readonly onDecline: (offer: ProviderOffer) => void;
   /** The window the ring starts full at. The API's own offers expire in 20 s. */
   readonly windowMs?: number;
 }
+
+/** Which action is in flight, so each button says "working" rather than all of them. */
+type PendingAction = "reference" | "proposal" | "withdraw";
 
 export function OfferSheet({
   offer,
@@ -54,7 +66,9 @@ export function OfferSheet({
   failure,
   route,
   routeFailed,
-  onAccept,
+  onAcceptReference,
+  onPropose,
+  onWithdraw,
   onDecline,
   windowMs = 20_000,
 }: OfferSheetProps): ReactElement {
@@ -69,10 +83,28 @@ export function OfferSheet({
   const approachMeters = approach?.distanceMeters ?? item.distanceMeters;
   const approachEta = approach?.durationSeconds ?? item.etaSeconds;
   const tripMeters = price?.distanceMeters;
+  const currency = price?.currency ?? "DZD";
+
+  const [priceText, setPriceText] = useState(() => String(initialProposalDzd(item)));
+  const [pending, setPending] = useState<PendingAction | null>(null);
+  // The parent owns `busy`; when it comes back false the action that set `pending` has finished.
+  useEffect(() => {
+    if (!busy) setPending(null);
+  }, [busy]);
+
+  const waiting = item.status === "PROPOSED";
+  const check = checkProposalPrice(priceText, item.range);
+  const expired = offer.expired;
+  const disabled = busy || expired;
+
   const money = (minor: number | undefined): string =>
     price === undefined || minor === undefined || !Number.isFinite(minor)
       ? t("common.unknown")
-      : formatMoney(minor, price.currency, locale);
+      : formatMoney(minor, currency, locale);
+  const marketMoney = (minor: number | null): string =>
+    minor === null || !Number.isFinite(minor)
+      ? t("common.dash")
+      : formatMoney(minor, currency, locale);
   const knownDistance = (meters: number | null | undefined): string =>
     typeof meters === "number" && Number.isFinite(meters)
       ? formatDistance(meters, locale)
@@ -81,6 +113,7 @@ export function OfferSheet({
     typeof seconds === "number" && Number.isFinite(seconds)
       ? formatEta(seconds, locale)
       : t("common.unknown");
+  const rangeAvailable = item.range.maxDzd >= item.range.minDzd;
 
   return (
     <View style={styles.sheet} testID="offer-sheet" accessibilityViewIsModal>
@@ -88,7 +121,7 @@ export function OfferSheet({
       <View style={styles.head}>
         <View style={styles.headText}>
           <Text style={styles.title} accessibilityRole="header">
-            {t("offers.incoming")}
+            {waiting ? t("offers.waitingTitle") : t("offers.incoming")}
           </Text>
           <Text style={styles.problem} testID="offer-problem">
             {t(`problem.${item.problemType}`)} · {t(`vehicle.${item.vehicleClass}`)}
@@ -135,56 +168,138 @@ export function OfferSheet({
         </Text>
       ) : null}
 
-      <View style={styles.priceRow}>
-        <Text style={styles.priceLabel}>{t("offers.price")}</Text>
-        <Text style={styles.priceValue} testID="offer-price">
-          {money(price?.totalMinor)}
-        </Text>
-      </View>
+      {waiting ? (
+        <View style={styles.waiting} testID="offer-waiting">
+          <View style={styles.priceRow}>
+            <Text style={styles.priceLabel}>{t("offers.yourProposal")}</Text>
+            <Text style={styles.priceValue} testID="offer-proposed-price">
+              {money(waitingPriceMinor(item))}
+            </Text>
+          </View>
+          <Text style={styles.waitingBody}>{t("offers.waitingBody")}</Text>
+          <View style={styles.referenceRow}>
+            <Text style={styles.referenceLabel}>{t("offers.referencePrice")}</Text>
+            <Text style={styles.referenceValue} testID="offer-reference-price">
+              {money(item.referencePriceMinor)}
+            </Text>
+          </View>
+        </View>
+      ) : (
+        <>
+          <View style={styles.priceRow}>
+            <Text style={styles.priceLabel}>{t("offers.referencePrice")}</Text>
+            <Text style={styles.priceValue} testID="offer-reference-price">
+              {money(item.referencePriceMinor)}
+            </Text>
+          </View>
 
-      <View style={styles.breakdown} testID="offer-breakdown">
-        {breakdown === undefined || price === undefined ? (
-          <Text style={styles.breakdownNote}>{t("offers.breakdownUnavailable")}</Text>
-        ) : (
-          <>
-            <BreakdownRow label={t("offers.baseFare")} value={money(breakdown.baseFareMinor)} />
-            <BreakdownRow
-              label={t("offers.distanceFare", { km: String(breakdown.billableKm) })}
-              value={money(breakdown.distanceFareMinor)}
-            />
-            {breakdown.vehicleMultiplierBp === 10_000 ? null : (
-              <BreakdownRow
-                label={t("offers.vehicleMultiplier", {
-                  factor: String(breakdown.vehicleMultiplierBp / 10_000).replace(".", ","),
-                })}
-                value=""
-              />
+          <View style={styles.breakdown} testID="offer-breakdown">
+            {breakdown === undefined || price === undefined ? (
+              <Text style={styles.breakdownNote}>{t("offers.breakdownUnavailable")}</Text>
+            ) : (
+              <>
+                <BreakdownRow label={t("offers.baseFare")} value={money(breakdown.baseFareMinor)} />
+                <BreakdownRow
+                  label={t("offers.distanceFare", { km: String(breakdown.billableKm) })}
+                  value={money(breakdown.distanceFareMinor)}
+                />
+                {breakdown.vehicleMultiplierBp === 10_000 ? null : (
+                  <BreakdownRow
+                    label={t("offers.vehicleMultiplier", {
+                      factor: String(breakdown.vehicleMultiplierBp / 10_000).replace(".", ","),
+                    })}
+                    value=""
+                  />
+                )}
+                {breakdown.surcharges.map((surcharge) => (
+                  <BreakdownRow
+                    key={surcharge.code}
+                    label={
+                      surcharge.code === "NIGHT"
+                        ? t("offers.surchargeNight")
+                        : t("offers.surchargeRemote")
+                    }
+                    value={money(surcharge.amountMinor)}
+                  />
+                ))}
+                {breakdown.minFareApplied ? (
+                  <BreakdownRow label={t("offers.minFare")} value="" />
+                ) : null}
+                {item.price.capApplied ? <BreakdownRow label={t("offers.cap")} value="" /> : null}
+                <View style={styles.totalRow}>
+                  <Text style={styles.totalLabel}>{t("offers.total")}</Text>
+                  <Text style={styles.totalValue}>{money(price.totalMinor)}</Text>
+                </View>
+              </>
             )}
-            {breakdown.surcharges.map((surcharge) => (
-              <BreakdownRow
-                key={surcharge.code}
-                label={
-                  surcharge.code === "NIGHT"
-                    ? t("offers.surchargeNight")
-                    : t("offers.surchargeRemote")
-                }
-                value={money(surcharge.amountMinor)}
-              />
-            ))}
-            {breakdown.minFareApplied ? (
-              <BreakdownRow label={t("offers.minFare")} value="" />
-            ) : null}
-            {item.price.capApplied ? <BreakdownRow label={t("offers.cap")} value="" /> : null}
-            <View style={styles.totalRow}>
-              <Text style={styles.totalLabel}>{t("offers.total")}</Text>
-              <Text style={styles.totalValue}>{money(price.totalMinor)}</Text>
-            </View>
-          </>
-        )}
-      </View>
+          </View>
+
+          <View style={styles.market} testID="offer-market">
+            <Text style={styles.marketLabel}>{t("offers.marketAverage")}</Text>
+            {item.marketAverage === null ? (
+              <Text style={styles.marketValue} testID="offer-market-value">
+                {t("common.dash")}
+              </Text>
+            ) : (
+              <View style={styles.marketRows}>
+                <View style={styles.marketRow}>
+                  <Text style={styles.marketKey}>{t("offers.marketMean")}</Text>
+                  <Text style={styles.marketValue} testID="offer-market-value">
+                    {marketMoney(item.marketAverage.meanTotalMinor)}
+                  </Text>
+                </View>
+                <View style={styles.marketRow}>
+                  <Text style={styles.marketKey}>{t("offers.marketMedian")}</Text>
+                  <Text style={styles.marketValue}>
+                    {marketMoney(item.marketAverage.medianTotalMinor)}
+                  </Text>
+                </View>
+              </View>
+            )}
+          </View>
+
+          {rangeAvailable ? (
+            <Text style={styles.range} testID="offer-range">
+              {t("offers.allowedRange", {
+                min: formatMoney(item.range.minDzd * 100, currency, locale),
+                max: formatMoney(item.range.maxDzd * 100, currency, locale),
+              })}
+            </Text>
+          ) : (
+            <Text style={styles.range} testID="offer-range">
+              {t("offers.proposalUnavailable")}
+            </Text>
+          )}
+
+          <View style={styles.inputRow}>
+            <Text style={styles.inputLabel}>{t("offers.priceInputLabel")}</Text>
+            <TextInput
+              testID="offer-price-input"
+              accessibilityLabel={t("offers.priceInputLabel")}
+              value={priceText}
+              onChangeText={setPriceText}
+              editable={!disabled}
+              keyboardType="number-pad"
+              inputMode="numeric"
+              style={[styles.input, disabled ? styles.inputDisabled : undefined]}
+            />
+          </View>
+
+          {check.ok ? null : (
+            <Text
+              style={styles.validation}
+              testID="offer-price-error"
+              accessibilityLiveRegion="polite"
+            >
+              {t(priceProblemMessageKey(check.problem))}
+            </Text>
+          )}
+        </>
+      )}
 
       <Text style={styles.countdownText} accessibilityLiveRegion="polite">
-        {t("offers.expiresIn")} {countdownLabel(offer.remainingMs)}
+        {waiting ? t("offers.proposalExpiresIn") : t("offers.expiresIn")}{" "}
+        {countdownLabel(offer.remainingMs)}
       </Text>
 
       {failure === null ? null : (
@@ -193,33 +308,71 @@ export function OfferSheet({
         </Text>
       )}
 
-      <View style={styles.actions}>
-        <Text
-          accessibilityRole="button"
-          accessibilityLabel={t("offers.accept")}
-          accessibilityState={{ disabled: busy || offer.expired }}
-          testID="offer-accept"
-          onPress={() => {
-            if (!busy && !offer.expired) onAccept(item);
-          }}
-          style={[styles.accept, busy || offer.expired ? styles.disabled : undefined]}
-        >
-          {busy ? t("offers.accepting") : t("offers.accept")}
-        </Text>
-        <Text
-          accessibilityRole="button"
-          accessibilityLabel={t("offers.decline")}
-          accessibilityState={{ disabled: busy }}
-          testID="offer-decline"
-          onPress={() => {
-            if (!busy) onDecline(item);
-          }}
-          style={styles.decline}
-        >
-          {t("offers.decline")}
-        </Text>
-      </View>
-      <Text style={styles.fixed}>{t("offers.fixedPrice")}</Text>
+      {waiting ? (
+        <View style={styles.actions}>
+          <Text
+            accessibilityRole="button"
+            accessibilityLabel={t("offers.withdraw")}
+            accessibilityState={{ disabled }}
+            testID="offer-withdraw"
+            onPress={() => {
+              if (disabled) return;
+              setPending("withdraw");
+              onWithdraw(item);
+            }}
+            style={[styles.withdraw, disabled ? styles.disabled : undefined]}
+          >
+            {pending === "withdraw" && busy ? t("offers.withdrawing") : t("offers.withdraw")}
+          </Text>
+        </View>
+      ) : (
+        <View style={styles.actions}>
+          <Text
+            accessibilityRole="button"
+            accessibilityLabel={t("offers.acceptReference")}
+            accessibilityState={{ disabled }}
+            testID="offer-accept-reference"
+            onPress={() => {
+              if (disabled) return;
+              setPending("reference");
+              onAcceptReference(item);
+            }}
+            style={[styles.accept, disabled ? styles.disabled : undefined]}
+          >
+            {pending === "reference" && busy ? t("offers.accepting") : t("offers.acceptReference")}
+          </Text>
+          <Text
+            accessibilityRole="button"
+            accessibilityLabel={t("offers.submitProposal")}
+            accessibilityState={{ disabled: disabled || !check.ok }}
+            testID="offer-propose"
+            onPress={() => {
+              if (disabled || !check.ok) return;
+              setPending("proposal");
+              onPropose(item, check.priceDzd);
+            }}
+            style={[styles.propose, disabled || !check.ok ? styles.disabled : undefined]}
+          >
+            {pending === "proposal" && busy ? t("offers.submitting") : t("offers.submitProposal")}
+          </Text>
+          <Text
+            accessibilityRole="button"
+            accessibilityLabel={t("offers.decline")}
+            accessibilityState={{ disabled }}
+            testID="offer-decline"
+            onPress={() => {
+              if (disabled) return;
+              onDecline(item);
+            }}
+            style={styles.decline}
+          >
+            {t("offers.decline")}
+          </Text>
+        </View>
+      )}
+      <Text style={styles.fixed}>
+        {waiting ? t("offers.waitingRule") : t("offers.pricingRule")}
+      </Text>
     </View>
   );
 }
@@ -313,6 +466,50 @@ const styles = StyleSheet.create({
   },
   totalLabel: { fontSize: 13, fontWeight: "800", color: "#14201c", textAlign: align() },
   totalValue: { fontSize: 13, fontWeight: "800", color: "#075e4e" },
+  market: {
+    backgroundColor: "#eceae4",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 4,
+  },
+  marketLabel: { fontSize: 12, fontWeight: "800", color: "#3d4a45", textAlign: align() },
+  marketRows: { flexDirection: "row", gap: 14 },
+  marketRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+  marketKey: { fontSize: 11, color: "#5b6863" },
+  marketValue: { fontSize: 12, fontWeight: "700", color: "#14201c" },
+  range: { fontSize: 12, color: "#3d4a45", textAlign: align() },
+  inputRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  inputLabel: { flexShrink: 1, fontSize: 13, color: "#3d4a45", textAlign: align() },
+  input: {
+    minWidth: 120,
+    flexGrow: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#c9c4b8",
+    backgroundColor: "#ffffff",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 18,
+    fontWeight: "800",
+    color: "#14201c",
+    textAlign: "center",
+  },
+  inputDisabled: { backgroundColor: "#eceae4", color: "#5c584f" },
+  validation: { fontSize: 12, color: "#b3261e", textAlign: align() },
+  waiting: {
+    backgroundColor: "#ffffff",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#b9ded4",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 6,
+  },
+  waitingBody: { fontSize: 12, lineHeight: 18, color: "#3d4a45", textAlign: align() },
+  referenceRow: { flexDirection: "row", justifyContent: "space-between", gap: 10 },
+  referenceLabel: { fontSize: 12, color: "#5b6863", textAlign: align() },
+  referenceValue: { fontSize: 12, fontWeight: "700", color: "#14201c" },
   countdownText: { fontSize: 12, color: "#5b6863", textAlign: "center" },
   failure: { fontSize: 14, color: "#b3261e", textAlign: "center" },
   actions: { gap: 10 },
@@ -328,6 +525,18 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     paddingVertical: 18,
   },
+  propose: {
+    minHeight: 52,
+    borderRadius: 16,
+    backgroundColor: "#14201c",
+    color: "#ffffff",
+    fontSize: 16,
+    fontWeight: "800",
+    textAlign: "center",
+    textAlignVertical: "center",
+    overflow: "hidden",
+    paddingVertical: 15,
+  },
   decline: {
     minHeight: 48,
     borderRadius: 14,
@@ -341,6 +550,20 @@ const styles = StyleSheet.create({
     textAlignVertical: "center",
     overflow: "hidden",
     paddingVertical: 13,
+  },
+  withdraw: {
+    minHeight: 52,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#f2b8b4",
+    backgroundColor: "#fdeceb",
+    color: "#7a1d18",
+    fontSize: 16,
+    fontWeight: "800",
+    textAlign: "center",
+    textAlignVertical: "center",
+    overflow: "hidden",
+    paddingVertical: 15,
   },
   disabled: { backgroundColor: "#d8d2c7", color: "#5c584f" },
   fixed: { fontSize: 12, color: "#5b6863", textAlign: "center" },

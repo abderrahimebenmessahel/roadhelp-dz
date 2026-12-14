@@ -35,15 +35,25 @@ import type { Locale } from "@roadhelp/shared";
 import type {
   AcceptedOffer,
   GeoPoint,
+  OfferProposalAnswer,
   OfferRoute,
   ProviderDashboard,
   ProviderNotification,
   ProviderOffer,
+  ProviderProposal,
+  ProviderProposalStatus,
 } from "@roadhelp/api-client";
 import { apiRequest } from "../api/session";
-import { acceptOfferIdempotently } from "../api/acceptance";
 import { failureLog, type FailureKind } from "../api/failure";
 import { firstAnswerable } from "../api/offers";
+import { isHeld } from "../api/job";
+import {
+  isProposalResult,
+  offerWithAnswer,
+  proposalResultKey,
+  selectedProposalOffer,
+  type ProposalResultKind,
+} from "../api/proposals";
 import { alertNewOffer, loadOfferSound } from "../api/feedback";
 import { formatMoney, formatPercent } from "../api/format";
 import { isPoint } from "../api/geo";
@@ -81,11 +91,14 @@ export function HomeScreen({
   provider,
 }: HomeScreenProps): ReactElement {
   const [offers, setOffers] = useState<readonly ProviderOffer[]>([]);
+  const [proposals, setProposals] = useState<readonly ProviderProposal[]>([]);
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [lost, setLost] = useState(false);
-  /** The last failure, named. A failed accept never silently closes the sheet. */
+  /** The last failure, named. A failed answer never silently closes the sheet. */
   const [failure, setFailure] = useState<FailureKind | null>(null);
+  /** Why a proposal stopped waiting: the customer chose another driver, or it expired. */
+  const [proposalResult, setProposalResult] = useState<ProposalResultKind | null>(null);
   const [dashboard, setDashboard] = useState<ProviderDashboard | null>(null);
   const [route, setRoute] = useState<OfferRoute | null>(null);
   const [routeFailed, setRouteFailed] = useState(false);
@@ -95,6 +108,21 @@ export function HomeScreen({
   const net = useNetInfo();
   const permissions = usePermissions();
   const lastAlerted = useRef<string | null>(null);
+  /**
+   * The last status seen per proposal, so a result is announced on the TRANSITION to it.
+   *
+   * The list carries the last ten proposals; reporting every CANCELLED row on mount would tell a
+   * provider "the customer chose another driver" about a job that ended last week.
+   */
+  const seenProposals = useRef(new Map<string, ProviderProposalStatus>());
+  /** A SELECTED proposal is handed to the app once, even though polls repeat the same row. */
+  const handledSelection = useRef(new Set<string>());
+  /**
+   * The offer behind each proposal id. The offers route stops returning a selected offer (its status
+   * becomes ACCEPTED), but the job object the app builds needs the problem and vehicle class, so the
+   * last copy the provider actually saw is kept.
+   */
+  const offerSnapshots = useRef(new Map<string, ProviderOffer>());
   const { height: windowHeight } = useWindowDimensions();
 
   const COLLAPSED = 298;
@@ -131,10 +159,41 @@ export function HomeScreen({
     };
   }, []);
 
-  /** Poll the offers while on duty. Offline keeps the last list: the server decides what is real. */
+  /**
+   * Remember a proposals read, and announce a result on the transition into it.
+   *
+   * `setProposals` is kept separate from the transition check because the check needs the PREVIOUS
+   * status, which only this ref holds. A result also removes its offer: the customer has chosen or
+   * the window closed, so the waiting card must go.
+   */
+  function recordProposals(next: readonly ProviderProposal[]): void {
+    setProposals(next);
+    for (const proposal of next) {
+      const before = seenProposals.current.get(proposal.proposalId);
+      seenProposals.current.set(proposal.proposalId, proposal.status);
+      if (before === "ACTIVE" && isProposalResult(proposal.status)) {
+        setOffers((previous) => previous.filter((entry) => entry.offerId !== proposal.offerId));
+        setProposalResult(proposal.status);
+      }
+    }
+  }
+
+  /** Read the proposals now, so an answer does not wait for the next ten-second poll. */
+  async function refreshProposals(): Promise<void> {
+    try {
+      const read = await apiRequest((api) => api.listProviderProposals());
+      recordProposals(read.proposals);
+    } catch {
+      // Keep the last list: the poll retries, and the waiting card is still true.
+    }
+  }
+
+  /** Poll offers and proposals while on duty. Offline keeps the last list: the server decides. */
   useEffect(() => {
     if (!online) {
       setOffers([]);
+      setProposals([]);
+      seenProposals.current.clear();
       return;
     }
     let cancelled = false;
@@ -143,10 +202,25 @@ export function HomeScreen({
         const read = await apiRequest((api) => api.listProviderOffers());
         if (!cancelled) {
           setOffers(read.offers);
+          for (const offer of read.offers) {
+            offerSnapshots.current.set(offer.offerId, offer);
+            // A PROPOSED offer is proof this proposal was ACTIVE when the poll started. Seeding the
+            // seen map here means the next read that reports CANCELLED/EXPIRED/WITHDRAWN is a
+            // TRANSITION even after a restart, so the provider is told why the card disappeared.
+            if (offer.proposal !== null && !seenProposals.current.has(offer.proposal.proposalId)) {
+              seenProposals.current.set(offer.proposal.proposalId, "ACTIVE");
+            }
+          }
           setLost(false);
         }
       } catch {
         // Keep the last list; a network blip must not hide a live offer.
+      }
+      try {
+        const read = await apiRequest((api) => api.listProviderProposals());
+        if (!cancelled) recordProposals(read.proposals);
+      } catch {
+        // The proposals list decides the waiting state; a blip keeps the last known one.
       }
     };
     void poll();
@@ -158,6 +232,33 @@ export function HomeScreen({
   }, [online]);
 
   const current = firstAnswerable(offers, now);
+
+  /**
+   * A SELECTED proposal is a job, and the app opens it through the same `onAccepted` path the accept
+   * answer used. The exact pickup comes from the proposal list; the problem/vehicle class from the
+   * offer the provider was shown. Handled once per proposal, because every poll repeats the row.
+   */
+  useEffect(() => {
+    const selected = proposals.find(
+      (proposal) => proposal.status === "SELECTED" && isHeld(proposal.requestStatus),
+    );
+    if (selected === undefined) return;
+    const key = `${selected.requestId}:${selected.proposalId}`;
+    if (handledSelection.current.has(key)) return;
+    const base =
+      offerSnapshots.current.get(selected.offerId) ??
+      offers.find((offer) => offer.offerId === selected.offerId);
+    // Without the offer there is no problem/vehicle class to build the job object with. The restart
+    // restore in App.tsx covers that case; here the next poll or the next answer will supply it.
+    if (base === undefined) return;
+    handledSelection.current.add(key);
+    onAccepted(selectedProposalOffer(selected, base), {
+      requestId: selected.requestId,
+      status: selected.requestStatus,
+      pickup: selected.pickup,
+      destination: selected.destination,
+    });
+  }, [proposals, offers, onAccepted]);
 
   // The route preview: both legs, coarsened by the server until the offer is accepted.
   useEffect(() => {
@@ -192,9 +293,11 @@ export function HomeScreen({
     };
   }, [current?.offer.offerId]);
 
-  // One alert per offer id: a re-render or a poll must not re-ring the same job.
+  // One alert per OFFERED offer id. A waiting proposal is not a new job, and a re-render or a poll
+  // must not re-ring the same offer.
   useEffect(() => {
-    const id = current?.offer.offerId ?? null;
+    const id =
+      current !== null && current.offer.status === "OFFERED" ? current.offer.offerId : null;
     if (id !== null && id !== lastAlerted.current) {
       lastAlerted.current = id;
       void alertNewOffer();
@@ -239,25 +342,84 @@ export function HomeScreen({
     [expanded, offset, EXPANDED, COLLAPSED],
   );
 
-  async function accept(offer: ProviderOffer): Promise<void> {
+  /**
+   * Submit one answer (the reference or a proposal) and move the sheet to "waiting".
+   *
+   * The answer is NOT a job: it is recorded as PROPOSED locally so the buttons disappear immediately,
+   * then the proposals read is refreshed so a customer who selected in the same moment opens the job
+   * screen through the SELECTED branch above. No navigation happens from this function.
+   */
+  async function answerOffer(
+    offer: ProviderOffer,
+    call: () => Promise<OfferProposalAnswer>,
+  ): Promise<void> {
     setBusy(true);
     setFailure(null);
-    const result = await acceptOfferIdempotently(offer, {
-      accept: (offerId, key) => apiRequest((api) => api.acceptOffer(offerId, key)),
-      readRequest: (requestId) => apiRequest((api) => api.readRequest(requestId)),
-    });
-    if (result.ok) {
-      setOffers((previous) => previous.filter((entry) => entry.offerId !== offer.offerId));
-      onAccepted(offer, result.accepted);
-    } else {
-      console.warn("[offer] accept failed", { kind: result.kind, code: result.code });
-      setFailure(result.kind);
-      if (result.kind === "expired") {
+    setProposalResult(null);
+    try {
+      const answer = await call();
+      // The answer's 200 is proof the proposal is ACTIVE now, even if the refreshed list below was
+      // already overtaken by the customer's choice: that must be reported as a result, not silence.
+      seenProposals.current.set(answer.proposal.proposalId, "ACTIVE");
+      setOffers((previous) =>
+        previous.map((entry) =>
+          entry.offerId === offer.offerId ? offerWithAnswer(entry, answer) : entry,
+        ),
+      );
+      await refreshProposals();
+    } catch (cause) {
+      const log = failureLog(cause);
+      console.warn("[offer] answer failed", { kind: log.kind, code: log.code });
+      setFailure(log.kind);
+      if (log.kind === "expired") {
         setOffers((previous) => previous.filter((entry) => entry.offerId !== offer.offerId));
         setLost(true);
       }
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
+  }
+
+  async function acceptReference(offer: ProviderOffer): Promise<void> {
+    await answerOffer(offer, () => apiRequest((api) => api.providerAcceptReference(offer.offerId)));
+  }
+
+  async function proposePrice(offer: ProviderOffer, priceDzd: number): Promise<void> {
+    await answerOffer(offer, () =>
+      apiRequest((api) => api.providerProposePrice(offer.offerId, priceDzd)),
+    );
+  }
+
+  /** Withdraw before the customer has chosen. The offer closes; the provider is free again. */
+  async function withdraw(offer: ProviderOffer): Promise<void> {
+    setBusy(true);
+    setFailure(null);
+    setProposalResult(null);
+    try {
+      await apiRequest((api) => api.providerWithdrawProposal(offer.offerId));
+      setOffers((previous) => previous.filter((entry) => entry.offerId !== offer.offerId));
+      const active = proposals.find(
+        (proposal) => proposal.offerId === offer.offerId && proposal.status === "ACTIVE",
+      );
+      if (active !== undefined) seenProposals.current.set(active.proposalId, "WITHDRAWN");
+      setProposals((previous) =>
+        previous.map((proposal) =>
+          proposal.offerId === offer.offerId && proposal.status === "ACTIVE"
+            ? { ...proposal, status: "WITHDRAWN" }
+            : proposal,
+        ),
+      );
+      setProposalResult("WITHDRAWN");
+    } catch (cause) {
+      const log = failureLog(cause);
+      console.warn("[offer] withdraw failed", { kind: log.kind, code: log.code });
+      if (log.kind === "expired") {
+        setOffers((previous) => previous.filter((entry) => entry.offerId !== offer.offerId));
+        setLost(true);
+      } else setFailure(log.kind);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function decline(offer: ProviderOffer): Promise<void> {
@@ -412,6 +574,21 @@ export function HomeScreen({
         </View>
       ) : null}
 
+      {proposalResult === null ? null : (
+        <View style={[styles.notice, styles.noticeError]} testID="proposal-result">
+          <Text style={styles.noticeText}>{t(proposalResultKey(proposalResult))}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("home.dismiss")}
+            testID="proposal-result-dismiss"
+            onPress={() => setProposalResult(null)}
+            style={styles.resultDismiss}
+          >
+            <Ionicons name="close" size={16} color="#7a1d18" />
+          </Pressable>
+        </View>
+      )}
+
       {/* ── locate me: one round button on the map ────────────────────────────────────────────── */}
       <Pressable
         accessibilityRole="button"
@@ -500,6 +677,8 @@ export function HomeScreen({
 
       {current === null ? null : (
         <OfferSheet
+          // One sheet instance per offer, so the price input starts at THIS offer's reference.
+          key={current.offer.offerId}
           offer={current}
           t={t}
           locale={locale}
@@ -507,7 +686,9 @@ export function HomeScreen({
           failure={failure}
           route={route}
           routeFailed={routeFailed}
-          onAccept={(offer) => void accept(offer)}
+          onAcceptReference={(offer) => void acceptReference(offer)}
+          onPropose={(offer, priceDzd) => void proposePrice(offer, priceDzd)}
+          onWithdraw={(offer) => void withdraw(offer)}
           onDecline={(offer) => void decline(offer)}
         />
       )}
@@ -604,6 +785,7 @@ const styles = StyleSheet.create({
   noticeWarn: { backgroundColor: "#fff3dc", borderWidth: 1, borderColor: "#f0cf97" },
   noticeError: { backgroundColor: "#fdeceb", borderWidth: 1, borderColor: "#f2b8b4" },
   noticeText: { flexShrink: 1, fontSize: 12, color: "#3d4a45", textAlign: align() },
+  resultDismiss: { padding: 4 },
   noticeBelowCard: { marginTop: 202 },
   permissionCard: {
     position: "absolute",

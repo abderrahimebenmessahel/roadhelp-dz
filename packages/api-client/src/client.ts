@@ -10,7 +10,6 @@
  */
 
 import {
-  type AcceptedOffer,
   ApiError,
   type AuthTokens,
   type CancelRequest,
@@ -32,6 +31,7 @@ import {
   type DocumentUploadTarget,
   type EmergencyNumbers,
   type HealthStatus,
+  type OfferProposalAnswer,
   type OtpRequest,
   type JobCustomerContact,
   type JobRoute,
@@ -46,6 +46,7 @@ import {
   type ProviderJobStatusUpdate,
   type ProviderLocation,
   type ProviderOffers,
+  type ProviderProposals,
   type ProviderVerificationStatus,
   type RatingRequest,
   type RatedRequest,
@@ -60,6 +61,7 @@ import {
   type RefreshRequest,
   type UpdatedProviderJobStatus,
   type VehicleClass,
+  type WithdrawnProposal,
 } from "./types.js";
 
 export interface QuoteParams {
@@ -336,21 +338,57 @@ export class RoadHelpApiClient {
   }
 
   /**
-   * Accept an offer.
+   * Accept an offer at the reference price (ADR-0017).
    *
-   * Exactly one provider wins, and the winner is decided by one transactional guarded UPDATE rather
-   * than by application code (ADR-0015): two providers racing on two offers of one request cannot
-   * both win. A lost race is a 409 whose code says why, and never which provider won.
+   * This does NOT create a job: it submits the provider's answer and the customer chooses. The
+   * answer says `waiting` when nobody is selected yet and `selected` only when this proposal won
+   * immediately (a budget already in place). The app therefore shows "waiting for the customer" and
+   * never navigates to a job from this call.
    */
-  async acceptOffer(offerId: string, idempotencyKey?: string): Promise<AcceptedOffer> {
-    // A key makes the server's answer stable across a retried tap. The server ALSO treats a repeat
-    // accept by the provider already holding the job as the same success, so an older server and a
-    // lost response are both covered.
-    return this.postWithHeaders<AcceptedOffer>(
-      `/offers/${encodeURIComponent(offerId)}/accept`,
+  async providerAcceptReference(offerId: string): Promise<OfferProposalAnswer> {
+    return this.post<OfferProposalAnswer>(
+      `/offers/${encodeURIComponent(offerId)}/accept-reference`,
       {},
+      true,
+    );
+  }
+
+  /**
+   * Submit a whole-dinar price inside the band the server snapshotted on the offer.
+   *
+   * The server validates the band again: a price outside it is refused with the range in the problem
+   * details, and the app blocks it client-side first. The optional idempotency key lets a retried tap
+   * map to the same proposal instead of a second one.
+   */
+  async providerProposePrice(
+    offerId: string,
+    priceDzd: number,
+    idempotencyKey?: string,
+  ): Promise<OfferProposalAnswer> {
+    return this.postWithHeaders<OfferProposalAnswer>(
+      `/offers/${encodeURIComponent(offerId)}/propose`,
+      { priceDzd },
       idempotencyKey === undefined ? {} : { "Idempotency-Key": idempotencyKey },
     );
+  }
+
+  /** Withdraw the active proposal, until the customer has selected it. */
+  async providerWithdrawProposal(offerId: string): Promise<WithdrawnProposal> {
+    return this.post<WithdrawnProposal>(
+      `/offers/${encodeURIComponent(offerId)}/withdraw`,
+      {},
+      true,
+    );
+  }
+
+  /**
+   * This provider's recent proposals, for the waiting screen and the restart restore.
+   *
+   * `SELECTED` entries carry the EXACT pickup: the provider holds that job. Every other status is a
+   * result — the customer chose somebody else, or the proposal expired.
+   */
+  async listProviderProposals(): Promise<ProviderProposals> {
+    return this.get<ProviderProposals>("/providers/me/proposals", true);
   }
 
   /** Decline an offer; the provider is free for the next request immediately. */

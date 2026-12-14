@@ -21,7 +21,7 @@
  * iOS, and the bottom bar adds the gesture inset under its labels.
  */
 
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { Linking, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Locale, ProviderClass, RequestStatus } from "@roadhelp/shared";
@@ -40,6 +40,7 @@ import {
 } from "./api/session";
 import { openNavigation } from "./api/navigation";
 import { isHeld } from "./api/job";
+import { selectedProposalJob, type RestoredJob } from "./api/proposals";
 import { unloadOfferSound } from "./api/feedback";
 import { useTracking } from "./tracking/useTracking";
 import { AuthScreen } from "./screens/AuthScreen";
@@ -77,8 +78,8 @@ function AppShell(): ReactElement {
   const [online, setOnline] = useState(false);
   const [availabilityBusy, setAvailabilityBusy] = useState(false);
   const [availabilityFailed, setAvailabilityFailed] = useState(false);
-  /** The job this provider holds, from the offer they accepted. Null between jobs. */
-  const [held, setHeld] = useState<ProviderOffer | null>(null);
+  /** The job this provider holds, from the proposal the customer selected. Null between jobs. */
+  const [held, setHeld] = useState<RestoredJob | null>(null);
   /** The request's own status, reported by the job screen, so tracking stops when the job does. */
   const [heldStatus, setHeldStatus] = useState<RequestStatus | null>(null);
   /** The waiting-points sub-screen, reached from Account. */
@@ -94,6 +95,30 @@ function AppShell(): ReactElement {
     void restoreSession();
     return unsubscribe;
   }, [locale]);
+
+  /**
+   * A job the provider already holds when the app starts.
+   *
+   * `/providers/me/proposals` reports a SELECTED proposal with the request's held status and its EXACT
+   * pickup, so a provider who closed the app mid-job comes back to the map of their job instead of a
+   * screen that offers them new work. One read per session, and a later accept wins over a slow one.
+   */
+  const restoredFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (session === null || restoredFor.current === session.user.id) return;
+    restoredFor.current = session.user.id;
+    void apiRequest((api) => api.listProviderProposals())
+      .then((read) => {
+        const job = selectedProposalJob(read.proposals);
+        if (job === null) return;
+        // `??` keeps a job the provider accepted while this read was in flight.
+        setHeld((previous) => previous ?? job);
+        setHeldStatus((previous) => previous ?? job.status);
+      })
+      .catch(() => {
+        // The status screen polls the same route; a failed restore must not block the app.
+      });
+  }, [session]);
 
   useEffect(() => {
     if (session === null) return;
@@ -151,6 +176,8 @@ function AppShell(): ReactElement {
     setProviderClass(null);
     setVerified(false);
     setWaiting(false);
+    // A sign-in after this must restore that session's job, not trust the signed-out one's read.
+    restoredFor.current = null;
     await signOut();
   }
 
@@ -215,12 +242,13 @@ function AppShell(): ReactElement {
                 provider={providerPosition}
                 onOpenAccount={() => setTab("account")}
                 onAccepted={(offer: ProviderOffer, accepted: AcceptedOffer) => {
-                  // The accept ANSWER is the job: its status opens the job screen in the same render,
-                  // and its exact points are the server's own (the offer's were coarsened).
+                  // The SELECTED proposal is the job: its status opens the job screen in the same
+                  // render, and its exact points are the server's own (the offer's were coarsened).
                   setHeld({
-                    ...offer,
+                    requestId: accepted.requestId,
                     pickup: accepted.pickup ?? offer.pickup,
                     destination: accepted.destination ?? offer.destination,
+                    status: accepted.status,
                   });
                   setHeldStatus(accepted.status);
                   setTab("status");
