@@ -1,6 +1,6 @@
 # ADR-0010: Prices are computed server-side only
 
-- **Status**: Accepted
+- **Status**: Superseded in part by ADR-0017 — the arithmetic and server-side-only reference remain in force; the final price is the selected proposal
 - **Date**: 2026-11-09
 - **Phase**: 0
 
@@ -21,6 +21,12 @@ because a modified client could show a different number.
 5. Extra charges are possible only through an admin-approved flow that writes an auditable record and
    a new price snapshot; a provider request is required and the customer sees it before paying.
 6. There is a **hard price cap** per tariff version; hitting the cap is a metric, not a silent clamp.
+
+## Superseded in part (2026-12-14)
+
+ADR-0017 keeps this ADR's tariff arithmetic and its frozen reference snapshot, but the customer's
+final price is now a driver's bounded proposal selected by the customer. The "provider cannot change
+the price" sentence below applies to the reference; the agreed price is immutable after selection.
 
 ## Consequences
 
