@@ -111,6 +111,7 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "proposals.range": "النطاق المسموح: من {min} إلى {max}",
     "proposals.average": "متوسط أسعار السائقين: المتوسط {mean} · الوسيط {median}",
     "proposals.averageUnavailable": "متوسط أسعار السائقين: —",
+    "proposals.averagePerKm": "متوسط أسعار السائقين لكل كم: المتوسط {mean} · الوسيط {median}",
     "proposals.budget": "الحد الأقصى لميزانيتك (بالدينار)",
     "proposals.budgetApply": "طبّق الميزانية",
     "proposals.budgetHint": "إن وُجد عرض داخل ميزانيتك، نختار الأقرب وصولاً تلقائياً.",
@@ -301,6 +302,7 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "proposals.range": "Bande autorisée : de {min} à {max}",
     "proposals.average": "Moyenne des chauffeurs : moyenne {mean} · médiane {median}",
     "proposals.averageUnavailable": "Moyenne des chauffeurs : —",
+    "proposals.averagePerKm": "Moyenne des chauffeurs par km : moyenne {mean} · médiane {median}",
     "proposals.budget": "Votre budget maximum (en dinars)",
     "proposals.budgetApply": "Appliquer le budget",
     "proposals.budgetHint":

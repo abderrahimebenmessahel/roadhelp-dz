@@ -254,6 +254,22 @@ export function OfferSheet({
                     {marketMoney(item.marketAverage.medianTotalMinor)}
                   </Text>
                 </View>
+                {item.marketAverage.meanPerKmMinor !== null ? (
+                  <View style={styles.marketRow}>
+                    <Text style={styles.marketKey}>{t("offers.marketMeanPerKm")}</Text>
+                    <Text style={styles.marketValue} testID="offer-market-per-km">
+                      {marketMoney(item.marketAverage.meanPerKmMinor)}
+                    </Text>
+                  </View>
+                ) : null}
+                {item.marketAverage.medianPerKmMinor !== null ? (
+                  <View style={styles.marketRow}>
+                    <Text style={styles.marketKey}>{t("offers.marketMedianPerKm")}</Text>
+                    <Text style={styles.marketValue}>
+                      {marketMoney(item.marketAverage.medianPerKmMinor)}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
             )}
           </View>

@@ -903,20 +903,39 @@ function ProposalsStep({
             })}
           </p>
           {board.marketAverage !== null && board.marketAverage.published ? (
-            <p className="price__note" data-testid="proposal-average">
-              {t("proposals.average", {
-                mean: formatMoney(
-                  board.marketAverage.meanTotalMinor ?? 0,
-                  board.reference.currency,
-                  locale,
-                ),
-                median: formatMoney(
-                  board.marketAverage.medianTotalMinor ?? 0,
-                  board.reference.currency,
-                  locale,
-                ),
-              })}
-            </p>
+            <>
+              <p className="price__note" data-testid="proposal-average">
+                {t("proposals.average", {
+                  mean: formatMoney(
+                    board.marketAverage.meanTotalMinor ?? 0,
+                    board.reference.currency,
+                    locale,
+                  ),
+                  median: formatMoney(
+                    board.marketAverage.medianTotalMinor ?? 0,
+                    board.reference.currency,
+                    locale,
+                  ),
+                })}
+              </p>
+              {board.marketAverage.meanPerKmMinor !== null &&
+              board.marketAverage.medianPerKmMinor !== null ? (
+                <p className="price__note" data-testid="proposal-average-per-km">
+                  {t("proposals.averagePerKm", {
+                    mean: formatMoney(
+                      board.marketAverage.meanPerKmMinor,
+                      board.reference.currency,
+                      locale,
+                    ),
+                    median: formatMoney(
+                      board.marketAverage.medianPerKmMinor,
+                      board.reference.currency,
+                      locale,
+                    ),
+                  })}
+                </p>
+              ) : null}
+            </>
           ) : (
             <p className="price__note" data-testid="proposal-average">
               {t("proposals.averageUnavailable")}

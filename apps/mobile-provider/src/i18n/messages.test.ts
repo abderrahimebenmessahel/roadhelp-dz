@@ -79,6 +79,8 @@ describe("the provider app's catalog", () => {
       "offers.marketAverage",
       "offers.marketMean",
       "offers.marketMedian",
+      "offers.marketMeanPerKm",
+      "offers.marketMedianPerKm",
       "offers.waitingTitle",
       "offers.waitingBody",
       "offers.yourProposal",

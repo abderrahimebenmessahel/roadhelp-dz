@@ -311,6 +311,7 @@ describe("an incoming offer", () => {
     // The aggregate guidance, labelled as such — never another provider's individual price.
     expect(screen.getByText(t("offers.marketAverage"))).toBeTruthy();
     expect(within(screen.getByTestId("offer-market")).getByText(/2 400/)).toBeTruthy();
+    expect(screen.getByTestId("offer-market-per-km")).toBeTruthy();
     expect(screen.getByTestId("offer-countdown")).toBeTruthy();
     // The input starts at the reference, as whole dinars.
     expect(screen.getByDisplayValue("2184")).toBeTruthy();

@@ -172,6 +172,8 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "offers.marketAverage": "متوسط أسعار السائقين",
     "offers.marketMean": "المتوسط",
     "offers.marketMedian": "الوسيط",
+    "offers.marketMeanPerKm": "المتوسط لكل كم",
+    "offers.marketMedianPerKm": "الوسيط لكل كم",
     "offers.waitingTitle": "بانتظار اختيار العميل",
     "offers.waitingBody": "أرسلت عرضك. إذا اختارك العميل تبدأ المهمة، وإن اختار غيره يظهر لك ذلك.",
     "offers.yourProposal": "عرضك",
@@ -493,6 +495,8 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "offers.marketAverage": "Prix moyens des chauffeurs",
     "offers.marketMean": "Moyenne",
     "offers.marketMedian": "Médiane",
+    "offers.marketMeanPerKm": "Moyenne / km",
+    "offers.marketMedianPerKm": "Médiane / km",
     "offers.waitingTitle": "En attente du choix du client",
     "offers.waitingBody":
       "Votre offre est envoyée. Si le client vous choisit, l'intervention commence ; sinon vous en serez informé.",
