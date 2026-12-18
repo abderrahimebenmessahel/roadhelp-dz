@@ -1,4 +1,5 @@
 # pnpm device:scenario --lat 36.19 --lng 5.41 [--provider +213555000101] [--offset-km 3]
+#                      [--auto-select] [--delay-seconds 3] [--slow] [--slow-seconds 600] [--slow-minutes 15]
 #
 # Create a real customer request NEAR the coordinates you pass, confirm it (which starts dispatch),
 # and make sure the seeded provider you will sign in as receives an OFFERED offer. The request type
@@ -9,6 +10,13 @@
 # The provider is placed at --lat/--lng (the phone's own position); the PICKUP is placed roughly
 # --offset-km of REAL ROAD distance away, measured by the self-hosted OSRM. Coordinates are inside
 # the launch region (Setif / Bordj Bou Arreridj + the A1 segment).
+#
+# --auto-select (development only, refused when the API is production): after the provider answers
+#   on the phone, wait --delay-seconds (default 3) and select the cheapest proposal through the real
+#   customer API, so the provider side can be tested without opening the PWA.
+# --slow (development only): extend this request's offer and proposal expiry timers while the script
+#   runs (default 600 s each, 15 min total) instead of editing the database by hand. The 60-second
+#   defaults in .env and the running containers stay untouched.
 #
 # The customer session comes from a minted refresh token cached in a gitignored file
 # (apps/mobile-provider/.device-session.json), NOT from a fresh OTP: the OTP rate limit is correct
@@ -22,6 +30,11 @@ $lat = $null
 $lng = $null
 $providerPhone = "+213555000101"
 $offsetKm = 3.0
+$autoSelect = $false
+$delaySeconds = 3
+$slow = $false
+$slowSeconds = 600
+$slowMinutes = 15
 $index = 0
 while ($index -lt $args.Count) {
     switch ($args[$index]) {
@@ -29,16 +42,24 @@ while ($index -lt $args.Count) {
         "--lng" { $index++; $lng = $args[$index] }
         "--provider" { $index++; $providerPhone = $args[$index] }
         "--offset-km" { $index++; $offsetKm = [double]::Parse($args[$index], [System.Globalization.CultureInfo]::InvariantCulture) }
-        default { throw "Unknown argument '$($args[$index])'. Usage: --lat <lat> --lng <lng> [--provider +213...] [--offset-km 3]" }
+        "--auto-select" { $autoSelect = $true }
+        "--delay-seconds" { $index++; $delaySeconds = [int]::Parse($args[$index], [System.Globalization.CultureInfo]::InvariantCulture) }
+        "--slow" { $slow = $true }
+        "--slow-seconds" { $index++; $slowSeconds = [int]::Parse($args[$index], [System.Globalization.CultureInfo]::InvariantCulture) }
+        "--slow-minutes" { $index++; $slowMinutes = [int]::Parse($args[$index], [System.Globalization.CultureInfo]::InvariantCulture) }
+        default { throw "Unknown argument '$($args[$index])'. Usage: --lat <lat> --lng <lng> [--provider +213...] [--offset-km 3] [--auto-select] [--delay-seconds 3] [--slow] [--slow-seconds 600] [--slow-minutes 15]" }
     }
     $index++
 }
 if ($null -eq $lat -or $null -eq $lng) {
-    throw "Usage: pnpm device:scenario --lat 36.19 --lng 5.41 [--provider +213555000101] [--offset-km 3]"
+    throw "Usage: pnpm device:scenario --lat 36.19 --lng 5.41 [--provider +213555000101] [--offset-km 3] [--auto-select] [--slow]"
 }
 $latValue = [double]::Parse($lat, [System.Globalization.CultureInfo]::InvariantCulture)
 $lngValue = [double]::Parse($lng, [System.Globalization.CultureInfo]::InvariantCulture)
 if ($offsetKm -lt 0) { throw "--offset-km cannot be negative." }
+if ($delaySeconds -lt 0) { throw "--delay-seconds cannot be negative." }
+if ($slowSeconds -lt 60) { throw "--slow-seconds must be at least 60." }
+if ($slowMinutes -lt 1) { throw "--slow-minutes must be at least 1." }
 
 # The launch box, the same numbers scripts/maps/build-planetiler.sh uses.
 if ($latValue -lt 35.390504 -or $latValue -gt 36.87848 -or
@@ -47,6 +68,9 @@ if ($latValue -lt 35.390504 -or $latValue -gt 36.87848 -or
 }
 
 Assert-Docker
+if ($autoSelect -or $slow) {
+    Assert-Development -Reason ($(if ($autoSelect) { "--auto-select" } else { "--slow" }))
+}
 Wait-Api
 Stop-IfApiStale
 $normalizedProvider = Normalize-AlgerianPhone $providerPhone
@@ -115,6 +139,28 @@ Write-Host "Taking other seeded providers offline and centring the test provider
 Invoke-Psql "UPDATE providers SET is_online = false, updated_at = now() WHERE id <> '$providerId' AND is_online" | Out-Null
 Invoke-Psql "UPDATE providers SET is_online = true, coverage = ST_Buffer(ST_SetSRID(ST_MakePoint($lngValue, $latValue), 4326)::geography, 30000), last_position = ST_SetSRID(ST_MakePoint($lngValue, $latValue), 4326)::geography, last_position_at = now(), updated_at = now() WHERE id = '$providerId'" | Out-Null
 
+function Get-RequestStatusText([string]$Id) {
+    $rows = Invoke-Psql "SELECT status::text FROM service_requests WHERE id = '$Id'"
+    if ($rows.Count -eq 0) { return $null }
+    return ([string]$rows[0]).Trim()
+}
+
+function Get-OpenProposalRows([string]$Id) {
+    $rows = Invoke-Psql "SELECT p.id, p.price_minor FROM offer_proposals p JOIN offers o ON o.id = p.offer_id WHERE p.request_id = '$Id' AND p.status = 'ACTIVE' AND o.status = 'PROPOSED' AND p.expires_at > now() ORDER BY p.price_minor ASC, p.created_at ASC"
+    return @($rows)
+}
+
+# Extend ONLY this request's open offer/proposal expiries in PostgreSQL. The stack defaults in .env
+# and the running containers stay at 60 seconds; this is the --slow fixture that replaces manual
+# UPDATE statements during a walk.
+function Extend-RequestTimers([string]$Id, [int]$Seconds) {
+    $offers = Invoke-Psql "WITH u AS (UPDATE offers SET expires_at = now() + ($Seconds * interval '1 second') WHERE request_id = '$Id' AND status = 'OFFERED' RETURNING 1) SELECT count(*) FROM u"
+    $proposals = Invoke-Psql "WITH u AS (UPDATE offer_proposals SET expires_at = now() + ($Seconds * interval '1 second') WHERE request_id = '$Id' AND status = 'ACTIVE' RETURNING 1) SELECT count(*) FROM u"
+    $offerCount = if ($offers.Count -gt 0) { [int]([string]$offers[0]) } else { 0 }
+    $proposalCount = if ($proposals.Count -gt 0) { [int]([string]$proposals[0]) } else { 0 }
+    return @{ offers = $offerCount; proposals = $proposalCount }
+}
+
 try {
     Write-Host "Placing the pickup about $offsetKm km of road distance from the provider (OSRM)..."
     $pickupPoint = Get-PickupAtRoadDistance $latValue $lngValue $offsetKm
@@ -137,8 +183,12 @@ try {
         pickup       = @{ lat = $pickupPoint.lat; lng = $pickupPoint.lng }
         pickupManual = $true
     }
+    $destLatOut = $null
+    $destLngOut = $null
     if ($serviceType -eq "TOW_TO_DESTINATION") {
         $body.destination = @{ lat = $pickupPoint.lat + 0.01; lng = $pickupPoint.lng + 0.01 }
+        $destLatOut = [double]$body.destination.lat
+        $destLngOut = [double]$body.destination.lng
     }
 
     $created = Invoke-RestMethod -Uri "$script:ApiBase/requests" -Method Post -Headers $headers `
@@ -163,14 +213,127 @@ try {
         throw "No offer for the provider after 30s (request status: $lastStatus). Is the worker healthy? Try coordinates nearer the provider."
     }
 
+    # Persist everything later commands need (emulator:drive reads pickup/destination; cleanup reads
+    # providerId/previousOnline/coverageWkt and ignores the rest).
+    @{
+        providerId     = $providerId
+        previousOnline = @($previousOnline)
+        coverageWkt    = $coverageWkt
+        requestId      = $requestId
+        offerId        = $offer[0]
+        serviceType    = $serviceType
+        vehicleClass   = $vehicleClass
+        problemType    = $problemType
+        providerLat    = $latValue
+        providerLng    = $lngValue
+        pickupLat      = [double]$pickupPoint.lat
+        pickupLng      = [double]$pickupPoint.lng
+        destinationLat = $destLatOut
+        destinationLng = $destLngOut
+        autoSelect     = $autoSelect
+        slow           = $slow
+    } | ConvertTo-Json -Depth 4 | Set-Content -Encoding ASCII -Path $statePath
+
+    $initialExtend = $null
+    if ($slow) {
+        $initialExtend = Extend-RequestTimers $requestId $slowSeconds
+    }
+
     Write-Host ""
     Write-Host "== Scenario ready =="
     Write-Host "Request:  $requestId  ($serviceType / $vehicleClass / $problemType)"
     Write-Host "Provider: $normalizedProvider"
     Write-Host "Offer:    $($offer[0])  expires at $($offer[1]) UTC"
+    if ($slow) {
+        Write-Host "Slow mode: offer/proposal expiry extended to $slowSeconds s (watcher runs up to $slowMinutes min; defaults stay 60 s)."
+    }
     Write-Host ""
-    Write-Host "On the phone: open the offers tab and accept. To test expiry, do nothing until the countdown ends."
-    Write-Host "To test a lost race, run the same command with a second phone signed in as another seeded provider."
+    Write-Host "Customer PWA:  http://localhost:5173"
+    Write-Host "Test customer: +213555000001  (login code: pnpm device:otp +213555000001)"
+    Write-Host "On the phone: open the offers tab and answer the offer (accept the reference or send a proposal)."
+    if (-not $autoSelect) {
+        Write-Host "To test expiry, do nothing until the countdown ends. For a long manual test use --slow."
+    }
+
+    if ($autoSelect -or $slow) {
+        $loopMinutes = if ($slow) { $slowMinutes } else { 3 }
+        $deadline = (Get-Date).AddMinutes($loopMinutes)
+        $extendEverySeconds = [Math]::Max(2, [Math]::Min(10, [int]($slowSeconds / 10)))
+        $nextTimerExtend = (Get-Date).AddSeconds($extendEverySeconds)
+        $lastSlowLog = Get-Date
+        $proposalSeenAt = $null
+        $resolved = $false
+        $lastStatusText = "?"
+        if ($autoSelect) {
+            Write-Host "Auto-select: waiting for the provider to answer on the phone; the cheapest proposal will be selected after $delaySeconds s..."
+        } else {
+            Write-Host "Slow watcher: keeping this request's timers extended; press Ctrl+C when done (stops after $loopMinutes min)."
+        }
+        while ((Get-Date) -lt $deadline) {
+            $status = Get-RequestStatusText $requestId
+            if ($null -eq $status) { throw "Request $requestId disappeared while waiting." }
+            $lastStatusText = $status
+
+            if ($slow -and (Get-Date) -ge $nextTimerExtend) {
+                $extended = Extend-RequestTimers $requestId $slowSeconds
+                $nextTimerExtend = (Get-Date).AddSeconds($extendEverySeconds)
+                if (($extended.offers -gt 0 -or $extended.proposals -gt 0) -and
+                    ((Get-Date) - $lastSlowLog).TotalSeconds -ge 30) {
+                    Write-Host "  slow: timers renewed to $slowSeconds s from now ($($extended.offers) offer(s), $($extended.proposals) active proposal(s))."
+                    $lastSlowLog = Get-Date
+                }
+            }
+
+            if ($autoSelect) {
+                $openProposals = Get-OpenProposalRows $requestId
+                if ($openProposals.Count -gt 0) {
+                    if ($null -eq $proposalSeenAt) {
+                        $proposalSeenAt = Get-Date
+                        Write-Host "Provider answered ($($openProposals.Count) active proposal(s)); selecting the cheapest in $delaySeconds s..."
+                    }
+                    if (((Get-Date) - $proposalSeenAt).TotalSeconds -ge $delaySeconds) {
+                        $customerToken = Get-DevAccessToken "+213555000001"
+                        $list = Invoke-RestMethod -Uri "$script:ApiBase/requests/$requestId/proposals" `
+                            -Headers @{ Authorization = "Bearer $customerToken" }
+                        $candidates = @($list.proposals)
+                        if ($candidates.Count -gt 0) {
+                            $cheapest = $candidates |
+                                Sort-Object -Property @{ Expression = { [long]$_.priceMinor } },
+                                    @{ Expression = { [int]$_.etaSeconds } },
+                                    @{ Expression = { [string]$_.createdAt } } |
+                                Select-Object -First 1
+                            $selectHeaders = @{
+                                Authorization     = "Bearer $customerToken"
+                                "Idempotency-Key" = [guid]::NewGuid().ToString()
+                            }
+                            $selected = Invoke-RestMethod -Uri "$script:ApiBase/requests/$requestId/proposals/$($cheapest.proposalId)/select" `
+                                -Method Post -Headers $selectHeaders -ContentType "application/json" -Body "{}"
+                            $agreedMajor = ([double]$selected.agreedPriceMinor / 100).ToString("N0", $invariant)
+                            Write-Host ("Auto-selected the cheapest proposal: {0} at {1} DZD (minor {2}); request status {3}." -f `
+                                $selected.proposalId, $agreedMajor, [long]$selected.agreedPriceMinor, $selected.status) -ForegroundColor Green
+                            $resolved = $true
+                            break
+                        }
+                    }
+                }
+            }
+
+            if (@("ACCEPTED", "ASSIGNED", "EN_ROUTE", "ARRIVED", "LOADING", "DONE", "RESOLVED", "CANCELLED", "DISPUTED") -contains $status) {
+                Write-Host "Request $requestId is now $status; timer watcher complete."
+                $resolved = $true
+                break
+            }
+            Start-Sleep -Milliseconds 1000
+        }
+        if (-not $resolved) {
+            if ($autoSelect) {
+                throw "Auto-select timed out after $loopMinutes minute(s) waiting for an answer/selection (request status: $lastStatusText). Use --slow to extend the timers for a slow manual answer."
+            }
+            Write-Host "Slow watcher stopped after $loopMinutes min; request $requestId is still $lastStatusText." -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "To test a lost race, run the same command with a second phone signed in as another seeded provider."
+    }
 } catch {
     # Put the fleet and the coverage polygon back the way they were before failing; leave the state
     # file for cleanup otherwise (the provider stays online so the app immediately has work to show).

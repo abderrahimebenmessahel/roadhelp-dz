@@ -158,18 +158,19 @@ if (-not (Test-Path $sharedDist)) {
 # would make Metro fight a container for the port.
 if ($Emulator) {
     # `adb reverse` makes the emulator's own 127.0.0.1:8082 the host's Metro, which is what the
-    # development client opens. Without adb the emulator can still open 10.0.2.2:8082 by hand.
-    $adb = Get-Command adb -ErrorAction SilentlyContinue
-    if ($null -ne $adb) {
-        & adb reverse tcp:8082 tcp:8082 2>&1 | Out-Null
+    # development client opens. adb is usually NOT on PATH, so the SDK is discovered from
+    # ANDROID_HOME / %LOCALAPPDATA%\Android\Sdk instead of assuming `adb` resolves.
+    try {
+        $adbPath = Get-AdbPath
+        $serial = Get-AdbDeviceSerial -EmulatorOnly
+        & $adbPath -s $serial reverse tcp:8082 tcp:8082 2>&1 | Out-Null
         if ($LASTEXITCODE -eq 0) {
-            Write-Host "adb reverse tcp:8082 -> this PC, so the emulator can open exp://127.0.0.1:8082."
+            Write-Host "adb reverse tcp:8082 -> this PC on $serial, so the emulator can open exp://127.0.0.1:8082."
         } else {
-            Write-Host "adb is present but no emulator answered; start the emulator, then rerun this command."
+            Write-Host "adb found at $adbPath but the reverse tunnel failed on $serial."
         }
-    } else {
-        Write-Host "adb is not on PATH. The emulator must open the Metro URL via 10.0.2.2:8082 instead."
-        Write-Host "Install Android platform-tools, or use Android Studio's Device Manager."
+    } catch {
+        Write-Host "No running emulator answered adb ($($_.Exception.Message)). The emulator can still open http://10.0.2.2:8082."
     }
 
     Write-Host ""
