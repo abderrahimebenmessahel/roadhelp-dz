@@ -14,6 +14,7 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { loadEnvFile } from "./load-env.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -28,10 +29,15 @@ function warn(message: string): void {
 }
 
 function databaseUrl(): string {
+  // `pnpm db:migrate` from PowerShell or a terminal has no exported DATABASE_URL; the root `.env`
+  // is what `docker compose` reads and what a developer expects the CLI to use. Existing variables
+  // win, so a container or CI can still point the CLI at another database.
+  loadEnvFile();
   const url = process.env["DATABASE_URL"];
   if (url === undefined || url.length === 0) {
     throw new Error(
-      "DATABASE_URL is not set. Refusing to guess which database to migrate (docs/ADR/0008).",
+      "DATABASE_URL is not set and no .env with DATABASE_URL was found at the repository root. " +
+        "Refusing to guess which database to migrate (docs/ADR/0008).",
     );
   }
   return url;
