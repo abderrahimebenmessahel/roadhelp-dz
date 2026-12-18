@@ -20,7 +20,7 @@ PASS من الذاكرة: اكتب ما رأيته.
 
 ```powershell
 pnpm stack:rebuild
-pnpm emulator:start --lat 36.19 --lng 5.41
+pnpm emulator:start -Avd roadhelp_google --lat 36.19 --lng 5.41
 pnpm device:scenario --lat 36.19 --lng 5.41 --auto-select
 ```
 

@@ -125,7 +125,7 @@ Run in this order, in PowerShell at the repository root:
 
 ```powershell
 pnpm stack:rebuild
-pnpm emulator:start --lat 36.19 --lng 5.41
+pnpm emulator:start -Avd roadhelp_google --lat 36.19 --lng 5.41
 pnpm device:scenario --lat 36.19 --lng 5.41 --auto-select
 ```
 
@@ -137,7 +137,7 @@ What happens:
    `GET /v1/health/ready -> 200 ready`, prints the effective timer values from the running api and
    worker (must be `PROPOSAL_TTL_SECONDS=60 OFFER_TIMEOUT_SECONDS=60`), and prints every container's
    creation time plus a STALE/OK verdict against the last commit touching what it serves.
-2. `pnpm emulator:start` finds the SDK (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, `%LOCALAPPDATA%\Android\Sdk`),
+2. `pnpm emulator:start` (omit `-Avd` to start the first listed AVD) finds the SDK (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, `%LOCALAPPDATA%\Android\Sdk`),
    lists the AVDs and starts the first one (or `-Avd <name>`), reuses a running emulator, waits for
    `sys.boot_completed=1`, installs the APK if `--apk` is given (or explains EAS download), runs
    `pnpm device:prepare -Emulator -NoStart`, starts Metro on `127.0.0.1:8082` in the background,
