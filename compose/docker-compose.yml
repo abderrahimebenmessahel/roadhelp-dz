@@ -1,5 +1,7 @@
-# RoadHelp DZ — the whole stack with ONE command: `pnpm infra:up` (or `docker compose -f
-# compose/docker-compose.yml --env-file .env up -d`).
+# RoadHelp DZ — the whole stack with ONE command: `pnpm infra:up` (or
+# `docker compose --project-directory . -f compose/docker-compose.yml --env-file .env up -d`).
+# Without `--project-directory .`, Docker resolves `--env-file .env` relative to `compose/` and fails
+# with "env file ...\compose\.env not found". `pnpm stack:rebuild` always passes both absolute paths.
 #
 # Everything here is an official image or a local build. No paid account, no cloud dependency, no
 # network egress beyond pulling images and the Geofabrik extract (ADR-0005).
@@ -413,6 +415,14 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
+    # Same development answer as the API: serve the HOST's compiled output. Without these mounts a
+    # rebuilt image could still carry a cached, older dist, and a stale worker looked healthy while
+    # its expiry sweep failed every minute. `pnpm stack:rebuild` builds the host trees first, then
+    # recreates this container.
+    volumes:
+      - ./apps/worker/dist:/app/apps/worker/dist:ro
+      - ./packages/shared/dist:/app/packages/shared/dist:ro
+      - ./packages/dispatch/dist:/app/packages/dispatch/dist:ro
     healthcheck:
       # The worker exposes no HTTP port in Phase 0, so this is a process probe, not an HTTP one:
       # `--check` builds the Nest module graph (validating the configuration) and exits.
@@ -475,6 +485,10 @@ services:
       dockerfile: apps/web-admin/Dockerfile
     container_name: roadhelp-web-admin
     restart: unless-stopped
+    # Same development answer as web-customer and the API: serve the host's built SPA, so a commit
+    # cannot sit behind an old image build that Docker's layer cache kept unchanged.
+    volumes:
+      - ./apps/web-admin/dist:/usr/share/nginx/html:ro
     depends_on:
       api: { condition: service_healthy }
     ports:
