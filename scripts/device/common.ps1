@@ -360,23 +360,17 @@ function Get-ApiFreshnessProblems {
         try {
             $imageName = (& docker inspect roadhelp-api --format "{{.Config.Image}}") -join ""
             if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($imageName)) {
-                $problems.Add("The roadhelp-api container does not exist.")
-            } else {
-                $createdText = (& docker inspect $imageName --format "{{.Created}}") -join ""
-                if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($createdText)) {
-                    $created = [DateTimeOffset]::Parse($createdText).ToUnixTimeSeconds()
-                    if ($created -lt $commitEpoch) {
-                        $problems.Add("The API image was built $([DateTimeOffset]::FromUnixTimeSeconds($created).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')), before the last API commit ($commitTime).")
-                    }
-                }
+                $problems.Add("The roadhelp-api container does not exist. Run 'pnpm stack:rebuild'.")
             }
         } catch {
-            $problems.Add("Could not read the API image build time: $($_.Exception.Message)")
+            $problems.Add("Could not inspect the roadhelp-api container: $($_.Exception.Message)")
         }
 
-        # The dev stack serves the host's compiled output, so a fresh image with stale dist is still
-        # stale. This is the check that would have caught the 2026-12-13 stale-dist 404. Use the
+        # The dev stack serves the host's compiled output, so a fresh container with stale dist is
+        # still stale. This is the check that would have caught the 2026-12-13 stale-dist 404. Use the
         # NEWEST file in each output tree: a controller-only change leaves main.js's mtime untouched.
+        # (The image's own Created time is not used: the dev stack never runs the image's copy of the
+        # API output, and rebuilding images needs a registry this machine's Docker build cannot reach.)
         foreach ($relative in @("apps/api/dist", "packages/shared/dist", "packages/dispatch/dist")) {
             $path = Join-Path $script:RepoRoot $relative
             if (-not (Test-Path $path)) {
@@ -425,31 +419,60 @@ function Get-ApiFreshnessProblems {
         }
     }
 
-    return ,$problems.ToArray()
+    return $problems.ToArray()
+}
+
+# Shared container-freshness check for api, worker, web-customer and web-admin. The rules and path
+# mapping live in scripts/device/staleness.mjs so `stack:rebuild`, `device:prepare` and
+# `device:scenario` cannot drift apart: a container older than the last commit touching what it serves
+# is stale, even when Docker says it is healthy.
+function Get-AppContainerStalenessProblems {
+    $checker = Join-Path $script:RepoRoot "scripts/device/staleness.mjs"
+    $raw = & node $checker --json 2>&1
+    $text = ($raw | Out-String).Trim()
+    if ([string]::IsNullOrWhiteSpace($text)) {
+        return @("The container freshness check produced no output.")
+    }
+    try {
+        $report = $text | ConvertFrom-Json
+    } catch {
+        return @("The container freshness check could not be parsed: $text")
+    }
+    $problems = New-Object System.Collections.Generic.List[string]
+    foreach ($container in @($report.containers)) {
+        if (-not $container.stale) { continue }
+        if (-not $container.exists) {
+            $problems.Add("$($container.name): $($container.reason)")
+            continue
+        }
+        $created = $container.created
+        $commit = $container.lastCommit
+        $commitText = if ($null -ne $commit) {
+            [DateTimeOffset]::FromUnixTimeSeconds([long]$commit).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
+        } else { "unknown" }
+        $problems.Add("$($container.name) was created before the last commit touching what it serves (created $created, last commit $commitText).")
+    }
+    return $problems.ToArray()
 }
 
 # Print the problems and the one-line remedy, then exit. Used by prepare and scenario so neither runs
-# the app against an API that cannot serve the routes the app requires.
+# the app against a stale API or web UI.
 function Stop-IfApiStale {
-    $problems = Get-ApiFreshnessProblems
+    $problems = @(Get-ApiFreshnessProblems) + @(Get-AppContainerStalenessProblems)
     if ($problems.Count -eq 0) {
-        Write-Host "API freshness: running process has the new provider routes." -ForegroundColor Green
+        Write-Host "Stack freshness: api, worker, web-customer and web-admin all have the current code." -ForegroundColor Green
         return
     }
     Write-Host ""
-    Write-Host "The running API is stale; not starting the app against it:" -ForegroundColor Red
+    Write-Host "The running stack is stale; not starting the app against it:" -ForegroundColor Red
     foreach ($problem in $problems) {
         Write-Host "  $problem" -ForegroundColor Red
     }
     Write-Host ""
-    Write-Host "Rebuild the host outputs the dev stack mounts, then restart both services:"
-    Write-Host "  pnpm --filter @roadhelp/shared run build"
-    Write-Host "  pnpm --filter @roadhelp/dispatch run build"
-    Write-Host "  pnpm --filter @roadhelp/api run build"
-    Write-Host "  pnpm --filter @roadhelp/worker run build"
-    Write-Host "  docker restart roadhelp-api roadhelp-worker"
+    Write-Host "Rebuild the host outputs, apply migrations and recreate the app containers:"
+    Write-Host "  pnpm stack:rebuild"
     Write-Host ""
-    Write-Host "Then retry. 'pnpm device:doctor' checks the build separately."
+    Write-Host "Then retry. 'pnpm device:doctor' checks the Android build separately."
     exit 1
 }
 
@@ -534,4 +557,154 @@ function Write-FirewallInstructions {
     Write-Host "  New-NetFirewallRule -DisplayName `"$script:FirewallRuleName`" -Direction Inbound -Protocol TCP -LocalPort 4000,8082 -Action Allow -Profile Private"
     Write-Host ""
     Write-Host "The scripts never elevate themselves and never change firewall rules silently."
+}
+
+# ---------------------------------------------------------------------------------------------------
+# Android SDK, adb and emulator helpers (Windows).
+#
+# adb is intentionally not assumed to be on PATH: the SDK may live at %LOCALAPPDATA%\Android\Sdk and
+# only Android Studio knows it. Every emulator command discovers the SDK from ANDROID_HOME,
+# ANDROID_SDK_ROOT or the default install path, and always invokes the absolute executables.
+# ---------------------------------------------------------------------------------------------------
+
+function Get-AndroidSdkPath {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if (-not [string]::IsNullOrWhiteSpace($env:ANDROID_HOME)) { $candidates.Add($env:ANDROID_HOME) }
+    if (-not [string]::IsNullOrWhiteSpace($env:ANDROID_SDK_ROOT)) { $candidates.Add($env:ANDROID_SDK_ROOT) }
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $candidates.Add((Join-Path $env:LOCALAPPDATA "Android\Sdk"))
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+        $candidates.Add((Join-Path $env:USERPROFILE "AppData\Local\Android\Sdk"))
+    }
+    foreach ($candidate in ($candidates | Select-Object -Unique)) {
+        $adb = Join-Path $candidate "platform-tools\adb.exe"
+        $emulator = Join-Path $candidate "emulator\emulator.exe"
+        if ((Test-Path -LiteralPath $adb) -and (Test-Path -LiteralPath $emulator)) {
+            return (Resolve-Path -LiteralPath $candidate).Path
+        }
+    }
+    throw "Android SDK not found. Looked in ANDROID_HOME, ANDROID_SDK_ROOT and %LOCALAPPDATA%\Android\Sdk for platform-tools\adb.exe and emulator\emulator.exe. Install Android Studio (or cmdline-tools platform-tools + emulator) and retry."
+}
+
+function Get-AdbPath {
+    param([string]$Sdk = "")
+    if ([string]::IsNullOrWhiteSpace($Sdk)) { $Sdk = Get-AndroidSdkPath }
+    return (Join-Path $Sdk "platform-tools\adb.exe")
+}
+
+function Get-EmulatorPath {
+    param([string]$Sdk = "")
+    if ([string]::IsNullOrWhiteSpace($Sdk)) { $Sdk = Get-AndroidSdkPath }
+    return (Join-Path $Sdk "emulator\emulator.exe")
+}
+
+function Invoke-Adb {
+    param(
+        [Parameter(Mandatory = $true)][string[]]$Arguments,
+        [switch]$AllowFailure
+    )
+    $adb = Get-AdbPath
+    $output = & $adb @Arguments 2>&1
+    $code = $LASTEXITCODE
+    if ($code -ne 0 -and -not $AllowFailure) {
+        throw "adb $($Arguments -join ' ') failed (exit $code): $($output -join "`n")"
+    }
+    return [pscustomobject]@{ ExitCode = $code; Output = @($output) }
+}
+
+function Get-AndroidAvds {
+    $emulator = Get-EmulatorPath
+    $output = & $emulator -list-avds 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "emulator -list-avds failed (exit $LASTEXITCODE): $($output -join "`n")"
+    }
+    $avds = @($output | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_.Length -gt 0 })
+    return $avds
+}
+
+function Get-AdbDeviceSerials {
+    param([string]$State = "device")
+    $result = Invoke-Adb -Arguments @("devices") -AllowFailure
+    $serials = @()
+    foreach ($line in $result.Output) {
+        if (([string]$line) -match "^\s*(\S+)\s+(\S+)\s*$") {
+            if ($State -eq "" -or $Matches[2] -eq $State) { $serials += $Matches[1] }
+        }
+    }
+    return $serials
+}
+
+# The emulator's serial (emulator-5554 ...). Falls back to a USB phone only when -AllowPhysical.
+function Get-AdbDeviceSerial {
+    param(
+        [string]$Preferred = "",
+        [switch]$AllowPhysical,
+        [switch]$EmulatorOnly
+    )
+    if (-not [string]::IsNullOrWhiteSpace($Preferred)) { return $Preferred }
+    if (-not [string]::IsNullOrWhiteSpace($env:ROADHELP_DEVICE_SERIAL) -and -not $EmulatorOnly) {
+        return $env:ROADHELP_DEVICE_SERIAL
+    }
+    $devices = @(Get-AdbDeviceSerials)
+    $emulator = $devices | Where-Object { $_ -like "emulator-*" } | Select-Object -First 1
+    if ($null -ne $emulator) { return [string]$emulator }
+    if (-not $EmulatorOnly -and $AllowPhysical -and $devices.Count -gt 0) {
+        return [string]$devices[0]
+    }
+    throw "No running emulator found (adb devices: $(if ($devices.Count -gt 0) { $devices -join ', ' } else { 'none' })). Run 'pnpm emulator:start' first."
+}
+
+function Wait-AndroidBootCompleted {
+    param(
+        [Parameter(Mandatory = $true)][string]$Serial,
+        [int]$TimeoutSeconds = 300
+    )
+    $adb = Get-AdbPath
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        $completed = & $adb -s $Serial shell getprop sys.boot_completed 2>$null
+        if (($completed -join "").Trim() -eq "1") { return }
+        Start-Sleep -Milliseconds 2000
+    }
+    throw "Emulator $Serial did not report sys.boot_completed=1 within $TimeoutSeconds seconds."
+}
+
+function Set-EmulatorGeoFix {
+    param(
+        [Parameter(Mandatory = $true)][double]$Lat,
+        [Parameter(Mandatory = $true)][double]$Lng,
+        [string]$Serial = ""
+    )
+    if ($Lat -lt -90 -or $Lat -gt 90) { throw "Latitude $Lat is outside [-90, 90]." }
+    if ($Lng -lt -180 -or $Lng -gt 180) { throw "Longitude $Lng is outside [-180, 180]." }
+    $target = Get-AdbDeviceSerial -Preferred $Serial -EmulatorOnly
+    $invariant = [System.Globalization.CultureInfo]::InvariantCulture
+    $latText = $Lat.ToString("F6", $invariant)
+    $lngText = $Lng.ToString("F6", $invariant)
+    # `adb emu geo fix` takes LONGITUDE first, then LATITUDE. Swapping them silently puts the
+    # emulator in the ocean, so the order is fixed here once and never assembled at call sites.
+    Invoke-Adb -Arguments @("-s", $target, "emu", "geo", "fix", $lngText, $latText) | Out-Null
+    Write-Host "Mock location: $latText, $lngText ($target)" -ForegroundColor Green
+    return $target
+}
+
+function Assert-Development {
+    param([string]$Reason = "")
+    $envFile = & docker exec roadhelp-api printenv NODE_ENV 2>$null
+    $nodeEnv = (($envFile -join "")).Trim()
+    if ($nodeEnv -ne "development") {
+        $detail = if ([string]::IsNullOrWhiteSpace($nodeEnv)) { "unknown (is roadhelp-api running?)" } else { $nodeEnv }
+        $suffix = if ([string]::IsNullOrWhiteSpace($Reason)) { "" } else { " ($Reason)" }
+        throw "Refusing: this option is development-only$suffix, and the running API has NODE_ENV=$detail."
+    }
+}
+
+# Windows PowerShell 5.1 returns Invoke-WebRequest .Content as byte[] for some content types
+# (Metro's text/plain /status is one). Decoding it once avoids regex checks that silently never match.
+function Get-ResponseText {
+    param($Content)
+    if ($null -eq $Content) { return "" }
+    if ($Content -is [byte[]]) { return [System.Text.Encoding]::UTF8.GetString($Content) }
+    return [string]$Content
 }
