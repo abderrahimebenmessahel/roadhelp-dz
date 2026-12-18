@@ -9,6 +9,91 @@ PASS من الذاكرة: اكتب ما رأيته.
   `expo-task-manager` 12.0.6، React Native 0.76.9.
 - **الهدف**: الهاتف يتصل بـ API على حاسوبك عبر الشبكة المحلية. لا خدمة عامة، لا خادم بلاطات عام.
 
+## المسار السريع بأمر واحد (2026-12-18) — المحاكي أولاً، ثم الهاتف
+
+### أولاً: المحاكي (Windows)
+
+مرة واحدة: `.env` في جذر المستودع، وAVD بصورة **Google APIs x86_64**، وAPK تطوير `dz.roadhelp.provider`.
+إن لم يكن الـ APK مثبتاً يطبع `emulator:start` أمر جلب آخر بناء EAS
+(`eas-cli build:list --platform android --profile development --limit 1 --json` ثم `artifacts.buildUrl`)،
+أو مرّر `--apk <file>`. شغّل في PowerShell من جذر المستودع:
+
+```powershell
+pnpm stack:rebuild
+pnpm emulator:start --lat 36.19 --lng 5.41
+pnpm device:scenario --lat 36.19 --lng 5.41 --auto-select
+```
+
+- **`stack:rebuild`**: يبني shared وdispatch وapi وworker وweb-customer وweb-admin، يشغّل الترحيلات
+  من `.env` الجذري (بلا تصدير يدوي لـ `DATABASE_URL`)، يعيد إنشاء api وworker وweb-customer
+  وweb-admin بـ `--project-directory` ومسار مطلق لـ `--env-file`، ينتظر healthy و`/v1/health/ready`،
+  يطبع `PROPOSAL_TTL_SECONDS=60` و`OFFER_TIMEOUT_SECONDS=60` من الحاويتين api وworker، ثم يطبع كل
+  حاوية مع وقت إنشائها ووسم STALE إن كانت أقدم من آخر commit يخص ما تخدمه. الحاويات الأربع تخدم
+  `dist/` من المضيف عبر bind mounts، لذا لا يحتاج الأمر Docker image build.
+- **`emulator:start`**: يجد Android SDK، يسرد AVDs ويشغّل الأول (أو `-Avd <name>`)، يعيد استخدام
+  محاكٍ يعمل، ينتظر `sys.boot_completed=1`، يثبّت الـ APK عند تمرير `--apk`، يشغّل
+  `pnpm device:prepare -Emulator -NoStart` ثم Metro في الخلفية على `127.0.0.1:8082`، يضبط الموقع
+  بـ `adb emu geo fix <lng> <lat>`، ويفتح تطبيق التطوير.
+- **في التطبيق**: اقبل العرض المرجعي أو أرسل عرض سعر. بعد ~3 ثوانٍ (أو `--delay-seconds`) يختار
+  زبون السيناريو أرخص عرض نشط عبر API الزبون الحقيقي (`--auto-select`، تطوير فقط ويُرفض في الإنتاج).
+  بدونه افتح PWA على `http://localhost:5173` وسجّل الدخول بـ `+213555000001` (الرمز:
+  `pnpm device:otp +213555000001`).
+
+بعد قبول المهمة، لذراع الوجهة بدون يدين:
+
+```powershell
+pnpm emulator:drive --speed 30
+```
+
+يتحرك إلى نقطة الالتقاط، يبقى 12 ثانية ليصل التطبيق تلقائياً (`EN_ROUTE -> ARRIVED`)، ينتظر
+`LOADING` (اضغط زر التحميل؛ أو `--no-wait-loading`)، ثم يمشي على مسار OSRM الحقيقي من الالتقاط إلى
+الوجهة بسرعة `--speed` ويرسل `adb emu geo fix` كل ثانية. للتحريك اليدوي وللاختبار البطيء بدون تعديل
+قاعدة البيانات:
+
+```powershell
+pnpm emulator:move --lat 36.1905 --lng 5.4105
+pnpm device:scenario --lat 36.19 --lng 5.41 --slow --slow-seconds 600 --slow-minutes 15
+```
+
+`--slow` تطوير فقط: يمدد مؤقتات هذا الطلب فقط (العرض والعروض النشطة) أثناء عمل السكربت؛ قيم `.env`
+والحاويات تبقى 60 ثانية.
+
+### ثانياً: الهاتف الحقيقي (نفس شبكة Wi-Fi)
+
+```powershell
+pnpm stack:rebuild
+pnpm device:prepare
+pnpm device:scenario --lat <lat> --lng <lng> --auto-select
+```
+
+`device:prepare` يفحص نفس قاعدة الحداثة (api وworker وweb-customer وweb-admin)، يعرض API والبلاطات
+على الشبكة المحلية، يكتب `.env.local`، يطبع حالة جدار الحماية للمنافذ 4000/8082/8083/8081 ويعرض QR.
+امسح QR من داخل تطبيق RoadHelp المثبّت (ليس Expo Go)، وسجّل الدخول بـ `+213555000101`
+(`pnpm device:otp +213555000101`). عند الانتهاء: `pnpm device:cleanup` ثم أوقف Metro.
+
+### جدول الأعطال (مختصر)
+
+| العَرَض                                                  | السبب المرجّح                                                                | الحل                                                                                                                                       |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `env file ...\compose\.env not found`                    | `--env-file .env` النسبي يُحسب من مجلد `compose/`                            | استعمل `pnpm stack:rebuild` (يمرّر `--project-directory` ومسار env مطلق)، أو أضف `--project-directory "$PWD"`.                             |
+| `DATABASE_URL is not set` من PowerShell                  | الصدفة لم تحمّل `.env`                                                       | `pnpm db:migrate` صار يحمّل `.env` الجذري دون تجاوز المتغيرات الموجودة.                                                                    |
+| `device:prepare`/`device:scenario` تقول إن الحاوية قديمة | الحاوية أُنشئت قبل آخر commit يخص ما تخدمه                                   | `pnpm stack:rebuild`؛ و`node scripts/device/staleness.mjs --all` يطبع الجدول.                                                              |
+| واجهة web-customer أو web-admin قديمة                    | صورة/حزمة قديمة بقيت مكانها                                                  | `pnpm stack:rebuild`؛ الحاويات الأربع تقرأ `dist/` من المضيف.                                                                              |
+| فشل بناء Docker بـ `ETIMEDOUT` إلى npm                   | شبكة بناء Docker لا تصل إلى السجل                                            | لا تمرّر `--build`؛ `stack:rebuild` يكفي (bind mounts).                                                                                    |
+| عامل الإرسال يكرر `current transaction is aborted`       | worker يشغّل dist قديماً                                                     | `pnpm stack:rebuild` ثم تحقق من سجل `expired ... proposal(s) and ... offer(s)`.                                                            |
+| `No offer for the provider after 30s`                    | المزوّد يحمل مهمة مقبولة سابقاً، أو worker متوقف، أو الإحداثيات خارج المنطقة | أنهِ/ألغِ المهمة السابقة، `pnpm stack:rebuild`، تحقق من lat 35.39–36.88 / lng 3.73–6.36، ثم `pnpm device:cleanup`.                         |
+| `Auto-select timed out`                                  | لم يجب المزوّد قبل انتهاء 60 ثانية                                           | أجب بسرعة أو استعمل `--slow --slow-minutes 15`.                                                                                            |
+| `Android SDK not found`                                  | SDK ليس في `ANDROID_HOME`/`%LOCALAPPDATA%\Android\Sdk`                       | ثبّت Android Studio أو عيّن `ANDROID_HOME`.                                                                                                |
+| `No Android Virtual Devices exist`                       | لا يوجد AVD                                                                  | أنشئ AVD بصورة Google APIs x86_64 (مثل `roadhelp_google`).                                                                                 |
+| المحاكي لا يكمل الإقلاع                                  | WHPX/المحاكاة المعتمدة على العتاد معطلة                                      | `emulator\emulator.exe -accel-check` ثم فعّل المحاكاة في Windows/BIOS.                                                                     |
+| `development APK is not installed`                       | الـ APK غير مثبت أو لم تمرّر `--apk`                                         | اجلب آخر بناء EAS ومرّر `--apk`، أو `pnpm device:build` ثم `--apk apps/mobile-provider/android/app/build/outputs/apk/debug/app-debug.apk`. |
+| Metro لا يجيب خلال 180 ثانية                             | المنفذ 8082 مشغول أو خطأ crawl                                               | راجع `%TEMP%\roadhelp-metro.out.log` و`.err.log`؛ أوقف العملية الأخرى على 8082؛ `pnpm device:doctor`.                                      |
+| `emulator:drive` يقول لا وجهة للطلب                      | الخدمة ليست سحباً إلى وجهة                                                   | استعمل المزوّد `+213555000101` (TOW_TO_DESTINATION) أو `--request <uuid>` لطلب سحب.                                                        |
+| `emulator:drive` يتوقف قبل الحركة                        | الطلب لم يصل `LOADING` بعد                                                   | اضغط زر التحميل خلال 180 ثانية أو `--no-wait-loading`.                                                                                     |
+| OSRM غير متاح                                            | حاوية/رسم OSRM ناقص                                                          | شغّل خدمة osrm بـ profile maps و`pnpm maps:osrm` إن لزم.                                                                                   |
+| لا يظهر رمز OTP للزبون                                   | الحد 3 لكل رقم في 15 دقيقة                                                   | `pnpm device:otp +213555000001`؛ السيناريو نفسه لا يستهلك OTP.                                                                             |
+| الهاتف لا يصل إلى API/Metro                              | جدار الحماية أو شبكة Public أو تغيّر IP                                      | نفّذ أمر `New-NetFirewallRule` من `device:prepare` كمسؤول؛ اجعل الشبكة Private؛ أعد `device:prepare`.                                      |
+
 ## 0. الخلاصة أولاً: الطريق المختار، ولماذا
 
 **الطريق: development build (APK) من EAS + Metro على شبكتك. ليس Expo Go.**
@@ -197,16 +282,18 @@ pnpm device:cleanup
 
 ## 7. وضع المحاكي (Android Emulator) — ما يحتاجه هذا الحاسوب
 
-**المحاكي لم يُشغَّل في هذه البيئة.** الفحص الرسمي (`android_preflight`, 2026-12-10) يقول:
-`Android SDK root: not found`، و`adb/emulator/sdkmanager/avdmanager: not found`، بينما Java موجود.
-لذلك ما هنا **إعدادٌ متحقَّق من الملفات وأوامر التثبيت**، وليس تشغيلاً مُراقَباً.
+**المحاكي شُغِّل فعلاً في 2026-12-18** على AVD `roadhelp_google` (Android 15، Google APIs x86_64)
+مع WHPX، عبر `pnpm emulator:start` ثم `emulator:move` ثم `emulator:drive`. الفحص القديم
+(`android_preflight`, 2026-12-10) كان يقول `Android SDK root: not found` لأن SDK لم يكن مثبتاً
+حينها؛ الآن SDK في `%LOCALAPPDATA%\Android\Sdk` والـ AVDs: `medium_phone` و`roadhelp_google`.
+الأوامر في أعلى هذا الملف هي المسار المعتمد؛ ما يلي تفاصيل الإعداد.
 
 ### ماذا يحتاج Windows
 
 - **Android SDK**: `cmdline-tools` (يعطي `sdkmanager`/`avdmanager`)، `platform-tools` (يعطي `adb`)،
   وحزمة `emulator`. المسار الافتراضي `%LOCALAPPDATA%\Android\Sdk`.
-- **صورة نظام x86_64**: `system-images;android-35;default;x86_64` — صورة `default` أصغر من
-  `google_apis`، ولا يحتاجها التطبيق (لا خدمات Google).
+- **صورة نظام x86_64**: `system-images;android-35;google_apis;x86_64` — صورة `default` بلا خدمات
+  Google Play تفشل معها `expo-location` بـ `SERVICE_INVALID` (تجربة 2026-12-13)؛ استعمل Google APIs.
 - **JDK 17** (إعدادات المكوّن الافتراضية `ANDROID_PLUGIN_JDK_MAJOR=17`). الموجود هنا JDK 25؛
   Android Gradle Plugin في SDK 52 يفضّل 17.
 - **Gradle** (أو `gradlew` داخل مشروع أُنشئ مسبقاً؛ التطبيق لا يملك `android/` في المستودع).
