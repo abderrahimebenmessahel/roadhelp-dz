@@ -132,7 +132,7 @@ export class ProposalService {
   constructor(
     private readonly pool: pg.Pool,
     private readonly state: RequestStateMachine,
-    private readonly ttlSeconds: number = DEFAULT_PROPOSAL_TTL_SECONDS,
+    readonly ttlSeconds: number = DEFAULT_PROPOSAL_TTL_SECONDS,
   ) {
     if (!Number.isInteger(ttlSeconds) || ttlSeconds <= 0) {
       throw new OutOfRangeError(

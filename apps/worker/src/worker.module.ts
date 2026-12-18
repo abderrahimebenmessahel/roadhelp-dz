@@ -89,6 +89,9 @@ export function createDispatchEngine(env: NodeJS.ProcessEnv): DispatchEngine {
       offerTimeoutSeconds: numberOr(env["OFFER_TIMEOUT_SECONDS"], 60),
       maxRounds: numberOr(env["MAX_DISPATCH_ROUNDS"], 5),
     },
+    // The worker expires overdue proposals too; reading the same variable the API uses keeps both
+    // processes on one effective TTL instead of the worker silently falling back to a hard-coded 60.
+    proposalTtlSeconds: numberOr(env["PROPOSAL_TTL_SECONDS"], 60),
   });
 }
 
