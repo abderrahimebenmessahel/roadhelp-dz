@@ -31,6 +31,7 @@ import {
   isRequestStatus,
   PROVIDER_HELD_STATUSES,
   statusAfterProviderCancellation,
+  unusualPriceThresholdMinor,
 } from "@roadhelp/shared";
 import type { DispatchQueuePort, RequestStateMachine } from "@roadhelp/dispatch";
 import { dispatchJobFor } from "@roadhelp/dispatch";
@@ -122,6 +123,7 @@ export class ProviderJobsController {
       reference_price_minor: number;
       range_min_minor: number;
       range_max_minor: number;
+      range_enforced: boolean;
       service_type: string;
       proposal_id: string | null;
       proposal_price_minor: number | null;
@@ -131,7 +133,8 @@ export class ProviderJobsController {
       `SELECT o.id, o.request_id, o.rank, o.expires_at, o.distance_m, o.eta_s, o.status,
               r.problem_type, r.vehicle_class, r.price_snapshot,
               r.distance_m AS trip_distance_m, r.wilaya,
-              o.reference_price_minor, o.range_min_minor, o.range_max_minor, o.service_type,
+              o.reference_price_minor, o.range_min_minor, o.range_max_minor, o.range_enforced,
+              o.service_type,
               p.id AS proposal_id, p.price_minor AS proposal_price_minor,
               p.price_source AS proposal_source, p.expires_at AS proposal_expires_at,
               ST_Y(r.pickup::geometry) AS lat, ST_X(r.pickup::geometry) AS lng,
@@ -158,12 +161,17 @@ export class ProviderJobsController {
         vehicleClass: row.vehicle_class,
         price: row.price_snapshot,
         referencePriceMinor: Number(row.reference_price_minor),
+        unusualPriceAboveMinor: unusualPriceThresholdMinor(
+          Number(row.reference_price_minor),
+          this.env.PROPOSAL_UNUSUAL_MULTIPLE,
+        ),
         range: {
           minMinor: Number(row.range_min_minor),
           maxMinor: Number(row.range_max_minor),
           minDzd: Math.ceil(Number(row.range_min_minor) / 100),
           maxDzd: Math.floor(Number(row.range_max_minor) / 100),
           serviceType: row.service_type,
+          enforced: row.range_enforced === true,
         },
         proposal:
           row.proposal_id === null

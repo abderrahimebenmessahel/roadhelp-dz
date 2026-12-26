@@ -354,11 +354,11 @@ export class RoadHelpApiClient {
   }
 
   /**
-   * Submit a whole-dinar price inside the band the server snapshotted on the offer.
+   * Submit any positive whole-dinar price up to the offer's technical ceiling (ADR-0018).
    *
-   * The server validates the band again: a price outside it is refused with the range in the problem
-   * details, and the app blocks it client-side first. The optional idempotency key lets a retried tap
-   * map to the same proposal instead of a second one.
+   * When an administrator explicitly enabled an optional band, those limits are enforced too. The
+   * server validates against the offer's snapshot again; the app checks client-side first. The
+   * optional idempotency key lets a retried tap map to the same proposal instead of a second one.
    */
   async providerProposePrice(
     offerId: string,

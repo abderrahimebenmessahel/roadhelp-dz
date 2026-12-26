@@ -251,7 +251,8 @@ The only path to a price change after confirmation (ADR-0010 §5); writes a new 
 | `expires_at`                         | timestamptz                                                                               | offer response timeout             |
 | `distance_m`, `eta_s`                | int null                                                                                  | OSRM at offer time                 |
 | `reference_price_minor`              | int not null                                                                              | the request's frozen reference     |
-| `range_min_minor`, `range_max_minor` | int not null                                                                              | band snapshotted on the offer      |
+| `range_min_minor`, `range_max_minor` | int not null                                                                              | bounds snapshotted on the offer    |
+| `range_enforced`                     | boolean not null default false                                                            | true only if optional band enabled |
 | `service_type`                       | enum                                                                                      | pricing service whose band applies |
 | `selected_price_minor`               | int null                                                                                  | the price the customer agreed      |
 | `price_source`, `selected_at`        | text null, timestamptz null                                                               | REFERENCE/PROPOSAL + selection     |
@@ -264,14 +265,18 @@ Constraints (ADR-0015):
   one open offer, and waiting for the customer still counts as holding it.
 - `expires_at > created_at` (a check constraint); the pricing columns are positive and the max is at
   least the min.
-- A BEFORE INSERT trigger fills the reference/band/service from the request's frozen quote and the
-  tariff floor/cap if a writer omits them, so an offer without a reference cannot exist.
+- A BEFORE INSERT trigger fills the reference/bounds/service from the request's frozen quote if a
+  writer omits them, so an offer without a reference cannot exist. With the optional range off (the
+  default) it stores the technical bounds 100 .. 1,000,000,000 minor and `range_enforced = false`;
+  the tariff floor/cap does not clamp a proposal (ADR-0018).
 
 ### `proposal_ranges`
 
-`id, service_type enum, vehicle_class enum, min_bp int, max_bp int, updated_by uuid null, created_at,
-updated_at`. Unique `(service_type, vehicle_class)`, check `0 < min_bp <= max_bp <= 20000`. Defaults
-(8000, 15000) are seeded for every pair. Every change is audited (`proposal_range.updated`).
+`id, service_type enum, vehicle_class enum, enabled boolean not null default false, min_bp int,
+max_bp int, updated_by uuid null, created_at, updated_at`. Unique `(service_type, vehicle_class)`,
+check `0 < min_bp <= max_bp <= 20000`. Defaults (8000, 15000) are seeded for every pair but
+`enabled = false` (ADR-0018): the range is OFF unless an administrator explicitly enables it, and
+every change is audited (`proposal_range.updated`) with before/after values including `enabled`.
 
 ### `offer_proposals`
 
@@ -293,7 +298,16 @@ There is **no stored per-provider statistic**. The worker computes one JSON snap
 explicit `PROPOSE` rows only, grouped by vehicle class × distance band × wilaya), suppresses cells
 with fewer than 5 proposals or fewer than 3 providers, and caches it under `market:stats:v1` in Redis.
 Customers and providers see one published cell; admins see every cell and its counts. No individual
-proposal is exposed.
+proposal is exposed. Unbounded proposals (ADR-0018) flow into the same aggregate; `ACCEPT_REFERENCE`
+still never enters it.
+
+### Search widening and decline-all
+
+`service_requests.search_radius_m` (int null, positive when set) stores a per-request widened dispatch
+radius. `POST /v1/requests/{id}/proposals/decline-all` cancels every ACTIVE proposal and open offer
+(append-only status moves), moves `OFFERED -> SEARCHING`, and either waits at the current radius
+(resetting exhausted dispatch attempts) or doubles `search_radius_m` (base 20 km, capped at 100 km)
+for the next dispatch round. An audit row `request.proposals_declined_all` records the choice.
 
 ---
 

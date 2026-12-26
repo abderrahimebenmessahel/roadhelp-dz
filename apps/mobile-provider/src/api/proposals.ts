@@ -7,11 +7,13 @@
  * function here keeps "answered" and "selected" apart, because telling a driver they have a job they
  * do not have is the failure this change exists to prevent.
  *
- * The rules are pure and tested in node:
+ * The rules are pure and tested in node (ADR-0018):
  *  - the whole-dinar input is parsed by hand, because `parseInt("12.5")` is 12 and would silently
  *    submit a price the provider did not type;
- *  - the band check is client-side AND server-side: the client check is a courtesy, the server's is
- *    the authority;
+ *  - any positive whole-dinar price up to the offer's technical ceiling is accepted; an optional
+ *    admin-enabled band is enforced only when the server marks it enforced;
+ *  - a price above the unusual threshold returns a warning flag so the screen can ask for one
+ *    explicit confirmation before sending;
  *  - a SELECTED proposal becomes the job, with the exact points the proposal list carries.
  */
 
@@ -56,18 +58,20 @@ export function parseWholeDinars(text: string): number | null {
 }
 
 /**
- * Check a typed price against the offer's own band.
+ * Check a typed price against the offer's own bounds.
  *
- * The band arrives in minor units and whole dinars; a band with `maxDzd < minDzd` has no whole-dinar
- * price at all, and the only honest answer is to offer the reference acceptance alone.
+ * With the proposal range off (the default), only the technical sanity checks apply: a positive
+ * whole number of dinars up to the offer's snapshotted ceiling. When an administrator explicitly
+ * enabled an optional band, `range.enforced` is true and its minimum/maximum apply too. An enforced
+ * band with `maxDzd < minDzd` has no whole-dinar price, so only reference acceptance is offered.
  */
 export function checkProposalPrice(text: string, range: ProviderProposalRange): ProposalPriceCheck {
-  if (range.maxDzd < range.minDzd) return { ok: false, problem: "unavailable" };
+  if (range.enforced && range.maxDzd < range.minDzd) return { ok: false, problem: "unavailable" };
   const value = parseWholeDinars(text);
   if (value === null) {
     return { ok: false, problem: text.trim().length === 0 ? "empty" : "not_whole" };
   }
-  if (value < range.minDzd) return { ok: false, problem: "below_min" };
+  if (range.enforced && value < range.minDzd) return { ok: false, problem: "below_min" };
   if (value > range.maxDzd) return { ok: false, problem: "above_max" };
   return { ok: true, priceDzd: value };
 }
@@ -91,13 +95,23 @@ export function priceProblemMessageKey(problem: ProposalPriceProblem): string {
  * The input's starting value: the reference price as whole dinars.
  *
  * The reference is stored in centimes and may not be a whole dinar, so it is rounded — and then
- * clamped into the band, because a reference that rounds above `maxDzd` would start the input on a
- * value the send button has to refuse.
+ * clamped into the offer's bounds, because a reference that rounds above `maxDzd` would start the
+ * input on a value the send button has to refuse.
  */
 export function initialProposalDzd(offer: ProviderOffer): number {
-  if (offer.range.maxDzd < offer.range.minDzd) return offer.range.minDzd;
+  if (offer.range.enforced && offer.range.maxDzd < offer.range.minDzd) return offer.range.minDzd;
   const rounded = Math.round(offer.referencePriceMinor / 100);
   return Math.min(Math.max(rounded, offer.range.minDzd), offer.range.maxDzd);
+}
+
+/**
+ * True when a valid price is unusual enough to need a confirmation tap.
+ *
+ * The threshold comes from the server (`unusualPriceAboveMinor`, default 3x the reference), so a
+ * deployment can tune it without shipping a new app build.
+ */
+export function isUnusualProposal(priceDzd: number, offer: ProviderOffer): boolean {
+  return priceDzd * 100 > offer.unusualPriceAboveMinor;
 }
 
 /**

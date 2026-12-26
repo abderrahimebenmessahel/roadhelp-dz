@@ -136,6 +136,7 @@ const REQUEST_ROW = {
   vehicle_class: "CITADINE",
   status: "SEARCHING",
   dispatch_attempts: 0,
+  search_radius_m: null,
   lat: 36.19,
   lng: 5.41,
 };
@@ -172,8 +173,7 @@ function roundHandlers(status = "SEARCHING", attempts = 1): Handler[] {
       rows: [
         {
           reference_minor: 50_000,
-          min_fare_minor: 10_000,
-          max_fare_minor: 800_000,
+          range_enabled: false,
           min_bp: 8000,
           max_bp: 15_000,
         },
@@ -232,6 +232,31 @@ describe("the candidate query", () => {
     expect(call?.values?.[6]).toBe("r-1");
     // The services come from the shared problem map, not from a list written here.
     expect(call?.values?.[3]).toEqual(PROBLEM_TO_SERVICE.FLAT_TYRE);
+  });
+
+  it("uses a request's widened search radius instead of the deployment default", async () => {
+    const { pool, recorded } = scriptedPool(roundHandlers());
+    const service = new DispatchService(pool, routing(), recordingState());
+
+    await service.findCandidates({ ...CONTEXT, searchRadiusMeters: 40_000 });
+
+    const call = recorded.find((entry) => /SELECT provider_id, provider_class/.test(entry.text));
+    expect(call?.values?.[2]).toBe(40_000);
+  });
+
+  it("reads a stored widened radius during a dispatch round", async () => {
+    const handlers = roundHandlers().map((handler) =>
+      handler.match.source.startsWith("SELECT id, customer_id")
+        ? { match: handler.match, rows: [{ ...REQUEST_ROW, search_radius_m: 40_000 }] }
+        : handler,
+    );
+    const { pool, recorded } = scriptedPool(handlers);
+    const service = new DispatchService(pool, routing(), recordingState());
+
+    await service.runRound({ requestId: CONTEXT.requestId, actor: CONTEXT.actor });
+
+    const call = recorded.find((entry) => /SELECT provider_id, provider_class/.test(entry.text));
+    expect(call?.values?.[2]).toBe(40_000);
   });
 
   it("asks for one row per provider, however many matching capabilities they hold", async () => {
@@ -397,12 +422,53 @@ describe("createOffers", () => {
     expect(statements[1]?.values?.[2]).toBe(1);
     expect(statements[1]?.values?.[3]).toBe(60);
     expect(statements[1]?.values?.[4]).toBe(4000);
-    // Every offer carries the same frozen reference, band and pricing service (ADR-0017).
+    // ADR-0018: the range is off by default, so every offer snapshots the technical bounds only:
+    // 1 DZD .. 10,000,000 DZD (minor 100 .. 1,000,000,000), and records that no band was enforced.
     expect(statements[1]?.values?.[6]).toBe(50_000);
-    expect(statements[1]?.values?.[7]).toBe(40_000);
-    expect(statements[1]?.values?.[8]).toBe(75_000);
+    expect(statements[1]?.values?.[7]).toBe(100);
+    expect(statements[1]?.values?.[8]).toBe(1_000_000_000);
     expect(statements[1]?.values?.[9]).toBe("TYRE_CHANGE");
+    expect(statements[1]?.values?.[10]).toBe(false);
     expect(statements[2]?.values?.[2]).toBe(2);
+  });
+
+  it("snapshots an enforced band when an administrator explicitly enabled it", async () => {
+    const handlers = roundHandlers().map((handler) =>
+      handler.match.source.includes("price_snapshot")
+        ? {
+            match: handler.match,
+            rows: [
+              {
+                reference_minor: 50_000,
+                range_enabled: true,
+                min_bp: 8000,
+                max_bp: 15_000,
+              },
+            ],
+          }
+        : handler,
+    );
+    const { pool, recorded } = scriptedPool(handlers);
+    const service = new DispatchService(pool, routing(), recordingState());
+
+    await service.createOffers(CONTEXT, CANDIDATES);
+
+    const insert = recorded.find((entry) => /INSERT INTO offers/.test(entry.text));
+    expect(insert?.values?.[7]).toBe(40_000);
+    expect(insert?.values?.[8]).toBe(75_000);
+    expect(insert?.values?.[10]).toBe(true);
+  });
+
+  it("uses the technical ceiling passed to the dispatcher when the range is off", async () => {
+    const { pool, recorded } = scriptedPool(roundHandlers());
+    const service = new DispatchService(pool, routing(), recordingState(), buildPolicy(), 500);
+
+    await service.createOffers(CONTEXT, CANDIDATES);
+
+    const insert = recorded.find((entry) => /INSERT INTO offers/.test(entry.text));
+    expect(insert?.values?.[7]).toBe(100);
+    expect(insert?.values?.[8]).toBe(50_000);
+    expect(insert?.values?.[10]).toBe(false);
   });
 
   it("refuses to insert offers when the request has no pricing row", async () => {

@@ -139,12 +139,14 @@ const OFFER: ProviderOffer = {
   },
   referencePriceMinor: 218_430,
   range: {
-    minMinor: 174_744,
-    maxMinor: 327_645,
-    minDzd: 1748,
-    maxDzd: 3276,
+    minMinor: 100,
+    maxMinor: 1_000_000_000,
+    minDzd: 1,
+    maxDzd: 10_000_000,
     serviceType: "TYRE_CHANGE",
+    enforced: false,
   },
+  unusualPriceAboveMinor: 655_290,
   proposal: null,
   marketAverage: {
     published: true,
@@ -294,7 +296,7 @@ describe("the status screen's real numbers", () => {
 });
 
 describe("an incoming offer", () => {
-  it("shows the reference price, the band, the frozen breakdown and the market guidance", async () => {
+  it("shows the reference price, free-pricing guidance, the breakdown and the market guidance", async () => {
     mockApi({ listProviderOffers: () => Promise.resolve({ offers: [OFFER] }) });
 
     render(home());
@@ -303,11 +305,11 @@ describe("an incoming offer", () => {
     // The two distances, each at the right scale: 3,1 km to the customer, 3,0 km of trip.
     expect(within(screen.getByTestId("offer-approach-leg")).getByText(/3,1/)).toBeTruthy();
     expect(within(screen.getByTestId("offer-trip-leg")).getByText(/3,0/)).toBeTruthy();
-    // The platform's reference price, and the band a provider's own price must stay inside.
+    // The platform's reference price, and the default open range with its guidance.
     expect(within(screen.getByTestId("offer-reference-price")).getByText(/2 184/)).toBeTruthy();
     expect(within(screen.getByTestId("offer-breakdown")).getByText(/300/)).toBeTruthy();
-    expect(within(screen.getByTestId("offer-range")).getByText(/1 748/)).toBeTruthy();
-    expect(within(screen.getByTestId("offer-range")).getByText(/3 276/)).toBeTruthy();
+    expect(screen.getByTestId("offer-free-pricing")).toBeTruthy();
+    expect(screen.queryByTestId("offer-range")).toBeNull();
     // The aggregate guidance, labelled as such — never another provider's individual price.
     expect(screen.getByText(t("offers.marketAverage"))).toBeTruthy();
     expect(within(screen.getByTestId("offer-market")).getByText(/2 400/)).toBeTruthy();
@@ -315,6 +317,26 @@ describe("an incoming offer", () => {
     expect(screen.getByTestId("offer-countdown")).toBeTruthy();
     // The input starts at the reference, as whole dinars.
     expect(screen.getByDisplayValue("2184")).toBeTruthy();
+  });
+
+  it("shows the configured band when an administrator explicitly enabled it", async () => {
+    const banded: ProviderOffer = {
+      ...OFFER,
+      range: {
+        ...OFFER.range,
+        enforced: true,
+        minDzd: 1748,
+        maxDzd: 3276,
+      },
+    };
+    mockApi({ listProviderOffers: () => Promise.resolve({ offers: [banded] }) });
+
+    render(home());
+
+    expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+    expect(within(screen.getByTestId("offer-range")).getByText(/1 748/)).toBeTruthy();
+    expect(within(screen.getByTestId("offer-range")).getByText(/3 276/)).toBeTruthy();
+    expect(screen.queryByTestId("offer-free-pricing")).toBeNull();
   });
 
   it("says the market average is unavailable rather than inventing one", async () => {
@@ -365,7 +387,17 @@ describe("an incoming offer", () => {
     expect(await screen.findByTestId("offer-waiting")).toBeTruthy();
   });
 
-  it("blocks a price outside the band before any request", async () => {
+  it("allows free price entry and shows the free-pricing note", async () => {
+    mockApi({ listProviderOffers: () => Promise.resolve({ offers: [OFFER] }) });
+
+    render(home());
+
+    expect(await screen.findByTestId("offer-free-pricing")).toBeTruthy();
+    expect(screen.queryByTestId("offer-range")).toBeNull();
+    expect(screen.getByText(t("offers.freePriceNote"))).toBeTruthy();
+  });
+
+  it("blocks a price above the technical ceiling before any request", async () => {
     const providerProposePrice = jest.fn(() => Promise.resolve(ANSWER));
     mockApi({
       listProviderOffers: () => Promise.resolve({ offers: [OFFER] }),
@@ -375,13 +407,35 @@ describe("an incoming offer", () => {
     render(home());
 
     expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
-    fireEvent.changeText(screen.getByTestId("offer-price-input"), "9999");
+    fireEvent.changeText(screen.getByTestId("offer-price-input"), "10000001");
 
     expect(await screen.findByTestId("offer-price-error")).toBeTruthy();
     expect(screen.getByText(t("offers.priceAboveRange"))).toBeTruthy();
     fireEvent.press(screen.getByTestId("offer-propose"));
     expect(providerProposePrice).not.toHaveBeenCalled();
     expect(screen.queryByTestId("offer-waiting")).toBeNull();
+  });
+
+  it("asks for confirmation above the unusual threshold, and sends only on the second tap", async () => {
+    const providerProposePrice = jest.fn(() => Promise.resolve(ANSWER));
+    mockApi({
+      listProviderOffers: () => Promise.resolve({ offers: [OFFER] }),
+      providerProposePrice,
+    });
+
+    render(home());
+
+    expect(await screen.findByTestId("offer-sheet")).toBeTruthy();
+    fireEvent.changeText(screen.getByTestId("offer-price-input"), "7000");
+
+    expect(await screen.findByTestId("offer-unusual-warning")).toBeTruthy();
+    expect(screen.getByText(t("offers.unusualPriceWarning"))).toBeTruthy();
+    fireEvent.press(screen.getByTestId("offer-propose"));
+    expect(providerProposePrice).not.toHaveBeenCalled();
+
+    expect(screen.getByText(t("offers.confirmUnusual"))).toBeTruthy();
+    fireEvent.press(screen.getByTestId("offer-propose"));
+    await waitFor(() => expect(providerProposePrice).toHaveBeenCalledWith("offer-1", 7000));
   });
 
   it("rejects a decimal price instead of truncating it", async () => {

@@ -46,9 +46,15 @@ export const QueueQuerySchema = z
   .strict();
 export type QueueQuery = z.infer<typeof QueueQuerySchema>;
 
-/** A proposal band, in basis points of the reference price. */
+/**
+ * A proposal band, in basis points of the reference price.
+ *
+ * ADR-0018: the range is OFF by default. An administrator may explicitly enable a band per
+ * service × vehicle class; the stored bounds stay available for that decision at any time.
+ */
 export const ProposalRangeUpdateSchema = z
   .object({
+    enabled: z.boolean().default(false),
     minBp: z.number().int().positive().max(20_000),
     maxBp: z.number().int().positive().max(20_000),
   })

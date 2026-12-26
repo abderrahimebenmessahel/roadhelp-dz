@@ -34,6 +34,7 @@ export interface DispatchEngineOptions {
   readonly policy?: Partial<DispatchPolicy>;
   readonly osrmTimeoutMs?: number;
   readonly proposalTtlSeconds?: number;
+  readonly proposalMaxDzd?: number;
 }
 
 /**
@@ -81,6 +82,7 @@ export class DispatchEngine implements DispatchEngineLike {
       }),
       this.state,
       this.policy,
+      options.proposalMaxDzd,
     );
     this.proposals = new ProposalService(this.pool, this.state, options.proposalTtlSeconds ?? 60);
   }

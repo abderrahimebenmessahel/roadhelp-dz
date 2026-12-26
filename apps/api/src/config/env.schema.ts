@@ -117,6 +117,16 @@ export const envSchema = z.object({
   /** How long a driver's proposal stays active while the customer decides (ADR-0017 default 60). */
   PROPOSAL_TTL_SECONDS: z.coerce.number().int().positive().default(60),
   /**
+   * Technical sanity ceiling for one driver proposal, in whole dinars (ADR-0018).
+   * 10,000,000 DZD is not a pricing policy; it only rejects malformed or forged values. The upper
+   * bound keeps `priceDzd * 100` inside PostgreSQL's int4 price column.
+   */
+  PROPOSAL_MAX_DZD: z.coerce.number().int().positive().max(21_474_836).default(10_000_000),
+  /** Show the customer a high-price warning above this multiple of the average or reference. */
+  PROPOSAL_HIGH_PRICE_MULTIPLE: z.coerce.number().positive().max(100).default(2),
+  /** Ask the provider to confirm a price above this multiple of the reference. */
+  PROPOSAL_UNUSUAL_MULTIPLE: z.coerce.number().positive().max(100).default(3),
+  /**
    * How close the provider's reported position must be for an AUTOMATIC arrival.
    *
    * 150 m is wider than the client's own 75 m trigger on purpose: GPS noise between the app's check

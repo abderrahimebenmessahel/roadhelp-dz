@@ -58,10 +58,13 @@ export const ConfirmRequestSchema = z.object({}).strict();
 
 export const AcceptOfferSchema = z.object({}).strict();
 
-/** PROPOSE: a whole-dinar price. The band is checked against the offer's own snapshot server-side. */
+/**
+ * PROPOSE: any positive whole-dinar price (ADR-0018). The offer's snapshotted bounds — the
+ * technical ceiling, plus optional admin-enabled limits — are enforced server-side.
+ */
 export const ProposalPriceSchema = z
   .object({
-    priceDzd: z.number().int().positive().max(1_000_000),
+    priceDzd: z.number().int().positive().max(21_474_836),
   })
   .strict();
 

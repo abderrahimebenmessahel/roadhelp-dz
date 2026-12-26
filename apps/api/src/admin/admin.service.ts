@@ -773,6 +773,7 @@ export class AdminService {
     readonly ranges: readonly {
       readonly serviceType: string;
       readonly vehicleClass: string;
+      readonly enabled: boolean;
       readonly minBp: number;
       readonly maxBp: number;
       readonly updatedAt: string;
@@ -782,11 +783,12 @@ export class AdminService {
     const result = await this.pool.query<{
       service_type: string;
       vehicle_class: string;
+      enabled: boolean;
       min_bp: number;
       max_bp: number;
       updated_at: Date;
     }>(
-      `SELECT service_type::text, vehicle_class::text, min_bp, max_bp, updated_at
+      `SELECT service_type::text, vehicle_class::text, enabled, min_bp, max_bp, updated_at
          FROM proposal_ranges
         ORDER BY service_type, vehicle_class`,
     );
@@ -794,6 +796,7 @@ export class AdminService {
       ranges: result.rows.map((row) => ({
         serviceType: row.service_type,
         vehicleClass: row.vehicle_class,
+        enabled: row.enabled === true,
         minBp: Number(row.min_bp),
         maxBp: Number(row.max_bp),
         updatedAt: row.updated_at.toISOString(),
@@ -810,6 +813,7 @@ export class AdminService {
   ): Promise<{
     readonly serviceType: string;
     readonly vehicleClass: string;
+    readonly enabled: boolean;
     readonly minBp: number;
     readonly maxBp: number;
   }> {
@@ -817,8 +821,8 @@ export class AdminService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const existing = await client.query<{ min_bp: number; max_bp: number }>(
-        `SELECT min_bp, max_bp FROM proposal_ranges
+      const existing = await client.query<{ enabled: boolean; min_bp: number; max_bp: number }>(
+        `SELECT enabled, min_bp, max_bp FROM proposal_ranges
           WHERE service_type = $1::service_type AND vehicle_class = $2::vehicle_class
           FOR UPDATE`,
         [serviceType, vehicleClass],
@@ -829,9 +833,9 @@ export class AdminService {
       }
       await client.query(
         `UPDATE proposal_ranges
-            SET min_bp = $3, max_bp = $4, updated_by = $5, updated_at = now()
+            SET enabled = $3, min_bp = $4, max_bp = $5, updated_by = $6, updated_at = now()
           WHERE service_type = $1::service_type AND vehicle_class = $2::vehicle_class`,
-        [serviceType, vehicleClass, input.minBp, input.maxBp, caller.userId],
+        [serviceType, vehicleClass, input.enabled, input.minBp, input.maxBp, caller.userId],
       );
       await this.audit.recordUsing(client, {
         action: AuditAction.proposalRangeUpdated,
@@ -839,8 +843,12 @@ export class AdminService {
         entityId: `${serviceType}:${vehicleClass}`,
         actorId: caller.userId,
         actorRole: caller.role,
-        before: { minBp: Number(before.min_bp), maxBp: Number(before.max_bp) },
-        after: { minBp: input.minBp, maxBp: input.maxBp },
+        before: {
+          enabled: before.enabled === true,
+          minBp: Number(before.min_bp),
+          maxBp: Number(before.max_bp),
+        },
+        after: { enabled: input.enabled, minBp: input.minBp, maxBp: input.maxBp },
         ip: caller.ip ?? null,
         userAgent: caller.userAgent ?? null,
       });
@@ -848,6 +856,7 @@ export class AdminService {
       return {
         serviceType,
         vehicleClass,
+        enabled: input.enabled,
         minBp: input.minBp,
         maxBp: input.maxBp,
       };

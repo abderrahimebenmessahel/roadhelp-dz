@@ -66,7 +66,8 @@ import { BullMqDispatchQueue } from "./queue.adapter.js";
         routing: RoutingPort,
         state: RequestStateMachine,
         env: Env,
-      ): DispatchService => new DispatchService(pool, routing, state, dispatchPolicyFrom(env)),
+      ): DispatchService =>
+        new DispatchService(pool, routing, state, dispatchPolicyFrom(env), env.PROPOSAL_MAX_DZD),
     },
     {
       provide: ACCEPTANCE_SERVICE,

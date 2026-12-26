@@ -160,14 +160,19 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "offers.total": "المجموع",
     "offers.breakdownUnavailable": "تفصيل السعر غير متوفر لهذا العرض.",
     "offers.referencePrice": "السعر المرجعي",
-    "offers.allowedRange": "النطاق المسموح: {min} – {max}",
+    "offers.allowedRange": "النطاق المفعّل: {min} – {max}",
+    "offers.freePriceNote":
+      "يمكنك إدخال أي سعر صحيح بالدينار. السعر المرجعي ومتوسط أسعار السائقين إرشاد فقط، والقرار لك.",
     "offers.priceInputLabel": "سعرك بالدينار (عدد صحيح)",
     "offers.acceptReference": "قبول بالسعر المرجعي",
     "offers.submitProposal": "إرسال العرض",
     "offers.submitting": "جارٍ إرسال العرض…",
+    "offers.confirmUnusual": "تأكيد السعر وإرساله",
+    "offers.unusualPriceWarning":
+      "سعر غير معتاد: أعلى بكثير من السعر المرجعي. اضغط مرة أخرى للتأكيد.",
     "offers.priceInvalid": "أدخل عدداً صحيحاً من الدينارات، دون كسور.",
-    "offers.priceBelowRange": "السعر أقل من الحد الأدنى للنطاق المسموح.",
-    "offers.priceAboveRange": "السعر أعلى من الحد الأقصى للنطاق المسموح.",
+    "offers.priceBelowRange": "السعر أقل من الحد الأدنى للنطاق المفعّل.",
+    "offers.priceAboveRange": "السعر أعلى من الحد الأقصى المسموح.",
     "offers.proposalUnavailable": "لا يمكن تقديم عرض على هذا الطلب. يمكنك قبول السعر المرجعي.",
     "offers.marketAverage": "متوسط أسعار السائقين",
     "offers.marketMean": "المتوسط",
@@ -181,7 +186,7 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "offers.withdrawing": "جارٍ سحب العرض…",
     "offers.proposalExpiresIn": "ينتهي عرضك بعد",
     "offers.pricingRule":
-      "السعر المرجعي تحدده المنصة. يمكنك قبوله أو تقديم عرض داخل النطاق المسموح؛ ولا يتغيّر السعر بعد اختيار العميل.",
+      "السعر المرجعي تحدده المنصة. يمكنك قبوله أو اقتراح أي سعر صحيح بالدينار؛ ولا يتغيّر السعر بعد اختيار العميل.",
     "offers.waitingRule": "لا يمكن تعديل العرض بعد إرساله. يمكنك سحبه ما دام العميل لم يختر بعد.",
     "offers.result.cancelled": "اختار العميل سائقاً آخر. سيصلك طلب جديد عند توفره.",
     "offers.result.expired": "انتهت مدة عرضك دون أن يختارك العميل.",
@@ -482,14 +487,19 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "offers.total": "Total",
     "offers.breakdownUnavailable": "Le détail du prix n'est pas disponible pour cette offre.",
     "offers.referencePrice": "Prix de référence",
-    "offers.allowedRange": "Fourchette autorisée : {min} – {max}",
+    "offers.allowedRange": "Fourchette activée : {min} – {max}",
+    "offers.freePriceNote":
+      "Vous pouvez saisir tout prix entier positif en dinars. Le prix de référence et la moyenne des chauffeurs sont indicatifs ; vous décidez.",
     "offers.priceInputLabel": "Votre prix en dinars (nombre entier)",
     "offers.acceptReference": "Accepter au prix de référence",
     "offers.submitProposal": "Envoyer l'offre",
     "offers.submitting": "Envoi de l'offre…",
+    "offers.confirmUnusual": "Confirmer et envoyer le prix",
+    "offers.unusualPriceWarning":
+      "Prix inhabituel : bien supérieur au prix de référence. Appuyez à nouveau pour confirmer.",
     "offers.priceInvalid": "Saisissez un nombre entier de dinars, sans décimales.",
-    "offers.priceBelowRange": "Prix inférieur au minimum de la fourchette autorisée.",
-    "offers.priceAboveRange": "Prix supérieur au maximum de la fourchette autorisée.",
+    "offers.priceBelowRange": "Prix inférieur au minimum de la fourchette activée.",
+    "offers.priceAboveRange": "Prix supérieur au maximum autorisé.",
     "offers.proposalUnavailable":
       "Proposition impossible sur cette demande. Vous pouvez accepter le prix de référence.",
     "offers.marketAverage": "Prix moyens des chauffeurs",
@@ -505,7 +515,7 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "offers.withdrawing": "Retrait de l'offre…",
     "offers.proposalExpiresIn": "Votre offre expire dans",
     "offers.pricingRule":
-      "Le prix de référence est fixé par la plateforme. Vous pouvez l'accepter ou proposer un prix dans la fourchette autorisée ; le prix ne change plus après le choix du client.",
+      "Le prix de référence est fixé par la plateforme. Vous pouvez l'accepter ou proposer tout prix entier positif en dinars ; le prix ne change plus après le choix du client.",
     "offers.waitingRule":
       "Une offre envoyée ne se modifie plus. Vous pouvez la retirer tant que le client n'a pas choisi.",
     "offers.result.cancelled":

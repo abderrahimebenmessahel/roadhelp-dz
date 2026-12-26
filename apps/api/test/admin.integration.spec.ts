@@ -721,34 +721,47 @@ describe("the admin surface against a real database", () => {
         .as(stack.seeded.adminUserId, "ADMIN")
         .get("/v1/admin/proposal-ranges");
       expect(listed.status).toBe(200);
-      const ranges = bodyOf<{ ranges: readonly { minBp: number; maxBp: number }[] }>(listed);
+      const ranges = bodyOf<{
+        ranges: readonly { enabled: boolean; minBp: number; maxBp: number }[];
+      }>(listed);
       expect(ranges.ranges.length).toBeGreaterThanOrEqual(30);
+      // ADR-0018: every band ships disabled until an administrator explicitly enables it.
+      expect(ranges.ranges.every((range) => range.enabled === false)).toBe(true);
 
       const updated = await stack.app
         .as(stack.seeded.adminUserId, "ADMIN")
         .put("/v1/admin/proposal-ranges/TYRE_CHANGE/CITADINE")
-        .send({ minBp: 8500, maxBp: 14000 });
+        .send({ enabled: true, minBp: 8500, maxBp: 14000 });
       expect(updated.status, JSON.stringify(updated.body)).toBe(200);
-      expect(bodyOf<{ minBp: number; maxBp: number }>(updated)).toMatchObject({
+      expect(bodyOf<{ enabled: boolean; minBp: number; maxBp: number }>(updated)).toMatchObject({
+        enabled: true,
         minBp: 8500,
         maxBp: 14000,
       });
 
-      const row = await stack.db.client.query<{ min_bp: number; max_bp: number }>(
-        `SELECT min_bp, max_bp FROM proposal_ranges
+      const row = await stack.db.client.query<{
+        enabled: boolean;
+        min_bp: number;
+        max_bp: number;
+      }>(
+        `SELECT enabled, min_bp, max_bp FROM proposal_ranges
           WHERE service_type = 'TYRE_CHANGE' AND vehicle_class = 'CITADINE'`,
       );
-      expect(row.rows[0]).toMatchObject({ min_bp: 8500, max_bp: 14000 });
+      expect(row.rows[0]).toMatchObject({ enabled: true, min_bp: 8500, max_bp: 14000 });
 
       const audit = await stack.db.client.query<{ after: unknown }>(
         `SELECT after FROM audit_log WHERE action = 'proposal_range.updated'`,
       );
-      expect(audit.rows[0]?.after).toMatchObject({ minBp: 8500, maxBp: 14000 });
+      expect(audit.rows[0]?.after).toMatchObject({
+        enabled: true,
+        minBp: 8500,
+        maxBp: 14000,
+      });
 
       const refused = await stack.app
         .as(stack.seeded.moderatorUserId, "MODERATOR")
         .put("/v1/admin/proposal-ranges/TYRE_CHANGE/CITADINE")
-        .send({ minBp: 9000, maxBp: 14000 });
+        .send({ enabled: true, minBp: 9000, maxBp: 14000 });
       expect(refused.status).toBe(403);
     } finally {
       await stopStack(stack);

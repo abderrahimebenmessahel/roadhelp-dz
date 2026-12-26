@@ -170,6 +170,8 @@ export interface OfferProposal {
   readonly offerId: string;
   readonly priceMinor: number;
   readonly priceSource: "REFERENCE" | "PROPOSAL";
+  /** Server-computed flag: above the configured multiple of reference or average (ADR-0018). */
+  readonly highPriceWarning: boolean;
   readonly etaSeconds: number;
   readonly distanceMeters: number | null;
   readonly createdAt: string;
@@ -204,7 +206,11 @@ export interface ProposalBoard {
     readonly maxMinor: number;
     readonly minDzd: number;
     readonly maxDzd: number;
+    /** True only when an administrator explicitly enabled the optional band. */
+    readonly enforced: boolean;
   };
+  readonly highPriceWarningMultiple: number;
+  readonly highPriceWarningThresholdMinor: number;
   readonly budgetMinor: number | null;
   readonly selected: { readonly priceMinor: number; readonly offerId: string | null } | null;
   readonly marketAverage: MarketAverage | null;
@@ -231,6 +237,36 @@ export async function selectProposal(
   );
   if (!response.ok) throw await parseError(response);
   return (await response.json()) as { readonly status: string; readonly agreedPriceMinor: number };
+}
+
+/**
+ * Decline every live proposal and return to waiting.
+ *
+ * `widenSearch: false` waits for a fresh round at the same radius; `true` doubles the dispatch
+ * radius for the next round. The server keeps every declined proposal as CANCELLED evidence.
+ */
+export async function declineAllProposals(
+  id: string,
+  widenSearch: boolean,
+): Promise<{
+  readonly status: string;
+  readonly declinedProposals: number;
+  readonly widenSearch: boolean;
+  readonly searchRadiusMeters: number;
+  readonly dispatchQueued: boolean;
+}> {
+  const response = await apiRequest(`/requests/${encodeURIComponent(id)}/proposals/decline-all`, {
+    method: "POST",
+    body: JSON.stringify({ widenSearch }),
+  });
+  if (!response.ok) throw await parseError(response);
+  return (await response.json()) as {
+    readonly status: string;
+    readonly declinedProposals: number;
+    readonly widenSearch: boolean;
+    readonly searchRadiusMeters: number;
+    readonly dispatchQueued: boolean;
+  };
 }
 
 /** A maximum budget in whole dinars; null clears it. */

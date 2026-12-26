@@ -1,6 +1,6 @@
 # ADR-0010: Prices are computed server-side only
 
-- **Status**: Superseded in part by ADR-0017 — the arithmetic and server-side-only reference remain in force; the final price is the selected proposal
+- **Status**: Superseded in part by ADR-0017 and ADR-0018 — the arithmetic and server-side-only reference remain in force; the tariff floor/cap constrains the reference only, and the final price is the selected (possibly unbounded) proposal
 - **Date**: 2026-11-09
 - **Phase**: 0
 

@@ -1,9 +1,10 @@
 /**
- * The proposal-band matrix and the cached market statistic (ADR-0017).
+ * The optional proposal-band matrix and the cached market statistic (ADR-0017, ADR-0018).
  *
- * The bands are the only pricing input an administrator can change: the reference itself remains the
- * tariff engine's output. Every save is audited server-side; this screen shows the current bands and
- * the aggregates, never an individual driver's proposal.
+ * The range is OFF by default: drivers may propose any positive whole-dinar price up to the
+ * technical ceiling. An administrator can explicitly enable a configured percentage band for a
+ * service × vehicle class if a later legal answer requires it; every save is audited server-side.
+ * The reference itself remains the tariff engine's output.
  */
 
 import { useState, type FormEvent, type ReactElement } from "react";
@@ -46,6 +47,7 @@ export function Pricing({ t, locale, isAdmin }: PricingProps): ReactElement {
             <tr>
               <th scope="col">{t("pricing.service")}</th>
               <th scope="col">{t("pricing.vehicle")}</th>
+              <th scope="col">{t("pricing.enabled")}</th>
               <th scope="col">{t("pricing.min")}</th>
               <th scope="col">{t("pricing.max")}</th>
               <th scope="col">{t("common.none")}</th>
@@ -135,6 +137,7 @@ function RangeRow({
   readonly isAdmin: boolean;
   readonly onSaved: () => void;
 }): ReactElement {
+  const [enabled, setEnabled] = useState(range.enabled);
   const [minPct, setMinPct] = useState(String(range.minBp / 100));
   const [maxPct, setMaxPct] = useState(String(range.maxBp / 100));
   const [busy, setBusy] = useState(false);
@@ -159,6 +162,7 @@ function RangeRow({
       await updateProposalRange(
         range.serviceType,
         range.vehicleClass,
+        enabled,
         Math.round(min * 100),
         Math.round(max * 100),
       );
@@ -176,6 +180,20 @@ function RangeRow({
     <tr>
       <td>{t(`serviceType.${range.serviceType}`)}</td>
       <td>{t(`vehicleClass.${range.vehicleClass}`)}</td>
+      <td>
+        <label className="field__check">
+          <input
+            type="checkbox"
+            checked={enabled}
+            aria-label={`${t("pricing.enabled")} — ${t(`serviceType.${range.serviceType}`)} ${t(
+              `vehicleClass.${range.vehicleClass}`,
+            )}`}
+            disabled={!isAdmin || busy}
+            onChange={(event) => setEnabled(event.target.checked)}
+          />
+          {enabled ? t("pricing.on") : t("pricing.off")}
+        </label>
+      </td>
       <td>
         <input
           className="field__input"

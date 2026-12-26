@@ -144,6 +144,8 @@ describe("the Phase 2 acceptance profile", () => {
       let singleProposalRounds = 0;
       let fulfilled = 0;
       let lostOffers = 0;
+      let lowestFactorBp = Number.POSITIVE_INFINITY;
+      let highestFactorBp = 0;
 
       for (const [index, simulated] of plan.requests.entries()) {
         if (index % 100 === 0)
@@ -185,11 +187,15 @@ describe("the Phase 2 acceptance profile", () => {
           continue;
         }
 
-        // Drivers propose from a deterministic distribution across 80%..150% of the reference. The
-        // reference is 1 245 DZD, so every generated price is a whole dinar inside the default band.
+        // ADR-0018: drivers may propose any positive whole-dinar price. The profile uses a WIDE
+        // deterministic distribution from 50% to 400% of the 1 245 DZD reference — including prices
+        // above the old 80%-150% band — while staying well below the technical sanity ceiling.
         const answered: { proposalId: string }[] = [];
         for (const [position, offer] of round.offers.slice(0, 2).entries()) {
-          const factorBp = 8000 + ((index * 37 + position * 13) % 7000);
+          const spread = Math.floor((index * 35000) / Math.max(1, REQUESTS - 1));
+          const factorBp = Math.min(40000, 5000 + spread + position * 250);
+          lowestFactorBp = Math.min(lowestFactorBp, factorBp);
+          highestFactorBp = Math.max(highestFactorBp, factorBp);
           const priceDzd = Math.round((124_500 * factorBp) / 10_000 / 100);
           const outcome = await proposals.submit(
             offer.offerId,
@@ -262,6 +268,9 @@ describe("the Phase 2 acceptance profile", () => {
       expect(doubleSelections).toBe(0);
       expect(fulfilled).toBe(REQUESTS - lostOffers);
       expect(lostOffers).toBeLessThan(REQUESTS * 0.15);
+      // The profile really covers the wider ADR-0018 distribution, not a narrow old band.
+      expect(lowestFactorBp).toBeLessThan(6500);
+      expect(highestFactorBp).toBeGreaterThan(30000);
 
       const total = await db.client.query("SELECT count(*)::int AS n FROM service_requests");
       expect(Number(total.rows[0]?.["n"])).toBe(REQUESTS);

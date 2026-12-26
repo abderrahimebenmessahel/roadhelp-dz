@@ -103,14 +103,20 @@ GET  /v1/requests/{id}
 GET  /v1/requests/{id}/proposals
 => { "requestId": "…", "status": "OFFERED",
      "reference": { "totalMinor": 480000, "currency": "DZD", … },
-     "range": { "minMinor": 384000, "maxMinor": 720000, "minDzd": 3840, "maxDzd": 7200 },
+     "range": { "minMinor": 100, "maxMinor": 1000000000, "minDzd": 1,
+                "maxDzd": 10000000, "enforced": false },
+     "highPriceWarningMultiple": 2, "highPriceWarningThresholdMinor": 960000,
      "budgetMinor": null, "selected": null,
      "marketAverage": { "meanTotalMinor": 512000, "medianTotalMinor": 500000,
                         "meanPerKmMinor": 64000, "medianPerKmMinor": 62000 } | null,
      "proposals": [ { "proposalId": "…", "priceMinor": 500000, "priceSource": "PROPOSAL",
-                      "etaSeconds": 420, "expiresAt": "…",
+                      "highPriceWarning": false, "etaSeconds": 420, "expiresAt": "…",
                       "provider": { "name": "Karim", "providerClass": "VULCANISATEUR",
                                     "rating": 4.7 } } ] }
+
+# ADR-0018: the range is OFF by default (enforced=false); reference and market average are shown
+# beside every proposal. highPriceWarning is true above PROPOSAL_HIGH_PRICE_MULTIPLE (default 2x)
+# of the reference or published average (lower threshold wins).
 
 POST /v1/requests/{id}/proposals/{proposalId}/select   Idempotency-Key required
 => 200 { "requestId": "…", "status": "ACCEPTED", "agreedPriceMinor": 500000,
@@ -119,6 +125,13 @@ POST /v1/requests/{id}/proposals/{proposalId}/select   Idempotency-Key required
 
 PUT  /v1/requests/{id}/budget  { "maxBudgetDzd": 5200 }   # null clears it
 => 200 { "maxBudgetMinor": 520000, "selected": { "proposalId": "…", … } | null }
+
+POST /v1/requests/{id}/proposals/decline-all  { "widenSearch": false | true }
+=> 200 { "status": "SEARCHING", "declinedProposals": 2, "declinedOffers": 2,
+         "widenSearch": true, "searchRadiusMeters": 40000, "dispatchQueued": true }
+# ADR-0018: cancel every ACTIVE proposal and open offer (append-only), return OFFERED -> SEARCHING,
+# get a fresh dispatch round at the same radius (wait) or at double the radius capped at 100 km
+# (widen). Selecting one proposal still cancels the siblings; only one can ever be selected.
 
 GET  /v1/requests/{id}/market-average
 => 200 { "requestId": "…", "available": true, "marketAverage": { … } }
@@ -152,7 +165,7 @@ The fee is displayed in the cancel confirmation dialog before the request is sen
 ```http
 GET   /v1/providers/me/offers              # open offers, nearest first; points COARSENED (~110 m)
 POST  /v1/offers/{id}/accept-reference     # submit the reference price; wait for the customer
-POST  /v1/offers/{id}/propose              { "priceDzd": 5200 }  # whole dinars, inside the band
+POST  /v1/offers/{id}/propose              { "priceDzd": 5200 }  # any positive whole dinars up to the ceiling
 POST  /v1/offers/{id}/withdraw             # withdraw the active proposal before selection
 POST  /v1/offers/{id}/decline              { "reason": "TOO_FAR" | "BUSY" | "OTHER" }
 GET   /v1/providers/me/proposals           # ACTIVE (waiting), SELECTED, CANCELLED, EXPIRED results
@@ -166,17 +179,23 @@ GET   /v1/providers/me/earnings?month=2026-11
 GET   /v1/providers/me/staging-suggestions
 ```
 
-- An offer answer is a **proposal**, not an acceptance (ADR-0017). `accept-reference` and `propose`
-  each create one ACTIVE proposal and return `waiting: true`; the provider does not hold the job yet.
-  A price outside the offer's snapshot band is `400 invalid_input` with `minDzd`/`maxDzd`. A second
-  proposal on the same offer is `409 conflict` (`proposal_exists`); a repeat at the same price is the
-  same `200` (idempotent).
+- An offer answer is a **proposal**, not an acceptance (ADR-0017/ADR-0018). `accept-reference` and
+  `propose` each create one ACTIVE proposal and return `waiting: true`; the provider does not hold the
+  job yet. A proposal price must be a positive whole number of dinars no higher than the offer's
+  snapshotted technical ceiling (default 10,000,000 DZD); the tariff floor/cap do not constrain a
+  driver's proposal. An enabled optional band is enforced too. A refusal is `400 invalid_input` with
+  `minDzd`/`maxDzd`. A second proposal on the same offer is `409 conflict` (`proposal_exists`); a
+  repeat at the same price is the same `200` (idempotent). The provider offer carries
+  `unusualPriceAboveMinor` (default 3× the reference); the app asks for a confirmation tap above it.
 - `POST /v1/requests/{id}/proposals/{pid}/select` locks the request, then the proposal/offer. Exactly
   one selection wins; a repeat of the same proposal is `200 replayed`; a different proposal after a
   selection is `409 already_selected`. The database has a partial unique index on one ACCEPTED offer
-  per request as the backstop. Tests: `apps/api/test/proposals-http.integration.spec.ts` (band, list,
-  select, replay, double selection), `apps/api/test/simulator.integration.spec.ts` (500 requests, zero
-  double selections, SQL statistics oracle) and `apps/api/test/requests-http.integration.spec.ts`.
+  per request as the backstop. `POST /v1/requests/{id}/proposals/decline-all` lets the customer decline
+  every proposal and wait or widen the search; every declined proposal/offer becomes CANCELLED
+  (append-only) and the request returns to SEARCHING. Tests: `apps/api/test/proposals-http.integration.spec.ts`
+  (unbounded price, optional band, warning, decline-all/widen, list, select, replay, double selection),
+  `apps/api/test/simulator.integration.spec.ts` (500 requests, 50%–400% distribution, zero double
+  selections, SQL statistics oracle) and `apps/api/test/requests-http.integration.spec.ts`.
 - The old `POST /v1/offers/{id}/accept` does **not** exist: a client from the fixed-price build gets a
   404 rather than a silent change of meaning.
 - `POST /v1/providers/me/jobs/{id}/status` validates the transition against the shared state machine
@@ -256,8 +275,8 @@ POST /v1/admin/tariffs                             a NEW version (never an edit)
 GET  /v1/admin/disputes                            DISPUTED requests + ratings that carry a report
 POST /v1/admin/requests/{id}/dispute               DONE -> DISPUTED, reason required
 POST /v1/admin/requests/{id}/resolve               DISPUTED -> RESOLVED, reason required
-GET  /v1/admin/proposal-ranges                     the service × vehicle matrix
-PUT  /v1/admin/proposal-ranges/{service}/{class}   { "minBp": 8000, "maxBp": 15000 }; audited
+GET  /v1/admin/proposal-ranges                     the service × vehicle matrix (enabled=false by default)
+PUT  /v1/admin/proposal-ranges/{service}/{class}   { "enabled": false, "minBp": 8000, "maxBp": 15000 }; audited
 GET  /v1/admin/market-stats                        cached cells, counts and suppression flags
 ```
 

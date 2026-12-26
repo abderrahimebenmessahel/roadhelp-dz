@@ -92,6 +92,8 @@ export function createDispatchEngine(env: NodeJS.ProcessEnv): DispatchEngine {
     // The worker expires overdue proposals too; reading the same variable the API uses keeps both
     // processes on one effective TTL instead of the worker silently falling back to a hard-coded 60.
     proposalTtlSeconds: numberOr(env["PROPOSAL_TTL_SECONDS"], 60),
+    // ADR-0018: the API computes offers with this same technical ceiling; both processes must agree.
+    proposalMaxDzd: numberOr(env["PROPOSAL_MAX_DZD"], 10_000_000),
   });
 }
 

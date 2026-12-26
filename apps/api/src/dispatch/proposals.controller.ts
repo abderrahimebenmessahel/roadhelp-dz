@@ -25,19 +25,28 @@ import {
 } from "@nestjs/common";
 import pg from "pg";
 import {
+  DEFAULT_PROPOSAL_MAX_BP,
+  DEFAULT_PROPOSAL_MIN_BP,
   DomainError,
+  highPriceThresholdMinor,
+  isHighPriceProposal,
   orderProposalsForDisplay,
-  pricingServiceFor,
   proposalBounds,
   type ProblemType,
   type VehicleClass,
 } from "@roadhelp/shared";
-import type { ProposalService, SelectionOutcome } from "@roadhelp/dispatch";
+import {
+  dispatchJobFor,
+  type DispatchQueuePort,
+  type ProposalService,
+  type SelectionOutcome,
+} from "@roadhelp/dispatch";
 import type { Caller } from "../audit/audit-log.service.js";
 import { CurrentCaller, requireCaller } from "../audit/caller.decorator.js";
-import { PG_POOL } from "../app.tokens.js";
+import { ENV_TOKEN, PG_POOL } from "../app.tokens.js";
 import { RealtimeGateway } from "../realtime/realtime.gateway.js";
-import { PROPOSAL_SERVICE } from "./tokens.js";
+import { DISPATCH_QUEUE, PROPOSAL_SERVICE } from "./tokens.js";
+import type { Env } from "../config/env.schema.js";
 import { idempotencyKeyFrom } from "./request.schemas.js";
 import { RequestIdPipe } from "./request-id.pipe.js";
 import { RateLimit, RateLimitGuard } from "./rate-limit.guard.js";
@@ -74,6 +83,8 @@ export class ProposalsController {
     @Inject(MARKET_STATS) private readonly market: MarketStatsService,
     @Inject(PG_POOL) private readonly pool: pg.Pool,
     @Inject(RealtimeGateway) private readonly realtime: RealtimeGateway,
+    @Inject(ENV_TOKEN) private readonly env: Env,
+    @Inject(DISPATCH_QUEUE) private readonly queue: DispatchQueuePort,
   ) {}
 
   /** The live list the customer chooses from. */
@@ -90,29 +101,38 @@ export class ProposalsController {
       throw new Error(`request ${requestId} has no usable reference price in its snapshot`);
     }
 
-    const pricing = await this.pool.query<{
-      min_fare_minor: number;
-      max_fare_minor: number;
-      min_bp: number;
-      max_bp: number;
+    // The bounds shown to the customer come from the latest offer's own snapshot (the same
+    // snapshot every driver answering this request already saw), not from today's admin settings.
+    // With no offer yet, an open-range snapshot is the truthful default.
+    const snapshot = await this.pool.query<{
+      range_min_minor: number;
+      range_max_minor: number;
+      range_enforced: boolean;
     }>(
-      `SELECT t.min_fare_minor, t.max_fare_minor,
-              COALESCE(pr.min_bp, 8000) AS min_bp, COALESCE(pr.max_bp, 15000) AS max_bp
-         FROM service_requests r JOIN tariffs t ON t.id = r.tariff_version_id
-         LEFT JOIN proposal_ranges pr
-           ON pr.service_type = $2::service_type AND pr.vehicle_class = r.vehicle_class
-        WHERE r.id = $1`,
-      [requestId, pricingServiceFor(request.problem_type)],
+      `SELECT range_min_minor, range_max_minor, range_enforced
+         FROM offers WHERE request_id = $1 ORDER BY created_at DESC LIMIT 1`,
+      [requestId],
     );
-    const pricingRow = pricing.rows[0];
-    if (pricingRow === undefined) throw new Error(`request ${requestId} has no pricing row`);
-    const bounds = proposalBounds(
-      referenceMinor,
-      Number(pricingRow.min_bp),
-      Number(pricingRow.max_bp),
-      Number(pricingRow.min_fare_minor),
-      Number(pricingRow.max_fare_minor),
-    );
+    const snapshotRow = snapshot.rows[0];
+    const bounds =
+      snapshotRow === undefined
+        ? proposalBounds(
+            referenceMinor,
+            {
+              enabled: false,
+              minBp: DEFAULT_PROPOSAL_MIN_BP,
+              maxBp: DEFAULT_PROPOSAL_MAX_BP,
+            },
+            this.env.PROPOSAL_MAX_DZD,
+          )
+        : {
+            referenceMinor,
+            minMinor: Number(snapshotRow.range_min_minor),
+            maxMinor: Number(snapshotRow.range_max_minor),
+            minDzd: Math.ceil(Number(snapshotRow.range_min_minor) / 100),
+            maxDzd: Math.floor(Number(snapshotRow.range_max_minor) / 100),
+            rangeEnforced: snapshotRow.range_enforced === true,
+          };
 
     const rows = await this.pool.query<{
       proposal_id: string;
@@ -148,6 +168,12 @@ export class ProposalsController {
       Number(request.distance_m ?? 0),
       request.wilaya,
     );
+    const averageMeanMinor = average !== null && average.published ? average.meanTotalMinor : null;
+    const highPriceWarningThresholdMinor = highPriceThresholdMinor(
+      referenceMinor,
+      averageMeanMinor,
+      this.env.PROPOSAL_HIGH_PRICE_MULTIPLE,
+    );
 
     return {
       requestId,
@@ -163,7 +189,10 @@ export class ProposalsController {
         maxMinor: bounds.maxMinor,
         minDzd: bounds.minDzd,
         maxDzd: bounds.maxDzd,
+        enforced: bounds.rangeEnforced,
       },
+      highPriceWarningMultiple: this.env.PROPOSAL_HIGH_PRICE_MULTIPLE,
+      highPriceWarningThresholdMinor,
       budgetMinor: request.max_budget_minor,
       selected:
         request.agreed_price_minor === null
@@ -179,6 +208,12 @@ export class ProposalsController {
           offerId: row.offer_id,
           priceMinor: Number(row.price_minor),
           priceSource: row.price_source,
+          highPriceWarning: isHighPriceProposal(
+            Number(row.price_minor),
+            referenceMinor,
+            averageMeanMinor,
+            this.env.PROPOSAL_HIGH_PRICE_MULTIPLE,
+          ),
           etaSeconds: Number(row.eta_s ?? 0),
           distanceMeters: row.distance_m === null ? null : Number(row.distance_m),
           createdAt: row.created_at.toISOString(),
@@ -281,6 +316,37 @@ export class ProposalsController {
     };
   }
 
+  /**
+   * Decline every proposal and wait for a fresh round, optionally widening the search radius.
+   * The request returns to SEARCHING and a dispatch job is queued for the next candidates.
+   */
+  @Post(":id/proposals/decline-all")
+  @HttpCode(OK)
+  @RateLimit(DECIDE_PER_MINUTE, 60)
+  async declineAll(
+    @Param("id", RequestIdPipe) requestId: string,
+    @Body() body: unknown,
+    @CurrentCaller() caller: Caller | null,
+  ): Promise<unknown> {
+    const user = requireCaller(caller);
+    if (user.role !== "CUSTOMER") {
+      throw new DomainError("forbidden", "only a CUSTOMER may decline proposals");
+    }
+    const input = parseDeclineAll(body);
+    const outcome = await this.proposals.declineAll(requestId, user.userId, input.widenSearch);
+    await this.queue.enqueueDispatch(dispatchJobFor(requestId, 1));
+    this.realtime.emitToRequest(requestId, "proposals.changed", {
+      requestId,
+      at: new Date().toISOString(),
+    });
+    this.realtime.emitToRequest(requestId, "status.changed", {
+      requestId,
+      to: "SEARCHING",
+      at: new Date().toISOString(),
+    });
+    return { ...outcome, dispatchQueued: true };
+  }
+
   /** The average alone, for the price screen before any proposal exists. */
   @Get(":id/market-average")
   @RateLimit(READ_PER_MINUTE, 60)
@@ -332,6 +398,23 @@ export class ProposalsController {
   }
 }
 
+/** Decline-all body: wait for new proposals, or widen the search radius for the next round. */
+function parseDeclineAll(raw: unknown): { readonly widenSearch: boolean } {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new DomainError("invalid_input", "invalid decline-all body");
+  }
+  const record = raw as Record<string, unknown>;
+  const unknownKeys = Object.keys(record).filter((key) => key !== "widenSearch");
+  if (unknownKeys.length > 0) {
+    throw new DomainError("invalid_input", `unknown decline-all field "${unknownKeys[0] ?? ""}"`);
+  }
+  const value = record["widenSearch"];
+  if (typeof value !== "boolean") {
+    throw new DomainError("invalid_input", "widenSearch must be true or false");
+  }
+  return { widenSearch: value };
+}
+
 /** A whole-dinar budget, or null to clear it. */
 function parseBudget(raw: unknown): { readonly maxBudgetDzd: number | null } {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -344,7 +427,7 @@ function parseBudget(raw: unknown): { readonly maxBudgetDzd: number | null } {
   }
   const value = record["maxBudgetDzd"];
   if (value === null) return { maxBudgetDzd: null };
-  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0 || value > 10_000_000) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0 || value > 21_474_836) {
     throw new DomainError(
       "invalid_input",
       "maxBudgetDzd must be a positive whole number of dinars",

@@ -511,18 +511,23 @@ export interface AcceptedOffer {
 export type ProposalPriceSource = "REFERENCE" | "PROPOSAL";
 
 /**
- * The whole-dinar band an offer was made under, snapshotted on the offer (ADR-0017).
+ * The whole-dinar bounds an offer was made under, snapshotted on the offer (ADR-0018).
  *
- * When no whole dinar exists inside the band, `maxDzd < minDzd` and only the reference is possible.
+ * With the optional range off (the default), `enforced` is false and the only limits are the
+ * technical sanity ceiling: 1 DZD .. the configured ceiling. When an administrator enabled a band,
+ * `enforced` is true and `minDzd`/`maxDzd` are the configured percentage limits. When no whole
+ * dinar exists inside an enforced band, `maxDzd < minDzd` and only the reference is possible.
  */
 export interface ProviderProposalRange {
-  /** The band in minor units, as the server clamped it to the tariff's floor and hard cap. */
+  /** The bounds in minor units: technical ceiling, plus configured limits when enforced. */
   readonly minMinor: number;
   readonly maxMinor: number;
   /** The whole-dinar limits the input must fall inside. */
   readonly minDzd: number;
   readonly maxDzd: number;
   readonly serviceType: ServiceType;
+  /** True only when an administrator explicitly enabled the optional percentage band. */
+  readonly enforced: boolean;
 }
 
 /** The provider's own proposal on one offer. */
@@ -569,9 +574,11 @@ export interface ProviderOffer {
   readonly vehicleClass: VehicleClass;
   /** The customer's frozen reference price. Read, never sent back as a proposal (ADR-0017). */
   readonly price: PriceSnapshot;
-  /** The same reference in minor units, so the proposal band can be checked without re-deriving it. */
+  /** The same reference in minor units, so the proposal bounds can be checked without re-deriving it. */
   readonly referencePriceMinor: number;
   readonly range: ProviderProposalRange;
+  /** Above this multiple of the reference the provider app asks for confirmation (ADR-0018). */
+  readonly unusualPriceAboveMinor: number;
   /** Null until this provider answered; then the active proposal, including its own deadline. */
   readonly proposal: ProviderProposalSummary | null;
   /** Null when the market statistic is below its sample floor or not published yet. */

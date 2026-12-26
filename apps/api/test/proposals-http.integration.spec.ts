@@ -155,17 +155,30 @@ async function insertOffer(
   referenceMinor: number,
   rank: number,
   etaSeconds = 300,
+  bounds: { readonly minMinor: number; readonly maxMinor: number; readonly enforced: boolean } = {
+    minMinor: 100,
+    maxMinor: 1_000_000_000,
+    enforced: false,
+  },
 ): Promise<string> {
-  const min = Math.ceil((referenceMinor * 8000) / 10_000);
-  const max = Math.min(Math.floor((referenceMinor * 15000) / 10_000), 800_000);
   const offerId = randomUUID();
   await stack.db.client.query(
     `INSERT INTO offers
        (id, request_id, provider_id, rank, status, expires_at, distance_m, eta_s,
-        reference_price_minor, range_min_minor, range_max_minor, service_type)
+        reference_price_minor, range_min_minor, range_max_minor, service_type, range_enforced)
      VALUES ($1, $2, $3, $4, 'OFFERED', now() + interval '10 minutes', 4000, $5,
-             $6, $7, $8, 'TYRE_CHANGE')`,
-    [offerId, requestId, providerId, rank, etaSeconds, referenceMinor, min, max],
+             $6, $7, $8, 'TYRE_CHANGE', $9)`,
+    [
+      offerId,
+      requestId,
+      providerId,
+      rank,
+      etaSeconds,
+      referenceMinor,
+      bounds.minMinor,
+      bounds.maxMinor,
+      bounds.enforced,
+    ],
   );
   return offerId;
 }
@@ -206,13 +219,23 @@ describe("the proposal flow", () => {
         .get(`/v1/requests/${requestId}/proposals`);
       expect(listed.status, JSON.stringify(listed.body)).toBe(200);
       const list = listed.body as {
-        proposals: { proposalId: string; priceMinor: number }[];
+        proposals: {
+          proposalId: string;
+          priceMinor: number;
+          highPriceWarning: boolean;
+        }[];
         reference: { totalMinor: number };
-        range: { minDzd: number; maxDzd: number };
+        range: { minDzd: number; maxDzd: number; enforced: boolean };
+        highPriceWarningMultiple: number;
+        highPriceWarningThresholdMinor: number;
       };
       expect(list.proposals).toHaveLength(2);
       expect(list.reference.totalMinor).toBe(referenceMinor);
-      expect(list.range.minDzd).toBeGreaterThan(0);
+      expect(list.range.minDzd).toBe(1);
+      expect(list.range.enforced).toBe(false);
+      expect(list.highPriceWarningMultiple).toBe(2);
+      expect(list.highPriceWarningThresholdMinor).toBe(referenceMinor * 2);
+      expect(list.proposals.every((proposal) => proposal.highPriceWarning === false)).toBe(true);
 
       const selected = await stack.app
         .as(stack.customerId, "CUSTOMER")
@@ -279,7 +302,7 @@ describe("the proposal flow", () => {
     }
   }, 120_000);
 
-  it("refuses a proposal outside the band, and auto-selects the best under a budget", async () => {
+  it("accepts a price above the old band and auto-selects the best under a budget", async () => {
     const stack = await startStack();
     try {
       const { requestId, referenceMinor } = await createOfferedRequest(stack);
@@ -288,23 +311,19 @@ describe("the proposal flow", () => {
       const offer1 = await insertOffer(stack, requestId, p1.providerId, referenceMinor, 1, 900);
       const offer2 = await insertOffer(stack, requestId, p2.providerId, referenceMinor, 2, 120);
 
-      const tooHigh = Math.floor((referenceMinor * 1.6) / 100);
-      const refused = await stack.app
+      // 160% of the reference was refused under the old 80%-150% band; ADR-0018 accepts any positive
+      // whole-dinar price up to the technical ceiling.
+      const generousDzd = Math.ceil((referenceMinor * 1.6) / 100);
+      const accepted = await stack.app
         .as(p1.userId, "PROVIDER")
         .post(`/v1/offers/${offer1}/propose`)
-        .send({ priceDzd: tooHigh });
-      expect(refused.status).toBe(400);
+        .send({ priceDzd: generousDzd });
+      expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+      expect((accepted.body as { proposal: { priceMinor: number } }).proposal.priceMinor).toBe(
+        generousDzd * 100,
+      );
 
-      const cheapDzd = Math.floor((referenceMinor * 0.9) / 100);
       const fastDzd = Math.floor((referenceMinor * 0.95) / 100);
-      expect(
-        (
-          await stack.app
-            .as(p1.userId, "PROVIDER")
-            .post(`/v1/offers/${offer1}/propose`)
-            .send({ priceDzd: cheapDzd })
-        ).status,
-      ).toBe(200);
       expect(
         (
           await stack.app
@@ -328,6 +347,140 @@ describe("the proposal flow", () => {
         [requestId],
       );
       expect(row.rows[0]?.agreed_price_minor).toBe(fastDzd * 100);
+    } finally {
+      await stopStack(stack);
+    }
+  }, 120_000);
+
+  it("enforces an optional band only when an administrator explicitly enabled it", async () => {
+    const stack = await startStack();
+    try {
+      const { requestId, referenceMinor } = await createOfferedRequest(stack);
+      const p1 = await insertProvider(stack.db.client, "Banded");
+      const offer = await insertOffer(stack, requestId, p1.providerId, referenceMinor, 1, 300, {
+        minMinor: Math.ceil(referenceMinor * 0.8),
+        maxMinor: Math.floor(referenceMinor * 1.5),
+        enforced: true,
+      });
+
+      const tooHigh = Math.ceil((referenceMinor * 1.6) / 100);
+      const refused = await stack.app
+        .as(p1.userId, "PROVIDER")
+        .post(`/v1/offers/${offer}/propose`)
+        .send({ priceDzd: tooHigh });
+      expect(refused.status).toBe(400);
+
+      const listed = await stack.app
+        .as(stack.customerId, "CUSTOMER")
+        .get(`/v1/requests/${requestId}/proposals`);
+      expect(listed.status).toBe(200);
+      expect((listed.body as { range: { enforced: boolean } }).range.enforced).toBe(true);
+    } finally {
+      await stopStack(stack);
+    }
+  }, 120_000);
+
+  it("flags a high price for the customer without refusing it", async () => {
+    const stack = await startStack();
+    try {
+      const { requestId, referenceMinor } = await createOfferedRequest(stack);
+      const p1 = await insertProvider(stack.db.client, "Expensive");
+      const offer = await insertOffer(stack, requestId, p1.providerId, referenceMinor, 1, 300);
+      const highDzd = Math.ceil((referenceMinor * 3.1) / 100);
+
+      const proposed = await stack.app
+        .as(p1.userId, "PROVIDER")
+        .post(`/v1/offers/${offer}/propose`)
+        .send({ priceDzd: highDzd });
+      expect(proposed.status, JSON.stringify(proposed.body)).toBe(200);
+
+      const listed = await stack.app
+        .as(stack.customerId, "CUSTOMER")
+        .get(`/v1/requests/${requestId}/proposals`);
+      const body = listed.body as {
+        proposals: { priceMinor: number; highPriceWarning: boolean }[];
+        highPriceWarningThresholdMinor: number;
+      };
+      expect(body.proposals[0]?.priceMinor).toBe(highDzd * 100);
+      expect(body.proposals[0]?.highPriceWarning).toBe(true);
+      expect(body.highPriceWarningThresholdMinor).toBe(referenceMinor * 2);
+    } finally {
+      await stopStack(stack);
+    }
+  }, 120_000);
+
+  it("lets the customer decline every proposal, wait, or widen the search", async () => {
+    const stack = await startStack();
+    try {
+      const { requestId, referenceMinor } = await createOfferedRequest(stack);
+      const p1 = await insertProvider(stack.db.client, "One");
+      const p2 = await insertProvider(stack.db.client, "Two");
+      const offer1 = await insertOffer(stack, requestId, p1.providerId, referenceMinor, 1, 300);
+      const offer2 = await insertOffer(stack, requestId, p2.providerId, referenceMinor, 2, 600);
+      for (const [index, offer] of [offer1, offer2].entries()) {
+        const userId = index === 0 ? p1.userId : p2.userId;
+        const response = await stack.app
+          .as(userId, "PROVIDER")
+          .post(`/v1/offers/${offer}/propose`)
+          .send({ priceDzd: Math.round(referenceMinor / 100) + index });
+        expect(response.status, JSON.stringify(response.body)).toBe(200);
+      }
+
+      // Wait: decline all, keep the same radius, request returns to SEARCHING.
+      const waiting = await stack.app
+        .as(stack.customerId, "CUSTOMER")
+        .post(`/v1/requests/${requestId}/proposals/decline-all`)
+        .send({ widenSearch: false });
+      expect(waiting.status, JSON.stringify(waiting.body)).toBe(200);
+      expect(waiting.body).toMatchObject({
+        status: "SEARCHING",
+        declinedProposals: 2,
+        declinedOffers: 2,
+        widenSearch: false,
+        searchRadiusMeters: 20_000,
+        dispatchQueued: true,
+      });
+      const rows = await stack.db.client.query<{
+        status: string;
+        proposal_status: string;
+        search_radius_m: number | null;
+      }>(
+        `SELECT r.status::text, p.status AS proposal_status, r.search_radius_m
+           FROM service_requests r JOIN offer_proposals p ON p.request_id = r.id
+          WHERE r.id = $1`,
+        [requestId],
+      );
+      expect(rows.rows.every((row) => row.status === "SEARCHING")).toBe(true);
+      expect(rows.rows.every((row) => row.proposal_status === "CANCELLED")).toBe(true);
+      expect(rows.rows[0]?.search_radius_m).toBeNull();
+
+      const offers = await stack.db.client.query<{ status: string }>(
+        `SELECT status::text FROM offers WHERE request_id = $1`,
+        [requestId],
+      );
+      expect(offers.rows.every((row) => row.status === "CANCELLED")).toBe(true);
+
+      // Widen: same request, search radius doubles and the audit trail records the choice.
+      const widened = await stack.app
+        .as(stack.customerId, "CUSTOMER")
+        .post(`/v1/requests/${requestId}/proposals/decline-all`)
+        .send({ widenSearch: true });
+      expect(widened.status, JSON.stringify(widened.body)).toBe(200);
+      expect(widened.body).toMatchObject({
+        status: "SEARCHING",
+        widenSearch: true,
+        searchRadiusMeters: 40_000,
+      });
+      const radius = await stack.db.client.query<{ search_radius_m: number }>(
+        `SELECT search_radius_m FROM service_requests WHERE id = $1`,
+        [requestId],
+      );
+      expect(radius.rows[0]?.search_radius_m).toBe(40_000);
+      const audit = await stack.db.client.query<{ action: string }>(
+        `SELECT action FROM audit_log WHERE entity_id = $1 AND action = 'request.proposals_declined_all'`,
+        [requestId],
+      );
+      expect(audit.rowCount).toBe(2);
     } finally {
       await stopStack(stack);
     }

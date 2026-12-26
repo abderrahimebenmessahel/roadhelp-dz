@@ -327,6 +327,83 @@ test.describe("the request flow", () => {
     await expect(page.getByText("شكراً على تقييمك")).toBeVisible();
   });
 
+  test("unbounded proposals show guidance, warn on a high price, and can be declined to widen", async ({
+    page,
+    request,
+  }) => {
+    const provider = eligibleProvider("TYRE_CHANGE", "CITADINE");
+    expect(
+      provider,
+      "no online CITADINE tyre provider exists in the seeded stack; run `pnpm db:migrate && pnpm seed`",
+    ).not.toBeNull();
+    if (provider === null) return;
+
+    const session = await login(request);
+    await signIn(page, session);
+    await page.goto("/");
+
+    const ids = { current: "" };
+    page.on("response", async (response) => {
+      if (!/\/v1\/requests$/.test(new URL(response.url()).pathname)) return;
+      const body = (await response.json().catch(() => null)) as { id?: unknown } | null;
+      if (typeof body?.id === "string") ids.current = body.id;
+    });
+
+    const pin = pinNear(provider);
+    await page.getByRole("button", { name: "عجلة مسطّحة" }).click();
+    await page.getByRole("button", { name: "سيارة صغيرة" }).click();
+    await page.getByLabel("أو كتب الإحداثيات يدوياً").fill(`${pin.lat}, ${pin.lng}`);
+    await page.getByRole("button", { name: "استعمل هاذ الإحداثيات" }).click();
+    await page.getByRole("button", { name: "الخطوة التالية" }).click();
+    await page.getByRole("button", { name: "بلا وجهة (نصلحو هنا)" }).click();
+    await page.getByRole("button", { name: "الخطوة التالية" }).click();
+    await expect(page.getByTestId("price")).toBeVisible();
+    await page.getByRole("button", { name: "وافقنا، نبعثوا لميكانيكي" }).click();
+    await expect(page.getByTestId("proposals")).toBeVisible();
+
+    const requestId = ids.current;
+    expect(requestId, "the app's POST was not answered with a request id").not.toBe("");
+    const providerSession = await loginWithPhone(request, provider.phone);
+    const providerToken = providerSession.accessToken;
+    const offerId = await waitForOffer(request, providerToken, requestId);
+
+    // Read the frozen reference from the server, then propose 3.2x it through the real provider
+    // route. ADR-0018 accepts it and the customer screen must warn, not refuse.
+    const board = await request.get(`${API}/requests/${requestId}/proposals`, {
+      headers: { authorization: `Bearer ${session.accessToken}` },
+    });
+    expect(board.ok()).toBeTruthy();
+    const boardBody = (await board.json()) as { reference: { totalMinor: number } };
+    const highDzd = Math.ceil((boardBody.reference.totalMinor * 3.2) / 100);
+    const proposed = await request.post(`${API}/offers/${offerId}/propose`, {
+      headers: { authorization: `Bearer ${providerToken}` },
+      data: { priceDzd: highDzd },
+    });
+    expect(proposed.ok(), await proposed.text()).toBeTruthy();
+    const proposalId = ((await proposed.json()) as { proposal: { proposalId: string } }).proposal
+      .proposalId;
+
+    await expect(page.getByTestId(`proposal-choose-${proposalId}`)).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId("proposal-one-only")).toContainText("عرض سائق واحد");
+    await expect(page.getByTestId(`proposal-guidance-${proposalId}`)).toContainText("المرجع");
+    await expect(page.getByTestId(`proposal-guidance-${proposalId}`)).toContainText(
+      "متوسط السائقين",
+    );
+    await expect(page.getByTestId(`proposal-warning-${proposalId}`)).toContainText("سعر مرتفع");
+
+    // Decline every proposal and widen the search: the request returns to waiting.
+    await page.getByTestId("proposal-decline-widen").click();
+    await expect(page.getByTestId("proposal-waiting")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId(`proposal-choose-${proposalId}`)).toHaveCount(0);
+    const after = await request.get(`${API}/requests/${requestId}`, {
+      headers: { authorization: `Bearer ${session.accessToken}` },
+    });
+    expect(after.ok()).toBeTruthy();
+    expect(((await after.json()) as { status: string }).status).toBe("SEARCHING");
+  });
+
   test("cancelling shows the fee rules before it charges anything", async ({ page, request }) => {
     const session = await login(request);
     await signIn(page, session);

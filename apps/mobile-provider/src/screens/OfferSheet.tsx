@@ -29,6 +29,7 @@ import { isPoint } from "../api/geo";
 import {
   checkProposalPrice,
   initialProposalDzd,
+  isUnusualProposal,
   priceProblemMessageKey,
   waitingPriceMinor,
 } from "../api/proposals";
@@ -87,13 +88,19 @@ export function OfferSheet({
 
   const [priceText, setPriceText] = useState(() => String(initialProposalDzd(item)));
   const [pending, setPending] = useState<PendingAction | null>(null);
+  // A second tap is required for an unusual price; changing the price resets that confirmation.
+  const [confirmUnusual, setConfirmUnusual] = useState(false);
   // The parent owns `busy`; when it comes back false the action that set `pending` has finished.
   useEffect(() => {
     if (!busy) setPending(null);
   }, [busy]);
+  useEffect(() => {
+    setConfirmUnusual(false);
+  }, [priceText, item.offerId]);
 
   const waiting = item.status === "PROPOSED";
   const check = checkProposalPrice(priceText, item.range);
+  const unusual = check.ok && isUnusualProposal(check.priceDzd, item);
   const expired = offer.expired;
   const disabled = busy || expired;
 
@@ -274,16 +281,22 @@ export function OfferSheet({
             )}
           </View>
 
-          {rangeAvailable ? (
-            <Text style={styles.range} testID="offer-range">
-              {t("offers.allowedRange", {
-                min: formatMoney(item.range.minDzd * 100, currency, locale),
-                max: formatMoney(item.range.maxDzd * 100, currency, locale),
-              })}
-            </Text>
+          {item.range.enforced ? (
+            rangeAvailable ? (
+              <Text style={styles.range} testID="offer-range">
+                {t("offers.allowedRange", {
+                  min: formatMoney(item.range.minDzd * 100, currency, locale),
+                  max: formatMoney(item.range.maxDzd * 100, currency, locale),
+                })}
+              </Text>
+            ) : (
+              <Text style={styles.range} testID="offer-range">
+                {t("offers.proposalUnavailable")}
+              </Text>
+            )
           ) : (
-            <Text style={styles.range} testID="offer-range">
-              {t("offers.proposalUnavailable")}
+            <Text style={styles.range} testID="offer-free-pricing">
+              {t("offers.freePriceNote")}
             </Text>
           )}
 
@@ -310,6 +323,16 @@ export function OfferSheet({
               {t(priceProblemMessageKey(check.problem))}
             </Text>
           )}
+
+          {unusual ? (
+            <Text
+              style={styles.unusual}
+              testID="offer-unusual-warning"
+              accessibilityLiveRegion="polite"
+            >
+              {t("offers.unusualPriceWarning")}
+            </Text>
+          ) : null}
         </>
       )}
 
@@ -364,12 +387,20 @@ export function OfferSheet({
             testID="offer-propose"
             onPress={() => {
               if (disabled || !check.ok) return;
+              if (unusual && !confirmUnusual) {
+                setConfirmUnusual(true);
+                return;
+              }
               setPending("proposal");
               onPropose(item, check.priceDzd);
             }}
             style={[styles.propose, disabled || !check.ok ? styles.disabled : undefined]}
           >
-            {pending === "proposal" && busy ? t("offers.submitting") : t("offers.submitProposal")}
+            {pending === "proposal" && busy
+              ? t("offers.submitting")
+              : unusual && confirmUnusual
+                ? t("offers.confirmUnusual")
+                : t("offers.submitProposal")}
           </Text>
           <Text
             accessibilityRole="button"
@@ -495,6 +526,7 @@ const styles = StyleSheet.create({
   marketKey: { fontSize: 11, color: "#5b6863" },
   marketValue: { fontSize: 12, fontWeight: "700", color: "#14201c" },
   range: { fontSize: 12, color: "#3d4a45", textAlign: align() },
+  unusual: { fontSize: 12, color: "#8a3b12", textAlign: align(), fontWeight: "600" },
   inputRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   inputLabel: { flexShrink: 1, fontSize: 13, color: "#3d4a45", textAlign: align() },
   input: {

@@ -17,6 +17,7 @@ import {
   checkProposalPrice,
   initialProposalDzd,
   isProposalResult,
+  isUnusualProposal,
   offerWithAnswer,
   parseWholeDinars,
   priceProblemMessageKey,
@@ -40,12 +41,14 @@ function offer(overrides: Partial<ProviderOffer> = {}): ProviderOffer {
     price: { totalMinor: 218_430, currency: "DZD", distanceMeters: 3040, capApplied: false },
     referencePriceMinor: 218_430,
     range: {
-      minMinor: 174_744,
-      maxMinor: 327_645,
-      minDzd: 1748,
-      maxDzd: 3276,
+      minMinor: 100,
+      maxMinor: 1_000_000_000,
+      minDzd: 1,
+      maxDzd: 10_000_000,
       serviceType: "TYRE_CHANGE",
+      enforced: false,
     },
+    unusualPriceAboveMinor: 655_290,
     proposal: null,
     marketAverage: null,
     pickup: { lat: 36.204, lng: 5.427 },
@@ -87,20 +90,31 @@ describe("a typed price", () => {
     expect(parseWholeDinars("99999999999999999999")).toBeNull();
   });
 
-  it("blocks a price outside the band, and names which side it passed", () => {
+  it("accepts any positive whole-dinar price up to the technical ceiling by default", () => {
     const range = offer().range;
+
+    expect(checkProposalPrice("1", range)).toEqual({ ok: true, priceDzd: 1 });
+    expect(checkProposalPrice("2184", range)).toEqual({ ok: true, priceDzd: 2184 });
+    expect(checkProposalPrice("9999", range)).toEqual({ ok: true, priceDzd: 9999 });
+    expect(checkProposalPrice("10000000", range)).toEqual({ ok: true, priceDzd: 10_000_000 });
+    expect(checkProposalPrice("10000001", range)).toEqual({ ok: false, problem: "above_max" });
+    expect(checkProposalPrice("0", range)).toEqual({ ok: false, problem: "not_whole" });
+    expect(checkProposalPrice("abc", range)).toEqual({ ok: false, problem: "not_whole" });
+    expect(checkProposalPrice("", range)).toEqual({ ok: false, problem: "empty" });
+  });
+
+  it("enforces an optional admin-enabled band when the server marks it enforced", () => {
+    const range = { ...offer().range, enforced: true, minDzd: 1748, maxDzd: 3276 };
 
     expect(checkProposalPrice("1747", range)).toEqual({ ok: false, problem: "below_min" });
     expect(checkProposalPrice("3277", range)).toEqual({ ok: false, problem: "above_max" });
-    expect(checkProposalPrice("abc", range)).toEqual({ ok: false, problem: "not_whole" });
-    expect(checkProposalPrice("", range)).toEqual({ ok: false, problem: "empty" });
     // The boundaries themselves are allowed: the server accepts min and max inclusive.
     expect(checkProposalPrice("1748", range)).toEqual({ ok: true, priceDzd: 1748 });
     expect(checkProposalPrice("3276", range)).toEqual({ ok: true, priceDzd: 3276 });
   });
 
-  it("says a band with no whole dinar cannot take a proposal", () => {
-    const empty = { ...offer().range, minDzd: 10, maxDzd: 9 };
+  it("says an enforced band with no whole dinar cannot take a proposal", () => {
+    const empty = { ...offer().range, enforced: true, minDzd: 10, maxDzd: 9 };
 
     expect(checkProposalPrice("10", empty)).toEqual({ ok: false, problem: "unavailable" });
     expect(priceProblemMessageKey("unavailable")).toBe("offers.proposalUnavailable");
@@ -109,11 +123,21 @@ describe("a typed price", () => {
     expect(priceProblemMessageKey("not_whole")).toBe("offers.priceInvalid");
   });
 
-  it("starts the input at the reference, rounded into the band", () => {
+  it("starts the input at the reference, rounded into the offer bounds", () => {
     expect(initialProposalDzd(offer())).toBe(2184);
+    const band = {
+      ...offer(),
+      range: { ...offer().range, enforced: true, minDzd: 1748, maxDzd: 3276 },
+    };
     // A reference that rounds above the ceiling starts at the ceiling rather than on an invalid value.
-    expect(initialProposalDzd(offer({ referencePriceMinor: 327_699 }))).toBe(3276);
-    expect(initialProposalDzd(offer({ referencePriceMinor: 100 }))).toBe(1748);
+    expect(initialProposalDzd({ ...band, referencePriceMinor: 327_699 })).toBe(3276);
+    expect(initialProposalDzd({ ...band, referencePriceMinor: 100 })).toBe(1748);
+  });
+
+  it("flags a price above the server-supplied unusual threshold", () => {
+    expect(isUnusualProposal(6552, offer())).toBe(false);
+    expect(isUnusualProposal(6553, offer())).toBe(true);
+    expect(isUnusualProposal(1, offer())).toBe(false);
   });
 });
 

@@ -18,6 +18,7 @@
 import type pg from "pg";
 import {
   DEFAULT_PROPOSAL_MAX_BP,
+  DEFAULT_PROPOSAL_MAX_DZD,
   DEFAULT_PROPOSAL_MIN_BP,
   DEFAULT_DISPATCH_POLICY,
   PROBLEM_TO_SERVICE,
@@ -120,9 +121,9 @@ const RECENT_LOAD_SQL = `
 const INSERT_OFFER_SQL = `
   INSERT INTO offers (
     request_id, provider_id, rank, status, expires_at, distance_m, eta_s,
-    reference_price_minor, range_min_minor, range_max_minor, service_type
+    reference_price_minor, range_min_minor, range_max_minor, service_type, range_enforced
   )
-  VALUES ($1, $2, $3, 'OFFERED', now() + make_interval(secs => $4), $5, $6, $7, $8, $9, $10)
+  VALUES ($1, $2, $3, 'OFFERED', now() + make_interval(secs => $4), $5, $6, $7, $8, $9, $10, $11)
   RETURNING id
 `;
 
@@ -134,12 +135,10 @@ const INSERT_OFFER_SQL = `
  */
 const PRICING_SQL = `
   SELECT (r.price_snapshot->>'totalMinor')::int AS reference_minor,
-         t.min_fare_minor,
-         t.max_fare_minor,
+         COALESCE(pr.enabled, false) AS range_enabled,
          COALESCE(pr.min_bp, $3) AS min_bp,
          COALESCE(pr.max_bp, $4) AS max_bp
     FROM service_requests r
-    JOIN tariffs t ON t.id = r.tariff_version_id
     LEFT JOIN proposal_ranges pr
       ON pr.service_type = $2::service_type AND pr.vehicle_class = r.vehicle_class
    WHERE r.id = $1
@@ -162,7 +161,7 @@ const RECORD_OFFERED_PROVIDERS_SQL = `
 /** The request row a dispatch round needs, read in one trip. */
 const LOAD_REQUEST_SQL = `
   SELECT id, customer_id, problem_type, vehicle_class, status, dispatch_attempts,
-         ST_Y(pickup::geometry) AS lat, ST_X(pickup::geometry) AS lng
+         search_radius_m, ST_Y(pickup::geometry) AS lat, ST_X(pickup::geometry) AS lng
   FROM service_requests WHERE id = $1
 `;
 
@@ -215,6 +214,8 @@ export interface DispatchContext {
   readonly problemType: ProblemType;
   readonly vehicleClass: VehicleClass;
   readonly actor: Actor;
+  /** A per-request widened radius; dispatch uses the larger of this and the policy default. */
+  readonly searchRadiusMeters?: number | undefined;
 }
 
 export class DispatchService {
@@ -223,6 +224,7 @@ export class DispatchService {
     private readonly routing: RoutingPort,
     private readonly state: RequestStateMachine,
     private readonly policy: DispatchPolicy = DEFAULT_DISPATCH_POLICY,
+    private readonly proposalMaxDzd: number = DEFAULT_PROPOSAL_MAX_DZD,
   ) {}
 
   /**
@@ -247,6 +249,7 @@ export class DispatchService {
       problemType: loaded.problemType,
       vehicleClass: loaded.vehicleClass,
       actor: request.actor,
+      searchRadiusMeters: loaded.searchRadiusMeters ?? undefined,
     };
 
     const candidates = await this.findCandidates(context);
@@ -266,6 +269,7 @@ export class DispatchService {
     status: RequestStatus;
     lat: number;
     lng: number;
+    searchRadiusMeters: number | null;
   }> {
     const result = await this.pool.query<{
       customer_id: string;
@@ -274,6 +278,7 @@ export class DispatchService {
       status: RequestStatus;
       lat: number;
       lng: number;
+      search_radius_m?: number | null;
     }>(LOAD_REQUEST_SQL, [requestId]);
     const row = result.rows[0];
     if (row === undefined) {
@@ -288,6 +293,10 @@ export class DispatchService {
       status: row.status,
       lat: Number(row.lat),
       lng: Number(row.lng),
+      searchRadiusMeters:
+        row.search_radius_m === null || row.search_radius_m === undefined
+          ? null
+          : Number(row.search_radius_m),
     };
   }
 
@@ -304,7 +313,7 @@ export class DispatchService {
     }>(CANDIDATE_SQL, [
       context.pickup.lng,
       context.pickup.lat,
-      this.policy.searchRadiusMeters,
+      Math.max(context.searchRadiusMeters ?? 0, this.policy.searchRadiusMeters),
       [...services],
       context.vehicleClass,
       this.policy.candidateLimit,
@@ -376,8 +385,7 @@ export class DispatchService {
 
       const pricing = await client.query<{
         reference_minor: number;
-        min_fare_minor: number;
-        max_fare_minor: number;
+        range_enabled: boolean;
         min_bp: number;
         max_bp: number;
       }>(PRICING_SQL, [
@@ -395,10 +403,12 @@ export class DispatchService {
       }
       const bounds = proposalBounds(
         Number(price.reference_minor),
-        Number(price.min_bp),
-        Number(price.max_bp),
-        Number(price.min_fare_minor),
-        Number(price.max_fare_minor),
+        {
+          enabled: price.range_enabled === true,
+          minBp: Number(price.min_bp),
+          maxBp: Number(price.max_bp),
+        },
+        this.proposalMaxDzd,
       );
 
       const offers: { offerId: string; providerId: string }[] = [];
@@ -415,6 +425,7 @@ export class DispatchService {
             bounds.minMinor,
             bounds.maxMinor,
             pricingServiceFor(context.problemType),
+            bounds.rangeEnforced,
           ]);
           const offerId = inserted.rows[0]?.["id"];
           if (offerId === undefined) {

@@ -299,6 +299,8 @@ export async function directoryDecision(
 export interface ProposalRange {
   readonly serviceType: string;
   readonly vehicleClass: string;
+  /** ADR-0018: optional band, OFF by default; turning it on enforces minBp..maxBp. */
+  readonly enabled: boolean;
   readonly minBp: number;
   readonly maxBp: number;
   readonly updatedAt: string;
@@ -329,13 +331,14 @@ export async function proposalRanges(): Promise<readonly ProposalRange[]> {
 export async function updateProposalRange(
   serviceType: string,
   vehicleClass: string,
+  enabled: boolean,
   minBp: number,
   maxBp: number,
 ): Promise<ProposalRange> {
   return readJson<ProposalRange>(
     await apiRequest(
       `/admin/proposal-ranges/${encodeURIComponent(serviceType)}/${encodeURIComponent(vehicleClass)}`,
-      { method: "PUT", body: JSON.stringify({ minBp, maxBp }) },
+      { method: "PUT", body: JSON.stringify({ enabled, minBp, maxBp }) },
     ),
   );
 }

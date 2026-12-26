@@ -189,7 +189,10 @@ const FR: Catalog = {
 
   "pricing.title": "Prix de référence et propositions",
   "pricing.intro":
-    "Le prix de référence reste celui du tarif. Le chauffeur répond au prix de référence ou propose un prix dans la bande ; le client choisit.",
+    "Le prix de référence reste celui du tarif. Par défaut, le chauffeur peut proposer tout prix entier positif en dinars ; la fourchette en pourcentage est optionnelle et désactivée. Le client choisit.",
+  "pricing.enabled": "Fourchette activée",
+  "pricing.on": "Activée",
+  "pricing.off": "Désactivée",
   "pricing.service": "Type de service",
   "pricing.vehicle": "Catégorie de véhicule",
   "pricing.min": "Minimum (%)",
@@ -403,7 +406,10 @@ const AR: Catalog = {
 
   "pricing.title": "السعر المرجعي وعروض السائقين",
   "pricing.intro":
-    "السعر المرجعي يبقى من نظام التسعيرة. يقبل السائق السعر المرجعي أو يقدم سعراً داخل النطاق، ثم يختار العميل.",
+    "السعر المرجعي يبقى من نظام التسعيرة. افتراضياً يمكن للسائق اقتراح أي سعر صحيح بالدينار؛ النطاق النسبي اختياري ومعطّل. ثم يختار العميل.",
+  "pricing.enabled": "تفعيل النطاق",
+  "pricing.on": "مفعّل",
+  "pricing.off": "معطّل",
   "pricing.service": "نوع الخدمة",
   "pricing.vehicle": "فئة المركبة",
   "pricing.min": "الحد الأدنى (%)",

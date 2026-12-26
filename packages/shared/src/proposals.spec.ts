@@ -1,13 +1,23 @@
 import { describe, expect, it } from "vitest";
 import {
   bestProposalWithinBudget,
+  DEFAULT_PROPOSAL_MAX_DZD,
+  DEFAULT_HIGH_PRICE_WARNING_MULTIPLE,
+  DEFAULT_PROPOSAL_MIN_BP,
+  DEFAULT_PROPOSAL_MAX_BP,
+  DEFAULT_PROPOSAL_RANGE_ENABLED,
+  DEFAULT_UNUSUAL_PRICE_MULTIPLE,
+  MAX_PROPOSAL_MAX_DZD,
   distanceBand,
   hasWholeDinarProposal,
+  highPriceThresholdMinor,
+  isHighPriceProposal,
   orderProposalsForDisplay,
   pricingServiceFor,
   proposalBounds,
   proposalPriceMinor,
   publishableMarket,
+  unusualPriceThresholdMinor,
   type OrderableProposal,
 } from "./proposals.js";
 
@@ -19,82 +29,174 @@ const proposal = (overrides: Partial<OrderableProposal> = {}): OrderableProposal
   ...overrides,
 });
 
-describe("proposalBounds", () => {
-  it("applies the configured band to the reference", () => {
-    const bounds = proposalBounds(50_000, 8000, 15000, 10_000, 200_000);
+describe("proposal defaults and bounds", () => {
+  const open = { enabled: false, minBp: DEFAULT_PROPOSAL_MIN_BP, maxBp: DEFAULT_PROPOSAL_MAX_BP };
+  const band = { enabled: true, minBp: DEFAULT_PROPOSAL_MIN_BP, maxBp: DEFAULT_PROPOSAL_MAX_BP };
+
+  it("ships with the range off and a very high technical ceiling", () => {
+    expect(DEFAULT_PROPOSAL_RANGE_ENABLED).toBe(false);
+    expect(DEFAULT_PROPOSAL_MAX_DZD).toBe(10_000_000);
+    expect(MAX_PROPOSAL_MAX_DZD).toBe(21_474_836);
+
+    const bounds = proposalBounds(50_000, open);
+    expect(bounds.rangeEnforced).toBe(false);
+    expect(bounds.minMinor).toBe(100);
+    expect(bounds.minDzd).toBe(1);
+    expect(bounds.maxMinor).toBe(DEFAULT_PROPOSAL_MAX_DZD * 100);
+    expect(bounds.maxDzd).toBe(DEFAULT_PROPOSAL_MAX_DZD);
+  });
+
+  it("honours a configured technical ceiling when the range is off", () => {
+    const bounds = proposalBounds(50_000, open, 500);
+    expect(bounds.maxDzd).toBe(500);
+    expect(bounds.maxMinor).toBe(50_000);
+    expect(bounds.rangeEnforced).toBe(false);
+  });
+
+  it("applies an explicitly enabled configured band to the reference", () => {
+    const bounds = proposalBounds(50_000, band);
+    expect(bounds.rangeEnforced).toBe(true);
     expect(bounds.minMinor).toBe(40_000);
     expect(bounds.maxMinor).toBe(75_000);
     expect(bounds.minDzd).toBe(400);
     expect(bounds.maxDzd).toBe(750);
   });
 
-  it("never goes below the minimum fare or above the hard cap", () => {
-    const floor = proposalBounds(10_000, 8000, 15000, 12_000, 80_000);
-    expect(floor.minMinor).toBe(12_000);
-    const cap = proposalBounds(70_000, 8000, 15000, 10_000, 80_000);
-    expect(cap.maxMinor).toBe(80_000);
-  });
+  it("clamps an enabled band to the technical ceiling without applying the tariff cap", () => {
+    const bounds = proposalBounds(800_000, { enabled: true, minBp: 15000, maxBp: 20000 }, 14_000);
+    expect(bounds.maxDzd).toBe(14_000);
+    expect(bounds.maxMinor).toBe(1_400_000);
+    expect(bounds.minDzd).toBe(12_000);
 
-  it("collapses onto the cap when the reference is already capped", () => {
-    const bounds = proposalBounds(80_000, 8000, 15000, 10_000, 80_000);
-    expect(bounds.minMinor).toBe(64_000);
-    expect(bounds.maxMinor).toBe(80_000);
-    expect(bounds.maxDzd).toBe(800);
-  });
-
-  it("does not overflow int4 for a capped reference", () => {
-    const bounds = proposalBounds(800_000, 15000, 15000, 10_000, 800_000);
-    expect(bounds.maxMinor).toBe(800_000);
+    const collapsed = proposalBounds(800_000, { enabled: true, minBp: 20000, maxBp: 20000 }, 1000);
+    expect(collapsed.minDzd).toBe(1000);
+    expect(collapsed.maxDzd).toBe(1000);
   });
 
   it("rounds a fractional dinar to whole-dinar limits", () => {
-    const bounds = proposalBounds(12_345, 8000, 15000, 1_000, 100_000);
+    const bounds = proposalBounds(12_345, band);
     expect(bounds.minDzd).toBe(Math.ceil(9_876 / 100));
     expect(bounds.maxDzd).toBe(Math.floor(18_517 / 100));
+  });
+
+  it("reports an enabled band with no whole dinar as empty, never as a range", () => {
+    const tiny = proposalBounds(101, { enabled: true, minBp: 12000, maxBp: 15000 });
+    expect(hasWholeDinarProposal(tiny)).toBe(false);
+    expect(tiny.maxDzd).toBeLessThan(tiny.minDzd);
+  });
+
+  it("treats an open range as always able to take a whole-dinar proposal", () => {
+    expect(hasWholeDinarProposal(proposalBounds(101, open))).toBe(true);
+    expect(
+      hasWholeDinarProposal({
+        referenceMinor: 101,
+        minMinor: 200,
+        maxMinor: 100,
+        minDzd: 2,
+        maxDzd: 1,
+        rangeEnforced: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("refuses a non-positive reference or an invalid technical ceiling", () => {
+    expect(() => proposalBounds(0, open)).toThrow(/referenceMinor/);
+    expect(() => proposalBounds(1.5, open)).toThrow(/referenceMinor/);
+    expect(() => proposalBounds(100, open, 0)).toThrow(/technical ceiling/);
+    expect(() => proposalBounds(100, open, 1.5)).toThrow(/technical ceiling/);
+    expect(() => proposalBounds(100, open, MAX_PROPOSAL_MAX_DZD + 1)).toThrow(/technical ceiling/);
+  });
+
+  it("refuses an inverted or non-integer band even while the range is off", () => {
+    expect(() => proposalBounds(100, { ...open, minBp: 15000, maxBp: 8000 })).toThrow(
+      /proposal band/,
+    );
+    expect(() => proposalBounds(100, { ...open, minBp: 80.5, maxBp: 15000 })).toThrow(
+      /proposal band/,
+    );
+    expect(() => proposalBounds(100, { ...open, minBp: 0, maxBp: 15000 })).toThrow(/proposal band/);
+    expect(() => proposalBounds(100, { ...open, minBp: 8000, maxBp: 15000.5 })).toThrow(
+      /proposal band/,
+    );
   });
 });
 
 describe("proposalPriceMinor", () => {
-  const bounds = proposalBounds(50_000, 8000, 15000, 10_000, 200_000);
-
-  it("accepts a whole-dinar price inside the range", () => {
-    expect(proposalPriceMinor(500, bounds)).toBe(50_000);
+  const openBounds = proposalBounds(50_000, {
+    enabled: false,
+    minBp: DEFAULT_PROPOSAL_MIN_BP,
+    maxBp: DEFAULT_PROPOSAL_MAX_BP,
+  });
+  const bounds = proposalBounds(50_000, {
+    enabled: true,
+    minBp: DEFAULT_PROPOSAL_MIN_BP,
+    maxBp: DEFAULT_PROPOSAL_MAX_BP,
   });
 
-  it("accepts both ends of the range", () => {
+  it("accepts any positive whole-dinar price up to the ceiling when the range is off", () => {
+    expect(proposalPriceMinor(1, openBounds)).toBe(100);
+    expect(proposalPriceMinor(50_000, openBounds)).toBe(5_000_000);
+    expect(proposalPriceMinor(DEFAULT_PROPOSAL_MAX_DZD, openBounds)).toBe(1_000_000_000);
+  });
+
+  it("refuses zero, fractions, and anything above the technical ceiling", () => {
+    expect(() => proposalPriceMinor(0, openBounds)).toThrow(/positive whole number/);
+    expect(() => proposalPriceMinor(-1, openBounds)).toThrow(/positive whole number/);
+    expect(() => proposalPriceMinor(450.5, openBounds)).toThrow(/positive whole number/);
+    expect(() => proposalPriceMinor(DEFAULT_PROPOSAL_MAX_DZD + 1, openBounds)).toThrow(
+      /at most 10000000 DZD/,
+    );
+  });
+
+  it("enforces an explicitly enabled band, keeping the old boundary semantics", () => {
+    expect(proposalPriceMinor(500, bounds)).toBe(50_000);
     expect(proposalPriceMinor(400, bounds)).toBe(40_000);
     expect(proposalPriceMinor(750, bounds)).toBe(75_000);
-  });
-
-  it("refuses a price below, above, or between dinars", () => {
     expect(() => proposalPriceMinor(399, bounds)).toThrow(/between 400 and 750/);
     expect(() => proposalPriceMinor(751, bounds)).toThrow(/between 400 and 750/);
-    expect(() => proposalPriceMinor(450.5, bounds)).toThrow(/whole number/);
   });
 
-  it("reports the band when no whole dinar fits", () => {
-    // 120..151 minor is inside one dinar's worth: the floor rounds up to 2 DZD, the ceiling down to 1.
-    const tiny = proposalBounds(101, 12000, 15000, 100, 160);
-    expect(hasWholeDinarProposal(tiny)).toBe(false);
-    expect(tiny.maxDzd).toBeLessThan(tiny.minDzd);
+  it("reports an enabled band with no whole dinar as unavailable", () => {
+    const tiny = proposalBounds(101, { enabled: true, minBp: 12000, maxBp: 15000 });
     expect(() => proposalPriceMinor(1, tiny)).toThrow(/between/);
   });
+});
 
-  it("refuses a non-positive reference", () => {
-    expect(() => proposalBounds(0, 8000, 15000, 0, 100)).toThrow(/referenceMinor/);
-    expect(() => proposalBounds(1.5, 8000, 15000, 0, 100)).toThrow(/referenceMinor/);
+describe("price protections that do not limit the driver", () => {
+  it("warns above the configured multiple of the reference when no average exists", () => {
+    expect(DEFAULT_HIGH_PRICE_WARNING_MULTIPLE).toBe(2);
+    expect(highPriceThresholdMinor(50_000, null)).toBe(100_000);
+    expect(isHighPriceProposal(100_000, 50_000, null)).toBe(false);
+    expect(isHighPriceProposal(100_001, 50_000, null)).toBe(true);
   });
 
-  it("refuses an inverted or non-integer band", () => {
-    expect(() => proposalBounds(100, 15000, 8000, 0, 100)).toThrow(/proposal band/);
-    expect(() => proposalBounds(100, 80.5, 15000, 0, 100)).toThrow(/proposal band/);
-    expect(() => proposalBounds(100, 0, 15000, 0, 100)).toThrow(/proposal band/);
-    expect(() => proposalBounds(100, 8000, 15000.5, 0, 100)).toThrow(/proposal band/);
+  it("uses the lower of the reference and published-average thresholds", () => {
+    expect(highPriceThresholdMinor(50_000, 70_000)).toBe(100_000);
+    expect(highPriceThresholdMinor(50_000, 30_000)).toBe(60_000);
+    expect(highPriceThresholdMinor(50_000, 30_000, 2.5)).toBe(75_000);
+    expect(isHighPriceProposal(60_001, 50_000, 30_000)).toBe(true);
   });
 
-  it("refuses a non-integer tariff floor or cap", () => {
-    expect(() => proposalBounds(100, 8000, 15000, 0.5, 100)).toThrow(/integer minor/);
-    expect(() => proposalBounds(100, 8000, 15000, 0, 100.5)).toThrow(/integer minor/);
+  it("validates every threshold input and accepts a custom multiple", () => {
+    expect(highPriceThresholdMinor(50_000, null, 3)).toBe(150_000);
+    expect(() => highPriceThresholdMinor(0, null)).toThrow(/referenceMinor/);
+    expect(() => highPriceThresholdMinor(1.5, null)).toThrow(/referenceMinor/);
+    expect(() => highPriceThresholdMinor(100, null, 0)).toThrow(/high-price multiple/);
+    expect(() => highPriceThresholdMinor(100, null, Number.NaN)).toThrow(/high-price multiple/);
+    expect(() => highPriceThresholdMinor(100, 0)).toThrow(/averageMeanMinor/);
+    expect(() => highPriceThresholdMinor(100, Number.NaN)).toThrow(/averageMeanMinor/);
+    expect(() => isHighPriceProposal(0, 100, null)).toThrow(/priceMinor/);
+    expect(() => isHighPriceProposal(1.5, 100, null)).toThrow(/priceMinor/);
+  });
+
+  it("computes the provider-side unusual-price threshold", () => {
+    expect(DEFAULT_UNUSUAL_PRICE_MULTIPLE).toBe(3);
+    expect(unusualPriceThresholdMinor(50_000)).toBe(150_000);
+    expect(unusualPriceThresholdMinor(50_000, 2.5)).toBe(125_000);
+    expect(() => unusualPriceThresholdMinor(0)).toThrow(/referenceMinor/);
+    expect(() => unusualPriceThresholdMinor(1.5)).toThrow(/referenceMinor/);
+    expect(() => unusualPriceThresholdMinor(100, 0)).toThrow(/unusual-price multiple/);
+    expect(() => unusualPriceThresholdMinor(100, Number.NaN)).toThrow(/unusual-price multiple/);
   });
 });
 

@@ -586,6 +586,23 @@ button:disabled {
   font-size: 0.95rem;
 }
 
+.proposal__warning {
+  margin: 0;
+  padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  background: #fdf1e6;
+  color: #8a3b12;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.step__decline-all {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
 .step__waiting {
   padding: 1.25rem;
   border-radius: var(--rh-radius);

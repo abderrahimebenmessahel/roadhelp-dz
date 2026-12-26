@@ -43,6 +43,7 @@ import {
   mintIdempotencyKey,
   readProposals,
   readRequest,
+  declineAllProposals,
   selectProposal,
   setBudget,
   shareLink,
@@ -570,6 +571,21 @@ export function App({ locale, onLocaleChange }: AppProps): ReactElement {
                 setProposalBusy(false);
               }
             }}
+            onDeclineAll={async (widenSearch) => {
+              if (request === null) return;
+              setProposalBusy(true);
+              setProposalError(null);
+              try {
+                await declineAllProposals(request.id, widenSearch);
+                const fresh = await readProposals(request.id);
+                setBoard(fresh);
+                setSelectionKey(mintIdempotencyKey());
+              } catch {
+                setProposalError(t("error.generic"));
+              } finally {
+                setProposalBusy(false);
+              }
+            }}
             // The fee rules live on the tracking screen, where cancelling is a two-step decision.
             // This button opens that screen; it does not cancel behind the driver's back.
             onCancel={() => setStep("tracking")}
@@ -857,6 +873,7 @@ interface ProposalsStepProps {
   readonly error: string | null;
   readonly onSelect: (proposal: OfferProposal) => Promise<void>;
   readonly onBudget: (maxBudgetDzd: number | null) => Promise<void>;
+  readonly onDeclineAll: (widenSearch: boolean) => Promise<void>;
   readonly onCancel: () => void;
 }
 
@@ -874,6 +891,7 @@ function ProposalsStep({
   error,
   onSelect,
   onBudget,
+  onDeclineAll,
   onCancel,
 }: ProposalsStepProps): ReactElement {
   const [budget, setBudget] = useState(
@@ -896,11 +914,16 @@ function ProposalsStep({
               price: formatMoney(board.reference.totalMinor, board.reference.currency, locale),
             })}
           </p>
-          <p className="price__note">
-            {t("proposals.range", {
-              min: formatMoney(board.range.minMinor, board.reference.currency, locale),
-              max: formatMoney(board.range.maxMinor, board.reference.currency, locale),
-            })}
+          {board.range.enforced ? (
+            <p className="price__note" data-testid="proposal-range">
+              {t("proposals.range", {
+                min: formatMoney(board.range.minMinor, board.reference.currency, locale),
+                max: formatMoney(board.range.maxMinor, board.reference.currency, locale),
+              })}
+            </p>
+          ) : null}
+          <p className="price__note" data-testid="proposal-one-only">
+            {t("proposals.oneOnly")}
           </p>
           {board.marketAverage !== null && board.marketAverage.published ? (
             <>
@@ -979,36 +1002,92 @@ function ProposalsStep({
               {t("proposals.waiting")}
             </p>
           ) : (
-            <ul className="proposals" aria-label={t("proposals.listLabel")}>
-              {board.proposals.map((proposal) => (
-                <li key={proposal.proposalId} className="proposal">
-                  <p className="proposal__price">
-                    {formatMoney(proposal.priceMinor, board.reference.currency, locale)}
-                  </p>
-                  <p className="proposal__meta">
-                    {t("proposals.eta", {
-                      minutes: String(Math.max(1, Math.ceil(proposal.etaSeconds / 60))),
-                    })}
-                    {" · "}
-                    {proposal.provider.rating === null
-                      ? t("proposals.newProvider")
-                      : t("proposals.rating", { rating: proposal.provider.rating.toFixed(1) })}
-                  </p>
-                  <p className="proposal__meta">
-                    {t(`providerClass.${proposal.provider.providerClass}`)} ·{" "}
-                    {proposal.provider.name}
-                  </p>
-                  <button
-                    type="button"
-                    data-testid={`proposal-choose-${proposal.proposalId}`}
-                    onClick={() => void onSelect(proposal)}
-                    disabled={busy}
-                  >
-                    {t("proposals.choose")}
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className="proposals" aria-label={t("proposals.listLabel")}>
+                {board.proposals.map((proposal) => {
+                  const average =
+                    board.marketAverage !== null && board.marketAverage.published
+                      ? board.marketAverage.meanTotalMinor
+                      : null;
+                  return (
+                    <li key={proposal.proposalId} className="proposal">
+                      <p className="proposal__price">
+                        {formatMoney(proposal.priceMinor, board.reference.currency, locale)}
+                      </p>
+                      <p
+                        className="proposal__meta"
+                        data-testid={`proposal-guidance-${proposal.proposalId}`}
+                      >
+                        {t("proposals.besideReference", {
+                          price: formatMoney(
+                            board.reference.totalMinor,
+                            board.reference.currency,
+                            locale,
+                          ),
+                        })}
+                        {" · "}
+                        {t("proposals.besideAverage", {
+                          price:
+                            average === null
+                              ? t("proposals.averageUnavailableShort")
+                              : formatMoney(average, board.reference.currency, locale),
+                        })}
+                      </p>
+                      {proposal.highPriceWarning ? (
+                        <p
+                          className="proposal__warning"
+                          data-testid={`proposal-warning-${proposal.proposalId}`}
+                          role="status"
+                        >
+                          {t("proposals.highPriceWarning")}
+                        </p>
+                      ) : null}
+                      <p className="proposal__meta">
+                        {t("proposals.eta", {
+                          minutes: String(Math.max(1, Math.ceil(proposal.etaSeconds / 60))),
+                        })}
+                        {" · "}
+                        {proposal.provider.rating === null
+                          ? t("proposals.newProvider")
+                          : t("proposals.rating", {
+                              rating: proposal.provider.rating.toFixed(1),
+                            })}
+                      </p>
+                      <p className="proposal__meta">
+                        {t(`providerClass.${proposal.provider.providerClass}`)} ·{" "}
+                        {proposal.provider.name}
+                      </p>
+                      <button
+                        type="button"
+                        data-testid={`proposal-choose-${proposal.proposalId}`}
+                        onClick={() => void onSelect(proposal)}
+                        disabled={busy}
+                      >
+                        {t("proposals.choose")}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="step__decline-all">
+                <button
+                  type="button"
+                  data-testid="proposal-decline-wait"
+                  onClick={() => void onDeclineAll(false)}
+                  disabled={busy}
+                >
+                  {t("proposals.declineWait")}
+                </button>
+                <button
+                  type="button"
+                  data-testid="proposal-decline-widen"
+                  onClick={() => void onDeclineAll(true)}
+                  disabled={busy}
+                >
+                  {t("proposals.declineWiden")}
+                </button>
+              </div>
+            </>
           )}
 
           <button type="button" className="step__cancel" onClick={onCancel} disabled={busy}>

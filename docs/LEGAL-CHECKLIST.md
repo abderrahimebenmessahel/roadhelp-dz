@@ -281,10 +281,13 @@ reference verified in both languages.
 ## Annex P — Price-coordination (competition-law) brief for counsel
 
 **This is a factual brief, not a legal conclusion.** The pricing model changed on 2026-12-14
-(ADR-0017): the platform still computes a server-side **reference price**, and drivers may answer at
-that reference or propose a **whole-dinar price inside an administratively configured band**
-(default 80%–150%). The customer selects one proposal. The platform also publishes an aggregate
-statistic called **"متوسط أسعار السائقين"**.
+(ADR-0017) and was widened on 2026-12-26 (ADR-0018): the platform still computes a server-side
+**reference price**, and drivers may now propose **any positive whole-dinar price** up to a technical
+sanity ceiling (default 10,000,000 DZD set by `PROPOSAL_MAX_DZD`, not a pricing policy). The old
+administrative percentage band (80%–150%) is **OFF by default** and remains only as an optional,
+audited, per service × vehicle class configuration so a later legal answer can be applied without a
+code change. The customer selects one proposal. The platform publishes an aggregate statistic called
+**"متوسط أسعار السائقين"**.
 
 ### What the platform publishes
 
@@ -297,15 +300,21 @@ statistic called **"متوسط أسعار السائقين"**.
 - A separate series contains only proposals a customer actually selected.
 - **No individual proposal, provider identity, phone, position or rating is ever part of the
   statistic.** A provider's app shows only that aggregate; it never shows another provider's price.
+- Every customer-facing proposal card shows the platform reference price and the published average
+  beside the driver's price, a visible high-price warning above a configurable multiple (default 2×)
+  of the reference or average, and a clear "only one proposal" notice. High prices are warned about,
+  never blocked. The customer can decline all proposals and wait or widen the search.
 
 ### Why this may attract competition-law attention
 
 1. Competitors (independent providers) can observe a common, recent price signal for the same
    service and area. Even aggregate and delayed data can, in some markets, be treated as a
    price-signalling or information-exchange facility that reduces independent pricing.
-2. The band is set administratively around a platform reference. A narrow band could be argued to
-   amount to resale-price maintenance or a collectively imposed price, even though each driver
-   chooses a number.
+2. With the range OFF, each driver independently chooses any positive whole-dinar price; there is no
+   platform maximum or minimum on a proposal apart from a technical sanity ceiling. If counsel later
+   requires a band, the optional `proposal_ranges` configuration can be enabled per service × vehicle
+   class, but a narrow enabled band could then be argued to amount to resale-price maintenance or a
+   collectively imposed price.
 3. The "selected" series tells drivers what customers accepted, which is closer to a target price
    than a generic market statistic.
 4. The platform is a hub connecting independent businesses; a hub-and-spoke information flow is a
@@ -316,13 +325,17 @@ statistic called **"متوسط أسعار السائقين"**.
 - Aggregates only; minimum 5 proposals / 3 providers; no identities; no per-provider history.
 - Explicit proposals only: a driver's `ACCEPT_REFERENCE` is never fed into the statistic, so the
   published number is not simply the platform's own reference.
-- Drivers are free to decline and to propose anywhere inside the band; there is no obligation to
-  propose, no ranking penalty for proposing low/high, and no requirement to match the average.
-- The band is a consumer-protection ceiling/floor around the reference (hard tariff cap and minimum
-  fare still apply), configured per service × vehicle class and audited.
+- Drivers are free to decline and to propose any positive whole-dinar price (ADR-0018); there is no
+  obligation to propose, no ranking penalty for proposing low/high, and no requirement to match the
+  average.
+- The percentage band is OFF by default; there is no consumer-facing hard ceiling on a driver's
+  proposal. The tariff floor and hard cap (ADR-0010) constrain the REFERENCE only. Customer
+  protections are informational and non-blocking: reference and average beside every proposal, a
+  high-price warning, and the one-proposal notice.
 - No channel for drivers to communicate with each other; no identity in the aggregate.
-- The customer sees the reference and the proposals, and selects; the platform does not recommend a
-  particular driver or a particular price.
+- The customer sees the reference, the guidance and the proposals, and selects; the platform does not
+  recommend a particular driver or a particular price. The customer may decline all and wait or widen
+  the search.
 - The agreed price is frozen and cannot be changed after selection; extra charges need an
   admin-approved audited flow.
 
@@ -331,19 +344,21 @@ statistic called **"متوسط أسعار السائقين"**.
 1. Does publishing this aggregate to drivers risk being characterised as an exchange of
    competitively sensitive information or a price-coordination facility under Ordonnance 03-03
    (as amended) and the Conseil de la concurrence's practice?
-2. Is the 5-proposal / 3-provider suppression floor sufficient, or should the delay, band width,
-   regional granularity or recipient set be restricted further (e.g. publish to customers only, or
-   delay provider access by 7/30 days)?
+2. Is the 5-proposal / 3-provider suppression floor sufficient, or should the delay, regional
+   granularity or recipient set be restricted further (e.g. publish to customers only, or delay
+   provider access by 7/30 days)?
 3. Does the "selected proposals" series increase the risk compared with the all-proposals series;
    should it be admin-only or removed from the driver app?
-4. Does an administratively fixed band around a platform reference create a resale-price-maintenance
-   or "recommended price" issue, and what wording in the provider ToS keeps pricing independent?
+4. With proposals unbounded by default, what consumer-protection and transparency wording is required
+   for the reference, the high-price warning and the one-proposal notice? If counsel requires a band,
+   what per service × vehicle class limits should be configured in `proposal_ranges`?
 5. Should the statistic be framed and labelled as **informational only**, with an explicit statement
-   that it is not a recommended or minimum price?
-6. Are there consumer-law duties to explain the reference, the band and the average before the
-   customer confirms, and in which language(s)?
+   that it is not a recommended, minimum or maximum price?
+6. Are there consumer-law duties to explain the reference, the optional band (when enabled) and the
+   average before the customer confirms, and in which language(s)?
 7. Record-keeping: how long should the underlying proposals and the published snapshots be retained
    for a competition authority, and who may access them?
 
-**Owner action:** send this annex to counsel with ADR-0017 and `docs/PRD.md` §6.1–6.3; do not launch
-the provider-facing average until counsel has answered questions 1–5.
+**Owner action:** send this annex to counsel with ADR-0017, ADR-0018 and `docs/PRD.md` §6.1–6.3; do
+not treat the optional range as a legal conclusion. Any legal answer that requires bounds is applied
+by enabling/configuring `proposal_ranges`, with an audited admin change.

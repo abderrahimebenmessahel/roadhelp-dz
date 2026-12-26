@@ -100,7 +100,7 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
 
     "price.fixed": "الثمن النهائي",
     "price.fixedNote":
-      "هذا هو السعر المرجعي المحسوب من التسعيرة. يمكن للسائق أن يقترح سعراً داخل النطاق المعروض، وأنت تختار.",
+      "هذا هو السعر المرجعي المحسوب من التسعيرة. يمكن للسائق أن يقترح أي سعر صحيح بالدينار، وأنت تختار.",
     "price.distance": "المسافة",
     "price.breakdown": "التفصيل",
     "price.confirm": "وافقنا، نبعثوا لميكانيكي",
@@ -108,7 +108,16 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
 
     "proposals.title": "عروض السائقين",
     "proposals.reference": "السعر المرجعي: {price}",
-    "proposals.range": "النطاق المسموح: من {min} إلى {max}",
+    "proposals.range": "النطاق المفعّل: من {min} إلى {max}",
+    "proposals.oneOnly":
+      "تنبيه: يمكنك اختيار عرض سائق واحد فقط. بعد اختيارك تُلغى بقية العروض تلقائياً.",
+    "proposals.besideReference": "المرجع: {price}",
+    "proposals.besideAverage": "متوسط السائقين: {price}",
+    "proposals.averageUnavailableShort": "—",
+    "proposals.highPriceWarning":
+      "سعر مرتفع: يتجاوز الحد التنبيهي مقارنة بالسعر المرجعي أو متوسط أسعار السائقين.",
+    "proposals.declineWait": "رفض كل العروض والانتظار",
+    "proposals.declineWiden": "رفض كل العروض وتوسيع البحث",
     "proposals.average": "متوسط أسعار السائقين: المتوسط {mean} · الوسيط {median}",
     "proposals.averageUnavailable": "متوسط أسعار السائقين: —",
     "proposals.averagePerKm": "متوسط أسعار السائقين لكل كم: المتوسط {mean} · الوسيط {median}",
@@ -291,7 +300,7 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
 
     "price.fixed": "Le prix final",
     "price.fixedNote":
-      "Ceci est le prix de référence calculé par le tarif. Le chauffeur peut proposer un prix dans la bande affichée, et vous choisissez.",
+      "Ceci est le prix de référence calculé par le tarif. Le chauffeur peut proposer tout prix entier positif en dinars, et vous choisissez.",
     "price.distance": "La distance",
     "price.breakdown": "Le détail",
     "price.confirm": "Je confirme, envoyez un mécanicien",
@@ -299,7 +308,16 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
 
     "proposals.title": "Propositions des chauffeurs",
     "proposals.reference": "Prix de référence : {price}",
-    "proposals.range": "Bande autorisée : de {min} à {max}",
+    "proposals.range": "Fourchette activée : de {min} à {max}",
+    "proposals.oneOnly":
+      "Attention : vous ne pouvez choisir qu'une seule proposition. Les autres sont annulées dès votre choix.",
+    "proposals.besideReference": "Référence : {price}",
+    "proposals.besideAverage": "Moyenne des chauffeurs : {price}",
+    "proposals.averageUnavailableShort": "—",
+    "proposals.highPriceWarning":
+      "Prix élevé : dépasse le seuil d'alerte par rapport au prix de référence ou à la moyenne des chauffeurs.",
+    "proposals.declineWait": "Refuser toutes et attendre",
+    "proposals.declineWiden": "Refuser toutes et élargir la recherche",
     "proposals.average": "Moyenne des chauffeurs : moyenne {mean} · médiane {median}",
     "proposals.averageUnavailable": "Moyenne des chauffeurs : —",
     "proposals.averagePerKm": "Moyenne des chauffeurs par km : moyenne {mean} · médiane {median}",

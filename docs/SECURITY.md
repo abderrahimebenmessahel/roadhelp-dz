@@ -75,16 +75,16 @@ flowchart TB
 
 ### T — Tampering
 
-| Threat                                                  | Mitigation                                                                                                                                                                   |
-| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Client-side reference manipulation                      | The reference is computed server-side only (ADR-0010); a `price` field in the create body is a validation error                                                              |
-| Editing a price snapshot or the agreed price            | `price_snapshot` and `agreed_price_minor` are immutable; a trigger refuses later changes; extra charges need an admin approval                                               |
-| Proposing outside the band                              | Server re-validates the whole-dinar price against the band snapshotted on the offer, not against the client's copy                                                           |
-| Guessing another driver's proposal                      | The customer list reveals no provider identity beyond a display name; providers never receive another provider's price; stats are suppressed below 5 proposals / 3 providers |
-| Tampering with request state                            | Legal transitions only, in the shared state machine; the DB transition is a guarded single `UPDATE`                                                                          |
-| Mass assignment / over-posting                          | Zod schemas **reject unknown fields**; DTOs are explicit per endpoint                                                                                                        |
-| Modifying a provider's document status                  | Verification is admin-only, audited, and the document status transitions are enforced in the DB                                                                              |
-| Tampering with a webhook body on its way to the partner | HTTPS + HMAC; the partner verifies with its own shared secret                                                                                                                |
+| Threat                                                  | Mitigation                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Client-side reference manipulation                      | The reference is computed server-side only (ADR-0010); a `price` field in the create body is a validation error                                                                                                                                                                 |
+| Editing a price snapshot or the agreed price            | `price_snapshot` and `agreed_price_minor` are immutable; a trigger refuses later changes; extra charges need an admin approval                                                                                                                                                  |
+| Proposing an absurd or forged price                     | Server re-validates the positive whole-dinar price against the offer snapshot: the technical ceiling (default 10,000,000 DZD) and, only if explicitly enabled, the optional band. No client-supplied bound is trusted; the tariff cap constrains the reference only (ADR-0018). |
+| Guessing another driver's proposal                      | The customer list reveals no provider identity beyond a display name; providers never receive another provider's price; stats are suppressed below 5 proposals / 3 providers                                                                                                    |
+| Tampering with request state                            | Legal transitions only, in the shared state machine; the DB transition is a guarded single `UPDATE`                                                                                                                                                                             |
+| Mass assignment / over-posting                          | Zod schemas **reject unknown fields**; DTOs are explicit per endpoint                                                                                                                                                                                                           |
+| Modifying a provider's document status                  | Verification is admin-only, audited, and the document status transitions are enforced in the DB                                                                                                                                                                                 |
+| Tampering with a webhook body on its way to the partner | HTTPS + HMAC; the partner verifies with its own shared secret                                                                                                                                                                                                                   |
 
 ### R — Repudiation
 
@@ -143,16 +143,16 @@ tests assert both the allowed and the refused path.
 | Create / edit document requirements                 | yes                 | **no**      |
 | See an unmasked directory phone                     | yes                 | no (masked) |
 
-| Threat                                    | Mitigation                                                                                                                                             |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A customer reaching admin routes          | RBAC on every route: a global bearer guard, `@Roles` metadata, and a service check; `ADMIN`, `SUPER_ADMIN` and `MODERATOR` are distinct (matrix above) |
-| A provider reading another provider's job | Ownership checked in the query; a provider can only read the job it holds the accepted offer for                                                       |
-| A suspended provider continuing to work   | Suspension forces `is_online = false`, cancels open offers, and the job route re-checks provider status on every transition                            |
-| A provider proposing after suspension     | `propose`/`accept-reference` take a SHARE lock on the provider row and require `VERIFIED`; selection re-checks it under the request lock               |
-| Two customers selecting two proposals     | The request row is locked before the proposal/offer, a partial unique index allows one ACCEPTED offer per request, and a different proposal is a 409   |
-| Flooding proposals / selections           | Per-route per-minute limits on `propose`, `accept-reference`, `withdraw`, `select` and `budget`; one active proposal per offer; withdrawn offers close |
-| A partner key escalating scope            | Scopes are enforced server-side on the key's own scope list; a key cannot be widened by a request body                                                 |
-| Token key compromise                      | `tokenVersion` per deployment; bumping it invalidates every access token immediately; the signing key is env-only                                      |
+| Threat                                    | Mitigation                                                                                                                                                                     |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A customer reaching admin routes          | RBAC on every route: a global bearer guard, `@Roles` metadata, and a service check; `ADMIN`, `SUPER_ADMIN` and `MODERATOR` are distinct (matrix above)                         |
+| A provider reading another provider's job | Ownership checked in the query; a provider can only read the job it holds the accepted offer for                                                                               |
+| A suspended provider continuing to work   | Suspension forces `is_online = false`, cancels open offers, and the job route re-checks provider status on every transition                                                    |
+| A provider proposing after suspension     | `propose`/`accept-reference` take a SHARE lock on the provider row and require `VERIFIED`; selection re-checks it under the request lock                                       |
+| Two customers selecting two proposals     | The request row is locked before the proposal/offer, a partial unique index allows one ACCEPTED offer per request, and a different proposal is a 409                           |
+| Flooding proposals / selections           | Per-route per-minute limits on `propose`, `accept-reference`, `withdraw`, `select`, `budget` and `decline-all`; one active proposal per offer; withdrawn/declined offers close |
+| A partner key escalating scope            | Scopes are enforced server-side on the key's own scope list; a key cannot be widened by a request body                                                                         |
+| Token key compromise                      | `tokenVersion` per deployment; bumping it invalidates every access token immediately; the signing key is env-only                                                              |
 
 ---
 

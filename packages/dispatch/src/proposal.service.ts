@@ -12,17 +12,22 @@
 
 import type pg from "pg";
 import {
+  DEFAULT_DISPATCH_POLICY,
   PROVIDER_HELD_STATUSES,
   DomainError,
   OutOfRangeError,
   bestProposalWithinBudget,
   proposalPriceMinor,
   type Actor,
+  type ProposalBounds,
   type RequestStatus,
 } from "@roadhelp/shared";
 import type { QueryRunner, RequestStateMachine } from "./request-state-machine.js";
 
 export const DEFAULT_PROPOSAL_TTL_SECONDS = 60;
+
+/** A customer can widen a stalled search, but not turn dispatch into a country-wide broadcast. */
+export const MAX_WIDENED_SEARCH_RADIUS_METERS = 100_000;
 
 export type ProposalStatus = "ACTIVE" | "WITHDRAWN" | "EXPIRED" | "SELECTED" | "CANCELLED";
 
@@ -44,6 +49,15 @@ export interface ProposalOutcome {
   readonly idempotent: boolean;
 }
 
+export interface DeclineAllOutcome {
+  readonly requestId: string;
+  readonly status: "SEARCHING";
+  readonly declinedProposals: number;
+  readonly declinedOffers: number;
+  readonly widenSearch: boolean;
+  readonly searchRadiusMeters: number;
+}
+
 export interface SelectionOutcome {
   readonly requestId: string;
   readonly offerId: string;
@@ -63,6 +77,7 @@ interface OfferPricingRow {
   readonly reference_price_minor: number;
   readonly range_min_minor: number;
   readonly range_max_minor: number;
+  readonly range_enforced: boolean;
   readonly service_type: string;
   readonly request_status: RequestStatus;
   readonly customer_id: string;
@@ -72,14 +87,15 @@ interface OfferPricingRow {
 
 const OFFER_PRICING_SQL = `
   SELECT o.request_id, o.provider_id, o.status AS offer_status, o.expires_at AS offer_expires_at,
-         o.reference_price_minor, o.range_min_minor, o.range_max_minor, o.service_type,
+         o.reference_price_minor, o.range_min_minor, o.range_max_minor, o.range_enforced, o.service_type,
          r.status AS request_status, r.customer_id, r.vehicle_class, r.problem_type
     FROM offers o JOIN service_requests r ON r.id = o.request_id
    WHERE o.id = $1
 `;
 
 const LOCK_REQUEST_SQL = `
-  SELECT status, customer_id, agreed_price_minor, selected_offer_id, max_budget_minor
+  SELECT status, customer_id, agreed_price_minor, selected_offer_id, max_budget_minor,
+         search_radius_m
     FROM service_requests WHERE id = $1 FOR UPDATE
 `;
 
@@ -133,6 +149,7 @@ export class ProposalService {
     private readonly pool: pg.Pool,
     private readonly state: RequestStateMachine,
     readonly ttlSeconds: number = DEFAULT_PROPOSAL_TTL_SECONDS,
+    private readonly searchBaseRadiusMeters: number = DEFAULT_DISPATCH_POLICY.searchRadiusMeters,
   ) {
     if (!Number.isInteger(ttlSeconds) || ttlSeconds <= 0) {
       throw new OutOfRangeError(
@@ -207,12 +224,17 @@ export class ProposalService {
         throw new DomainError("forbidden", "this provider is not eligible to propose");
       }
 
-      const bounds = {
+      // The offer's OWN snapshot: an administrator enabling or disabling the optional band later
+      // cannot change what a driver already sees, and the technical ceiling was captured here too.
+      const minMinorStored = Number(offer.range_min_minor);
+      const maxMinorStored = Number(offer.range_max_minor);
+      const bounds: ProposalBounds = {
         referenceMinor: Number(offer.reference_price_minor),
-        minMinor: Number(offer.range_min_minor),
-        maxMinor: Number(offer.range_max_minor),
-        minDzd: Math.ceil(Number(offer.range_min_minor) / 100),
-        maxDzd: Math.floor(Number(offer.range_max_minor) / 100),
+        minMinor: minMinorStored,
+        maxMinor: maxMinorStored,
+        minDzd: Math.ceil(minMinorStored / 100),
+        maxDzd: Math.floor(maxMinorStored / 100),
+        rangeEnforced: offer.range_enforced === true,
       };
       const priceMinor =
         priceDzd === null ? bounds.referenceMinor : proposalPriceMinor(priceDzd, bounds);
@@ -321,6 +343,129 @@ export class ProposalService {
         payload: { offerId, providerId },
       });
       await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Decline every live proposal and return the request to SEARCHING.
+   *
+   * The customer can then wait for a fresh round (same radius) or widen the search (double the
+   * radius, capped, with fresh dispatch attempts). Append-only: proposals are CANCELLED, offers
+   * are CANCELLED, nothing is deleted. Uses the same request row lock as selection so a selection
+   * racing this call cannot both win.
+   */
+  async declineAll(
+    requestId: string,
+    customerId: string,
+    widenSearch: boolean,
+  ): Promise<DeclineAllOutcome> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const request = await this.lockRequest(client, requestId);
+      if (request === null) {
+        await client.query("ROLLBACK");
+        throw new DomainError("not_found", "no such request");
+      }
+      if (request.customer_id !== customerId) {
+        await client.query("ROLLBACK");
+        throw new DomainError("forbidden", "this request belongs to another customer");
+      }
+      if (request.agreed_price_minor !== null) {
+        await client.query("ROLLBACK");
+        throw new DomainError("conflict", "a proposal was already selected for this request", {
+          reason: "already_selected",
+        });
+      }
+      if (request.status !== "OFFERED" && request.status !== "SEARCHING") {
+        await client.query("ROLLBACK");
+        throw new DomainError("conflict", "this request is not choosing a provider", {
+          reason: "request_not_offered",
+        });
+      }
+
+      const cancelledProposals = await client.query(
+        `UPDATE offer_proposals SET status = 'CANCELLED', withdrawn_at = now()
+          WHERE request_id = $1 AND status = 'ACTIVE'`,
+        [requestId],
+      );
+      const cancelledOffers = await client.query(
+        `UPDATE offers SET status = 'CANCELLED', responded_at = now()
+          WHERE request_id = $1 AND status IN ('OFFERED', 'PROPOSED')`,
+        [requestId],
+      );
+
+      const currentRadius = Math.max(
+        request.search_radius_m ?? this.searchBaseRadiusMeters,
+        this.searchBaseRadiusMeters,
+      );
+      const nextRadius = widenSearch
+        ? Math.min(MAX_WIDENED_SEARCH_RADIUS_METERS, currentRadius * 2)
+        : (request.search_radius_m ?? this.searchBaseRadiusMeters);
+
+      if (widenSearch) {
+        await client.query(
+          `UPDATE service_requests SET search_radius_m = $2, dispatch_attempts = 0 WHERE id = $1`,
+          [requestId, nextRadius],
+        );
+      } else if (request.status === "OFFERED") {
+        // Waiting is a fresh round of the same search; reset only if the previous attempts exhausted
+        // the default budget, so a customer who declines all is not stranded by their own choice.
+        await client.query(
+          `UPDATE service_requests
+              SET dispatch_attempts = CASE WHEN dispatch_attempts >= $2 THEN 0 ELSE dispatch_attempts END
+            WHERE id = $1`,
+          [requestId, DEFAULT_DISPATCH_POLICY.maxRounds],
+        );
+      }
+
+      if (request.status === "OFFERED") {
+        const moved = await this.state.transition(
+          requestId,
+          "SEARCHING",
+          { id: customerId, role: "CUSTOMER" },
+          {
+            from: "OFFERED",
+            reason: widenSearch
+              ? "customer declined all proposals and widened the search"
+              : "customer declined all proposals and is waiting for more",
+          },
+          client,
+        );
+        if (!moved.changed) {
+          throw new Error(
+            `request ${requestId} refused SEARCHING after decline-all lock; this is a state-machine bug`,
+          );
+        }
+      }
+
+      await this.audit(client, {
+        actorId: customerId,
+        actorRole: "CUSTOMER",
+        action: "request.proposals_declined_all",
+        requestId,
+        payload: {
+          declinedProposals: cancelledProposals.rowCount ?? 0,
+          declinedOffers: cancelledOffers.rowCount ?? 0,
+          widenSearch,
+          searchRadiusMeters: nextRadius,
+        },
+      });
+
+      await client.query("COMMIT");
+      return {
+        requestId,
+        status: "SEARCHING",
+        declinedProposals: cancelledProposals.rowCount ?? 0,
+        declinedOffers: cancelledOffers.rowCount ?? 0,
+        widenSearch,
+        searchRadiusMeters: nextRadius,
+      };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw error;
@@ -633,6 +778,7 @@ export class ProposalService {
     agreed_price_minor: number | null;
     selected_offer_id: string | null;
     max_budget_minor: number | null;
+    search_radius_m: number | null;
   } | null> {
     const result = await client.query<{
       status: RequestStatus;
@@ -640,6 +786,7 @@ export class ProposalService {
       agreed_price_minor: number | null;
       selected_offer_id: string | null;
       max_budget_minor: number | null;
+      search_radius_m: number | null;
     }>(LOCK_REQUEST_SQL, [requestId]);
     return result.rows[0] ?? null;
   }

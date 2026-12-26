@@ -808,9 +808,9 @@ paths:
       tags: [offers]
       summary: Answer an offer at the reference price and wait for the customer
       description: |
-        ADR-0017: this is a PROPOSAL, not an acceptance. It creates one active proposal for this
-        offer; the customer later selects one proposal and only then does a provider hold the job.
-        The reference price is the request's frozen snapshot and is never recomputed here.
+        ADR-0017/ADR-0018: this is a PROPOSAL, not an acceptance. It creates one active proposal for
+        this offer; the customer later selects one proposal and only then does a provider hold the
+        job. The reference price is the request's frozen snapshot and is never recomputed here.
       operationId: acceptOfferReference
       parameters:
         - $ref: "#/components/parameters/OfferId"
@@ -829,7 +829,12 @@ paths:
   /offers/{offerId}/propose:
     post:
       tags: [offers]
-      summary: Propose a whole-dinar price inside the offer's allowed band
+      summary: Propose any positive whole-dinar price up to the offer's technical ceiling
+      description: |
+        ADR-0018: the old percentage band is OFF by default, so the only limits are a positive whole
+        number of dinars and the configured technical ceiling (snapshotted on the offer). When an
+        administrator explicitly enabled an optional band, its limits are enforced too. The server
+        validates against the offer's own snapshot.
       operationId: proposeOfferPrice
       parameters:
         - $ref: "#/components/parameters/OfferId"
@@ -1557,8 +1562,8 @@ components:
         priceDzd:
           type: integer
           minimum: 1
-          maximum: 1000000
-          description: A whole number of dinars inside the offer's snapshotted band.
+          maximum: 21474836
+          description: Any positive whole number of dinars up to the offer's snapshotted technical ceiling.
 
     ProposalAnswer:
       type: object
@@ -1608,15 +1613,22 @@ components:
                 $ref: "#/components/schemas/PriceSnapshot"
                 description: The frozen REFERENCE price (ADR-0010/0017).
               referencePriceMinor: { type: integer, minimum: 1 }
+              unusualPriceAboveMinor:
+                type: number
+                minimum: 1
+                description: Above this multiple of the reference the provider app asks for confirmation (ADR-0018).
               range:
                 type: object
-                required: [minMinor, maxMinor, minDzd, maxDzd, serviceType]
+                required: [minMinor, maxMinor, minDzd, maxDzd, serviceType, enforced]
                 properties:
                   minMinor: { type: integer, minimum: 1 }
                   maxMinor: { type: integer, minimum: 1 }
                   minDzd: { type: integer, minimum: 1 }
                   maxDzd: { type: integer, minimum: 1 }
                   serviceType: { $ref: "#/components/schemas/ServiceType" }
+                  enforced:
+                    type: boolean
+                    description: True only when an administrator explicitly enabled the optional percentage band.
               proposal:
                 oneOf:
                   - type: object

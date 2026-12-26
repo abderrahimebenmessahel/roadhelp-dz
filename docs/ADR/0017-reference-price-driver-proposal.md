@@ -1,7 +1,6 @@
 # ADR-0017: Reference price, driver proposal, and the customer's selection
 
-- **Status**: Accepted — supersedes the "no bidding / fixed final price" decision recorded in ADR-0010
-  and in PRD §4. ADR-0010's **arithmetic** and its **server-side-only reference** remain in force.
+- **Status**: Superseded in part by ADR-0018 — §2 (mandatory percentage band) and §4's band validation are replaced by unbounded proposals with an optional OFF-by-default range. The reference snapshot, selection concurrency, immutability and market-statistic rules remain in force. Supersedes the "no bidding / fixed final price" decision recorded in ADR-0010 and in PRD §4; ADR-0010's **arithmetic** and its **server-side-only reference** remain in force.
 - **Date**: 2026-12-14
 - **Phase**: 5 extension (not Phase 6)
 

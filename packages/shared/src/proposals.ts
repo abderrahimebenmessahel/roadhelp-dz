@@ -1,10 +1,15 @@
 /**
- * The proposal pricing model (ADR-0017).
+ * The proposal pricing model (ADR-0018, superseding the range part of ADR-0017).
  *
- * The reference price is still the tariff engine's output (ADR-0010, unchanged). What changes is
- * what a provider may ask for it: a whole-dinar price inside an administrator-configured band around
- * that reference, clamped by the tariff's own floor and HARD CAP. The customer selects one proposal;
- * the selection becomes the agreed price and never moves again.
+ * The reference price is still the tariff engine's output (ADR-0010, unchanged). A provider may now
+ * propose ANY positive whole-dinar price, bounded only by a very high technical ceiling. The old
+ * percentage band remains as an optional, OFF-by-default administrative configuration so that a
+ * later legal answer can be applied without a code change; the tariff floor and hard cap constrain
+ * the REFERENCE only, never what a driver may ask.
+ *
+ * The customer selects one proposal; the selection becomes the agreed price and never moves again.
+ * Protections that do not limit the driver live here too: the high-price warning threshold and the
+ * provider's unusual-price confirmation threshold.
  *
  * This module is pure. SQL and row locks live in the services; the ordering and rounding rules that
  * two implementations would otherwise disagree about live here, once.
@@ -14,9 +19,26 @@ import { OutOfRangeError } from "./errors.js";
 import type { ProblemType, ServiceType, VehicleClass } from "./types.js";
 import { PROBLEM_TO_SERVICE } from "./types.js";
 
-/** Default band, as basis points of the reference. 8000 = 80%, 15000 = 150%. */
+/** Optional band defaults, used only when an administrator explicitly enables a band. */
 export const DEFAULT_PROPOSAL_MIN_BP = 8000;
 export const DEFAULT_PROPOSAL_MAX_BP = 15000;
+/** The proposal range is OFF by default (ADR-0018). */
+export const DEFAULT_PROPOSAL_RANGE_ENABLED = false;
+
+/**
+ * Technical sanity ceiling for a single proposal, in whole dinars.
+ *
+ * 10,000,000 DZD is three orders of magnitude above a normal tow; it exists to stop an obvious
+ * malformed entry (or a forged request), not to constrain a driver's price. It is configurable via
+ * `PROPOSAL_MAX_DZD`. The upper bound keeps `priceDzd * 100` inside PostgreSQL's int4 column.
+ */
+export const DEFAULT_PROPOSAL_MAX_DZD = 10_000_000;
+export const MAX_PROPOSAL_MAX_DZD = 21_474_836;
+
+/** Show the customer a high-price warning above this multiple of the average or reference. */
+export const DEFAULT_HIGH_PRICE_WARNING_MULTIPLE = 2;
+/** Ask the provider to confirm a price above this multiple of the reference. */
+export const DEFAULT_UNUSUAL_PRICE_MULTIPLE = 3;
 
 /** The smallest number of explicit proposals, and providers, that may be published as a market. */
 export const MIN_MARKET_PROPOSALS = 5;
@@ -30,10 +52,18 @@ export const MARKET_STATS_CACHE_KEY = "market:stats:v1";
 
 export type ProposalPriceSource = "REFERENCE" | "PROPOSAL";
 
-/** One configured band, as stored by an administrator. */
+/** One configured band, as stored by an administrator. `enabled` defaults to false. */
 export interface ProposalRangeConfig {
   readonly serviceType: ServiceType;
   readonly vehicleClass: VehicleClass;
+  readonly enabled: boolean;
+  readonly minBp: number;
+  readonly maxBp: number;
+}
+
+/** The settings needed to compute bounds; kept separate so callers do not invent service keys. */
+export interface ProposalRangeSettings {
+  readonly enabled: boolean;
   readonly minBp: number;
   readonly maxBp: number;
 }
@@ -41,8 +71,9 @@ export interface ProposalRangeConfig {
 /**
  * The bounds an offer was made under, snapshotted on the offer.
  *
- * `minDzd`/`maxDzd` are the whole-dinar limits a provider's input must fall inside. When no whole
- * dinar exists inside the band (a very short trip whose floor is above its ceiling after rounding),
+ * With the range off (the default) the only bounds are the technical sanity checks: at least one
+ * whole dinar and at most the configured ceiling. With a range enabled, `minDzd`/`maxDzd` are the
+ * configured percentage limits. When no whole dinar exists inside an enabled band,
  * `maxDzd < minDzd` and only ACCEPT_REFERENCE is possible.
  */
 export interface ProposalBounds {
@@ -51,6 +82,7 @@ export interface ProposalBounds {
   readonly maxMinor: number;
   readonly minDzd: number;
   readonly maxDzd: number;
+  readonly rangeEnforced: boolean;
 }
 
 /**
@@ -76,59 +108,78 @@ function ceilDiv(value: number, divisor: number): number {
 }
 
 /**
- * Clamp a configured band to the tariff's floor and hard cap, and to whole dinars.
+ * Compute the proposal bounds for an offer.
  *
- * The percentages are never allowed to escape the tariff: the effective minimum is at least the
- * minimum fare, and the effective maximum at most the hard cap. When the reference is itself at the
- * cap, the band collapses onto it rather than pretending a higher proposal is possible.
+ * The range is OFF by default: every positive whole-dinar price up to the technical ceiling is
+ * accepted. When an administrator explicitly enables a configured band, the percentages apply
+ * against the reference; the tariff's floor and hard cap are NOT applied here because ADR-0010's
+ * cap constrains the reference only. The ceiling clamps both modes so a malformed request cannot
+ * overflow the integer columns or invent an absurd price.
  */
 export function proposalBounds(
   referenceMinor: number,
-  minBp: number,
-  maxBp: number,
-  tariffMinMinor: number,
-  tariffMaxMinor: number,
+  range: ProposalRangeSettings,
+  maxDzd: number = DEFAULT_PROPOSAL_MAX_DZD,
 ): ProposalBounds {
   if (!Number.isInteger(referenceMinor) || referenceMinor <= 0) {
     throw new OutOfRangeError(
       `referenceMinor must be a positive integer, received ${String(referenceMinor)}`,
     );
   }
-  if (!Number.isInteger(minBp) || !Number.isInteger(maxBp) || minBp <= 0 || maxBp < minBp) {
+  if (!Number.isInteger(maxDzd) || maxDzd <= 0 || maxDzd > MAX_PROPOSAL_MAX_DZD) {
     throw new OutOfRangeError(
-      `proposal band must satisfy 0 < minBp <= maxBp, received ${String(minBp)}..${String(maxBp)}`,
+      `proposal technical ceiling must be an integer between 1 and ${String(MAX_PROPOSAL_MAX_DZD)} DZD, received ${String(maxDzd)}`,
     );
   }
-  if (!Number.isInteger(tariffMinMinor) || !Number.isInteger(tariffMaxMinor)) {
-    throw new OutOfRangeError("tariff floor and cap must be integer minor units");
+  if (
+    !Number.isInteger(range.minBp) ||
+    !Number.isInteger(range.maxBp) ||
+    range.minBp <= 0 ||
+    range.maxBp < range.minBp
+  ) {
+    throw new OutOfRangeError(
+      `proposal band must satisfy 0 < minBp <= maxBp, received ${String(range.minBp)}..${String(range.maxBp)}`,
+    );
   }
 
-  const rawMin = Math.ceil((referenceMinor * minBp) / 10_000);
-  const rawMax = Math.floor((referenceMinor * maxBp) / 10_000);
-  const minMinor = Math.max(rawMin, tariffMinMinor);
-  // A reference cannot exceed the tariff cap (the engine already enforced it), but a misconfigured
-  // tariff or an old snapshot must not let a proposal escape the cap through arithmetic.
-  const maxMinor = Math.min(Math.max(rawMax, minMinor), tariffMaxMinor);
+  const ceilingMinor = maxDzd * 100;
+  if (!range.enabled) {
+    return {
+      referenceMinor,
+      minMinor: 100,
+      maxMinor: ceilingMinor,
+      minDzd: 1,
+      maxDzd,
+      rangeEnforced: false,
+    };
+  }
 
+  const rawMin = Math.ceil((referenceMinor * range.minBp) / 10_000);
+  const rawMax = Math.floor((referenceMinor * range.maxBp) / 10_000);
+  const minMinor = Math.min(Math.max(rawMin, 1), ceilingMinor);
+  const maxMinor = Math.min(Math.max(rawMax, minMinor), ceilingMinor);
   return {
     referenceMinor,
     minMinor,
     maxMinor,
     minDzd: ceilDiv(minMinor, 100),
     maxDzd: Math.floor(maxMinor / 100),
+    rangeEnforced: true,
   };
 }
 
-/** True when the band contains at least one whole-dinar price. */
+/** True when the bounds contain at least one whole-dinar price. */
 export function hasWholeDinarProposal(bounds: ProposalBounds): boolean {
-  return bounds.maxDzd >= bounds.minDzd;
+  return !bounds.rangeEnforced || bounds.maxDzd >= bounds.minDzd;
 }
 
 /**
  * Validate a provider's whole-dinar proposal and return it in minor units.
  *
- * Throws with the accepted range in the message and the details, so the provider app can render a
- * specific error instead of "invalid input".
+ * Keeps only the technical sanity checks when the range is off: a positive whole number of dinars
+ * no higher than the offer's snapshotted ceiling. When an administrator enabled optional bounds,
+ * those bounds are enforced too. Throws with the accepted bounds in the message and details so the
+ * provider app can render a specific error instead of "invalid input".
  */
 export function proposalPriceMinor(priceDzd: number, bounds: ProposalBounds): number {
   if (!Number.isInteger(priceDzd) || priceDzd <= 0) {
@@ -137,13 +188,87 @@ export function proposalPriceMinor(priceDzd: number, bounds: ProposalBounds): nu
       { minDzd: bounds.minDzd, maxDzd: bounds.maxDzd },
     );
   }
-  if (!hasWholeDinarProposal(bounds) || priceDzd < bounds.minDzd || priceDzd > bounds.maxDzd) {
-    throw new OutOfRangeError(
-      `a proposal must be between ${String(bounds.minDzd)} and ${String(bounds.maxDzd)} DZD`,
-      { minDzd: bounds.minDzd, maxDzd: bounds.maxDzd, priceDzd },
-    );
+  const outOfBounds = bounds.rangeEnforced
+    ? priceDzd < bounds.minDzd || priceDzd > bounds.maxDzd
+    : priceDzd > bounds.maxDzd;
+  if (!hasWholeDinarProposal(bounds) || outOfBounds) {
+    const limit = bounds.rangeEnforced
+      ? `between ${String(bounds.minDzd)} and ${String(bounds.maxDzd)} DZD`
+      : `at most ${String(bounds.maxDzd)} DZD`;
+    throw new OutOfRangeError(`a proposal must be ${limit}`, {
+      minDzd: bounds.minDzd,
+      maxDzd: bounds.maxDzd,
+      priceDzd,
+      rangeEnforced: bounds.rangeEnforced,
+    });
   }
   return priceDzd * 100;
+}
+
+/** Validate a positive finite threshold multiple read from configuration. */
+function assertPositiveMultiple(multiple: number, name: string): void {
+  if (!Number.isFinite(multiple) || multiple <= 0) {
+    throw new OutOfRangeError(
+      `${name} must be a positive finite number, received ${String(multiple)}`,
+    );
+  }
+}
+
+/**
+ * The customer-facing high-price threshold, in minor units.
+ *
+ * A proposal above this multiple of the reference OR of the published market average (when one
+ * exists) is warned about. Using the LOWER of the two available thresholds is deliberately
+ * conservative: a driver priced far above either benchmark is the case the protection exists for.
+ */
+export function highPriceThresholdMinor(
+  referenceMinor: number,
+  averageMeanMinor: number | null,
+  multiple: number = DEFAULT_HIGH_PRICE_WARNING_MULTIPLE,
+): number {
+  if (!Number.isInteger(referenceMinor) || referenceMinor <= 0) {
+    throw new OutOfRangeError(
+      `referenceMinor must be a positive integer, received ${String(referenceMinor)}`,
+    );
+  }
+  assertPositiveMultiple(multiple, "high-price multiple");
+  const referenceThreshold = referenceMinor * multiple;
+  if (averageMeanMinor === null) return referenceThreshold;
+  if (!Number.isFinite(averageMeanMinor) || averageMeanMinor <= 0) {
+    throw new OutOfRangeError(
+      `averageMeanMinor must be a positive finite number or null, received ${String(averageMeanMinor)}`,
+    );
+  }
+  return Math.min(referenceThreshold, averageMeanMinor * multiple);
+}
+
+/** True when a proposal is above the configurable high-price threshold. */
+export function isHighPriceProposal(
+  priceMinor: number,
+  referenceMinor: number,
+  averageMeanMinor: number | null,
+  multiple: number = DEFAULT_HIGH_PRICE_WARNING_MULTIPLE,
+): boolean {
+  if (!Number.isInteger(priceMinor) || priceMinor <= 0) {
+    throw new OutOfRangeError(
+      `priceMinor must be a positive integer, received ${String(priceMinor)}`,
+    );
+  }
+  return priceMinor > highPriceThresholdMinor(referenceMinor, averageMeanMinor, multiple);
+}
+
+/** The provider-side unusual-price threshold: above this multiple of the reference, confirm first. */
+export function unusualPriceThresholdMinor(
+  referenceMinor: number,
+  multiple: number = DEFAULT_UNUSUAL_PRICE_MULTIPLE,
+): number {
+  if (!Number.isInteger(referenceMinor) || referenceMinor <= 0) {
+    throw new OutOfRangeError(
+      `referenceMinor must be a positive integer, received ${String(referenceMinor)}`,
+    );
+  }
+  assertPositiveMultiple(multiple, "unusual-price multiple");
+  return referenceMinor * multiple;
 }
 
 /** The distance bands the market statistic publishes. */
