@@ -1,29 +1,13 @@
 # RoadHelp DZ — continuous integration.
 #
-# What this file deliberately does and does not do (Phase 0, 2026-11-09):
+# Jobs:
+#   quality      typecheck, lint, format, unit tests, OpenAPI/compose checks, licence scan
+#   integration  real PostGIS + Redis Testcontainers (API and worker integration suites)
+#   security     full-history gitleaks secret scan + dependency licence scan
 #
-# - `verify` runs `pnpm verify:quick` (typecheck + lint + format + unit — no Docker) on every push
-#   and pull request, then brings the compose stack up and runs `pnpm verify:full` in the same job.
-#   Docker is needed by Testcontainers (integration) and by the compose smoke step, so the stack is
-#   started inside the job and waited on before `verify:full` runs. GitHub's `ubuntu-latest`
-#   runners ship Docker Engine, which is why no `services:` block is used — the job runs directly
-#   on the runner rather than inside a container.
-# - `security` is NOT blocking pre-launch, and that is on purpose:
-#     * there is no release, no tag and no deployed instance, so there is nothing for a
-#       dependency advisory to be back-ported into;
-#     * the apps that would exercise the dependencies (`apps/api`, `apps/worker`) are not in the
-#       tree yet, so an "audit failure" would mostly be noise about unreachable code;
-#     * `docs/SECURITY.md` §6 records that the disclosure channel itself is still a placeholder.
-#   The job therefore reports, and its findings are triaged by hand into `docs/KNOWN-LIMITS.md`.
-#   It turns into a gate when the owner designates a security contact and the first release is
-#   cut; that flip is a one-line change (`continue-on-error`), not a redesign.
-# - The secret-scan step is guarded by a file existence check because `scripts/verify/secret-scan.mjs`
-#   is a Phase 0 deliverable that is not in the tree yet. CI must not fail because a script is
-#   missing; it must fail when the script exists and finds something. The gap is recorded in
-#   `docs/KNOWN-LIMITS.md`.
-# - Commands used here are only those defined in the root `package.json`: `verify:quick`,
-#   `verify:full` (which is `verify:quick` + integration + smoke), and the audit. `verify:release`
-#   (`verify:full` + `security:audit`) is a manual, pre-release command and is not run here.
+# Browser e2e and the compose smoke test need the git-ignored map artefacts (OSM extract, OSRM
+# graph, PMTiles) and are run locally with `pnpm verify:full` after `pnpm maps:download && pnpm maps:osrm
+# && pnpm maps:tiles && pnpm maps:glyphs`; they are intentionally not a GitHub-hosted job.
 
 name: ci
 
@@ -32,9 +16,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
-# One run per ref. A new push supersedes the one still running: CI minutes are finite and the
-# report that matters is the newest one.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -42,118 +25,98 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  NODE_VERSION: "22"
+  PNPM_VERSION: "12.18.0"
+
 jobs:
-  verify:
-    name: verify
+  quality:
+    name: quality (lint, typecheck, unit, licence)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Install (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+      - name: Build shared, dispatch and worker declarations
+        run: |
+          pnpm --filter @roadhelp/shared run build
+          pnpm --filter @roadhelp/dispatch run build
+          pnpm --filter @roadhelp/worker run build
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Lint
+        run: pnpm lint
+      - name: Format check
+        run: pnpm format:check
+      - name: Unit tests
+        run: pnpm test:unit
+      - name: Script tests
+        run: pnpm test:scripts
+      - name: OpenAPI and Compose reference checks
+        run: |
+          node scripts/verify/verify-openapi.mjs
+          node scripts/verify/check-compose-refs.mjs
+      - name: Dependency licence scan
+        run: pnpm license:scan
+
+  integration:
+    name: integration (PostGIS + Redis Testcontainers)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
         with:
-          # The root package.json has no `packageManager` field yet, so the action has nothing to
-          # read; the verified development version (pnpm 12.18.0, Node 22) is pinned here instead.
-          # Adding `packageManager` to package.json is tracked in docs/KNOWN-LIMITS.md.
-          version: 12.18.0
-
-      - name: Setup Node (.nvmrc)
-        uses: actions/setup-node@v4
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
         with:
-          node-version-file: .nvmrc
+          node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
-
       - name: Install (frozen lockfile)
         run: pnpm install --frozen-lockfile
-
-      - name: verify:quick — typecheck, lint, format, fast unit tests
-        run: pnpm run verify:quick
-
-      - name: Prepare the compose environment
-        # `.env` is git-ignored; `.env.example` is the only committed copy and holds no real
-        # values, so CI can safely materialise it for the stack.
-        run: cp .env.example .env
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Bring the local stack up
-        run: docker compose -f compose/docker-compose.yml --env-file .env up -d
-
-      - name: Wait for the stack to report healthy
+      - name: Build shared, dispatch and worker declarations
         run: |
-          set -euo pipefail
-          compose="docker compose -f compose/docker-compose.yml --env-file .env"
-          for attempt in $(seq 1 60); do
-            # A service is acceptable when it is running (no healthcheck defined) or healthy.
-            # Anything else — created, restarting, exited, unhealthy — keeps the loop waiting.
-            not_ready=$(${compose} ps --format '{{.Name}}|{{.State}}|{{.Health}}' \
-              | grep -Ev '\|(running|healthy)$' || true)
-            if [ -z "${not_ready}" ]; then
-              echo "stack ready after ${attempt} attempt(s)"
-              ${compose} ps
-              exit 0
-            fi
-            echo "attempt ${attempt}: still waiting on"
-            echo "${not_ready}"
-            sleep 5
-          done
-          echo "stack did not become healthy within 300s"
-          ${compose} ps
-          ${compose} logs --tail 50
-          exit 1
-
-      - name: verify:full — quick set plus integration and compose smoke
-        # Expected to fail until the two remaining Phase 0 deliverables exist:
-        # `compose/docker-compose.yml` (bring-up) and `scripts/verify/docker-compose-smoke.sh`
-        # (the smoke step). Both are recorded in docs/KNOWN-LIMITS.md. The failure names the
-        # missing file; nothing is skipped silently.
-        run: pnpm run verify:full
+          pnpm --filter @roadhelp/shared run build
+          pnpm --filter @roadhelp/dispatch run build
+          pnpm --filter @roadhelp/worker run build
+      - name: Verify Docker is available for Testcontainers
+        run: docker info --format '{{.ServerVersion}}'
+      - name: Integration tests (real PostgreSQL/PostGIS and Redis containers)
+        run: pnpm test:integration
 
   security:
-    name: security
+    name: security (secret scan, licence scan)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # No `needs: verify`: both jobs report in parallel so a pull request gets both signals at once.
+    timeout-minutes: 20
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v4
         with:
-          version: 12.18.0
-
-      - name: Setup Node (.nvmrc)
-        uses: actions/setup-node@v4
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
         with:
-          node-version-file: .nvmrc
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
-
       - name: Install (frozen lockfile)
         run: pnpm install --frozen-lockfile
-
-      - name: Dependency audit — advisory only until the first release
-        # Non-blocking on purpose: no release exists to patch, and `apps/api` / `apps/worker` are
-        # not in the tree, so most advisories point at code that cannot run yet. The report is
-        # still produced and pasted into the phase report; findings are triaged by hand into
-        # docs/KNOWN-LIMITS.md. Flipping this to a gate is a one-line change once the owner names
-        # a security contact and a release is cut.
-        continue-on-error: true
-        run: pnpm audit --audit-level high
-
-      - name: Secret scan — skipped while the script is absent
-        # `pnpm security:audit` is `pnpm audit ... && node scripts/verify/secret-scan.mjs`; it is
-        # not used here because the `&&` would fail the job while the script is missing. This step
-        # runs the script directly when it exists — blocking then, because a leaked credential is
-        # never acceptable — and prints a loud skip while it does not.
+      - name: Secret scan (gitleaks, full history)
         run: |
-          if [ -f scripts/verify/secret-scan.mjs ]; then
-            echo "running scripts/verify/secret-scan.mjs"
-            node scripts/verify/secret-scan.mjs
-          else
-            echo "scripts/verify/secret-scan.mjs does not exist yet — secret scan SKIPPED."
-            echo "Recorded in docs/KNOWN-LIMITS.md. Until it lands, secret scanning is NOT enforced."
-          fi
+          docker run --rm \
+            -v "$PWD:/repo" \
+            ghcr.io/gitleaks/gitleaks:latest git /repo \
+            --config /repo/.gitleaks.toml \
+            --no-banner --redact --no-color --exit-code 1
+      - name: Project secret scan
+        run: node scripts/verify/secret-scan.mjs
+      - name: Dependency licence scan
+        run: pnpm license:scan

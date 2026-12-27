@@ -1,233 +1,123 @@
 # Dependabot — RoadHelp DZ.
 #
-# Scope note (Phase 0, 2026-11-09): directories that do not exist in the tree yet are still listed
-# on purpose. `apps/api`, `apps/worker` and `apps/mobile-provider` appear in docs/ARCHITECTURE.md
-# §2 and docs/ROADMAP.md §3, and Dependabot simply skips a directory with no manifest until it is
-# created — so the configuration survives into Phase 1-4 without an edit. `compose/` is the same
-# case: the stack is scripted from the root package.json and Makefile today.
-#
-# Grouping note: `typescript-eslint` and `vite` are deliberately NOT grouped. Both cross the
-# major versions of things this repo depends on for build and lint, and a combined major bump can
-# hide which of the two broke `verify:quick`. Group them by hand, one release at a time, when the
-# time comes, and read both changelogs.
+# Weekly npm updates for every workspace package; monthly Docker image and GitHub Actions updates.
+# Groups keep PR noise down while leaving major toolchain bumps (typescript-eslint, vite) separate so
+# a red `pnpm verify:quick` names the culprit.
 
 version: 2
 
 updates:
-  # Root workspace. Dependabot has no glob support for `directory`, so `/packages/*` from the
-  # original plan is expanded below into one entry per package (config, shared, ui).
   - package-ecosystem: npm
     directory: /
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: "Africa/Algiers"
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
     open-pull-requests-limit: 5
-    commit-message:
-      prefix: chore
-      prefix-development: chore
-      include: scope
-    labels:
-      - dependencies
-      - npm
+    commit-message: { prefix: chore, include: scope }
+    labels: [dependencies, npm]
     groups:
       development-dependencies:
-        applies-to: version-updates
         dependency-type: development
-        patterns:
-          - "*"
-      # typescript-eslint alone is grouped; `vite` is deliberately left ungrouped. Both majors get
-      # their own PR, so a red `verify:quick` names the culprit instead of hiding it.
+        patterns: ["*"]
       typescript-eslint:
-        applies-to: version-updates
-        patterns:
-          - typescript-eslint
-          - "@typescript-eslint/*"
+        patterns: [typescript-eslint, "@typescript-eslint/*"]
 
   - package-ecosystem: npm
     directory: /apps/api
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: "Africa/Algiers"
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
     open-pull-requests-limit: 5
-    commit-message:
-      prefix: chore
-      include: scope
-    labels:
-      - dependencies
-      - npm
+    commit-message: { prefix: chore, include: scope }
+    labels: [dependencies, npm]
     groups:
       minor-and-patch:
-        applies-to: version-updates
-        update-types:
-          - minor
-          - patch
+        update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /apps/worker
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: "Africa/Algiers"
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
     open-pull-requests-limit: 5
-    commit-message:
-      prefix: chore
-      include: scope
-    labels:
-      - dependencies
-      - npm
+    commit-message: { prefix: chore, include: scope }
+    labels: [dependencies, npm]
     groups:
       minor-and-patch:
-        applies-to: version-updates
-        update-types:
-          - minor
-          - patch
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /apps/mobile-provider
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
+    open-pull-requests-limit: 5
+    commit-message: { prefix: chore, include: scope }
+    labels: [dependencies, npm]
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /apps/web-customer
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: "Africa/Algiers"
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
     open-pull-requests-limit: 5
-    commit-message:
-      prefix: chore
-      include: scope
-    labels:
-      - dependencies
-      - npm
+    commit-message: { prefix: chore, include: scope }
+    labels: [dependencies, npm]
     groups:
       minor-and-patch:
-        applies-to: version-updates
-        update-types:
-          - minor
-          - patch
+        update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /apps/web-admin
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: "Africa/Algiers"
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
     open-pull-requests-limit: 5
-    commit-message:
-      prefix: chore
-      include: scope
-    labels:
-      - dependencies
-      - npm
+    commit-message: { prefix: chore, include: scope }
+    labels: [dependencies, npm]
     groups:
       minor-and-patch:
-        applies-to: version-updates
-        update-types:
-          - minor
-          - patch
-
-  # One entry per package under packages/* (config, shared, ui; api-client is generated and arrives
-  # with Phase 6 — add its directory then).
-  - package-ecosystem: npm
-    directory: /packages/config
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: "Africa/Algiers"
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: chore
-      include: scope
-    labels:
-      - dependencies
-      - npm
-    groups:
-      minor-and-patch:
-        applies-to: version-updates
-        update-types:
-          - minor
-          - patch
+        update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /packages/shared
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: "Africa/Algiers"
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
     open-pull-requests-limit: 5
-    commit-message:
-      prefix: chore
-      include: scope
-    labels:
-      - dependencies
-      - npm
-    groups:
-      minor-and-patch:
-        applies-to: version-updates
-        update-types:
-          - minor
-          - patch
+    commit-message: { prefix: chore, include: scope }
+    labels: [dependencies, npm]
+
+  - package-ecosystem: npm
+    directory: /packages/dispatch
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
+    open-pull-requests-limit: 5
+    commit-message: { prefix: chore, include: scope }
+    labels: [dependencies, npm]
+
+  - package-ecosystem: npm
+    directory: /packages/api-client
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
+    open-pull-requests-limit: 5
+    commit-message: { prefix: chore, include: scope }
+    labels: [dependencies, npm]
 
   - package-ecosystem: npm
     directory: /packages/ui
-    schedule:
-      interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: "Africa/Algiers"
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
     open-pull-requests-limit: 5
-    commit-message:
-      prefix: chore
-      include: scope
-    labels:
-      - dependencies
-      - npm
-    groups:
-      minor-and-patch:
-        applies-to: version-updates
-        update-types:
-          - minor
-          - patch
+    commit-message: { prefix: chore, include: scope }
+    labels: [dependencies, npm]
 
-  # Container images: postgis, redis, minio, osrm, prometheus, grafana.
-  # Monthly, not weekly — an image bump is a compose restart, not a code change.
+  - package-ecosystem: npm
+    directory: /packages/config
+    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
+    open-pull-requests-limit: 5
+    commit-message: { prefix: chore, include: scope }
+    labels: [dependencies, npm]
+
   - package-ecosystem: docker
     directory: /compose
-    schedule:
-      interval: monthly
-      day: monday
-      time: "06:00"
-      timezone: "Africa/Algiers"
+    schedule: { interval: monthly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
     open-pull-requests-limit: 5
-    commit-message:
-      prefix: chore
-      include: scope
-    labels:
-      - dependencies
-      - docker
+    commit-message: { prefix: chore, include: scope }
+    labels: [dependencies, docker]
     groups:
       infrastructure-images:
-        applies-to: version-updates
-        patterns:
-          - "*"
+        patterns: ["*"]
 
-  # GitHub Actions runners and actions.
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: monthly
-      day: monday
-      time: "06:00"
-      timezone: "Africa/Algiers"
+    schedule: { interval: monthly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
     open-pull-requests-limit: 5
-    commit-message:
-      prefix: ci
-      include: scope
-    labels:
-      - dependencies
-      - ci
+    commit-message: { prefix: ci, include: scope }
+    labels: [dependencies, ci]
