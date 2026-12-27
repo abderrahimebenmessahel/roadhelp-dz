@@ -20,7 +20,7 @@
     "@nestjs/core": "10.4.15",
     "@roadhelp/dispatch": "workspace:*",
     "@roadhelp/shared": "workspace:*",
-    "bullmq": "5.28.1",
+    "bullmq": "6.9.1",
     "ioredis": "5.4.1",
     "pg": "8.13.1",
     "reflect-metadata": "0.2.2",
