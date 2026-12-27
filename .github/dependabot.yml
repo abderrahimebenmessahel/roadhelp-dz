@@ -1,8 +1,9 @@
 # Dependabot — RoadHelp DZ.
 #
-# Weekly npm updates for every workspace package; monthly Docker image and GitHub Actions updates.
-# Groups keep PR noise down while leaving major toolchain bumps (typescript-eslint, vite) separate so
-# a red `pnpm verify:quick` names the culprit.
+# One grouped minor/patch PR per workspace package at a time (open-pull-requests-limit: 1).
+# Major version bumps are ignored here so a toolchain major (TypeScript, Vite, Expo) is a deliberate
+# migration rather than an automatic pull request; security advisories still surface through
+# Dependabot alerts and GitHub security updates. Docker images and GitHub Actions update monthly.
 
 version: 2
 
@@ -10,105 +11,161 @@ updates:
   - package-ecosystem: npm
     directory: /
     schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: chore, include: scope }
     labels: [dependencies, npm]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
-      development-dependencies:
-        dependency-type: development
+      minor-and-patch:
         patterns: ["*"]
-      typescript-eslint:
-        patterns: [typescript-eslint, "@typescript-eslint/*"]
+        update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /apps/api
     schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: chore, include: scope }
     labels: [dependencies, npm]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
+        patterns: ["*"]
         update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /apps/worker
     schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: chore, include: scope }
     labels: [dependencies, npm]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
+        patterns: ["*"]
         update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /apps/mobile-provider
     schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: chore, include: scope }
     labels: [dependencies, npm]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
+        patterns: ["*"]
         update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /apps/web-customer
     schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: chore, include: scope }
     labels: [dependencies, npm]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
+        patterns: ["*"]
         update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /apps/web-admin
     schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: chore, include: scope }
     labels: [dependencies, npm]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
+        patterns: ["*"]
         update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /packages/shared
     schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: chore, include: scope }
     labels: [dependencies, npm]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /packages/dispatch
     schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: chore, include: scope }
     labels: [dependencies, npm]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /packages/api-client
     schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: chore, include: scope }
     labels: [dependencies, npm]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /packages/ui
     schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: chore, include: scope }
     labels: [dependencies, npm]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
 
   - package-ecosystem: npm
     directory: /packages/config
     schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: chore, include: scope }
     labels: [dependencies, npm]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
 
   - package-ecosystem: docker
     directory: /compose
     schedule: { interval: monthly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: chore, include: scope }
     labels: [dependencies, docker]
     groups:
@@ -118,6 +175,9 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
     commit-message: { prefix: ci, include: scope }
     labels: [dependencies, ci]
+    groups:
+      actions:
+        patterns: ["*"]
