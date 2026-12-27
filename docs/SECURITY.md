@@ -189,9 +189,9 @@ tests assert both the allowed and the refused path.
 ## 6. Incident and escalation basics
 
 - SOS escalation path exists in v1: `sos_events` + admin notification (Phase 5).
-- Security disclosure: `SECURITY.md` at the repository root carries a reporting address placeholder
-  that the **owner must replace before public release**. Until then, it states that no disclosure
-  channel has been designated yet — deliberately honest, not a fabricated inbox.
+- Security disclosure: `SECURITY.md` at the repository root directs reporters to **GitHub Private
+  Vulnerability Reporting** (Security → Report a vulnerability). No email address or secret is
+  committed.
 - A breach procedure (notify authorities, notify affected users) is a Phase 7 deliverable whose legal
   content is a lawyer's, recorded in `docs/LEGAL-CHECKLIST.md`.
 

@@ -1,6 +1,6 @@
 # ADR-0014: Licence and legal form are deferred; a placeholder only
 
-- **Status**: Accepted
+- **Status**: Superseded by ADR-0019 (Apache-2.0 licence, 2026-12-27)
 - **Date**: 2026-11-09
 - **Phase**: 0
 

@@ -23,7 +23,7 @@ info:
     price; prices are computed server-side only (ADR-0010).
   license:
     name: UNLICENSED
-    description: No licence is granted yet. See docs/ADR/0014-deferred-licence-and-legal-form.md.
+    description: Licensed under the Apache License 2.0; see LICENSE, NOTICE and THIRD-PARTY-LICENSES.md.
 
 servers:
   - url: http://localhost:4000/v1

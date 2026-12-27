@@ -1,0 +1,23 @@
+RoadHelp DZ (نجدة الطريق)
+Copyright 2026 rimob
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party and data attributions required when redistributing this repository or the map/data
+artefacts it configures:
+
+- OpenStreetMap data: © OpenStreetMap contributors, available under the Open Database License
+  (ODbL) 1.0 — https://www.openstreetmap.org/copyright
+- Algeria map extracts: downloaded from Geofabrik GmbH — https://download.geofabrik.de/africa/algeria.html
+  The extracts are derived from OpenStreetMap data © OpenStreetMap contributors, ODbL 1.0.
+  They are NOT committed to this repository; fetch them with `pnpm maps:download`.
+- MapLibre GL JS 4.7.1 — BSD-3-Clause, Copyright (c) 2023, MapLibre contributors.
+- @maplibre/maplibre-react-native 10.4.2 — BSD-3-Clause, MapLibre contributors.
+- mapbox-gl-rtl-text — BSD-2-Clause (plus ICU terms), Copyright (c) 2017 Mapbox; the full notice is
+  retained at apps/web-customer/public/rtl/LICENSE-MAPBOX-RTL-TEXT.txt and
+  apps/web-admin/public/rtl/LICENSE-MAPBOX-RTL-TEXT.txt.
+- PMTiles 3.0.4 — BSD-3-Clause.
+- Noto Naskh Arabic Regular font — SIL Open Font License 1.1, Copyright 2018 The Noto Project
+  Authors; the full licence is retained at data/maps/fonts/OFL-1.1.txt.
+
+The full dependency licence scan and the remaining attributions are in THIRD-PARTY-LICENSES.md.

@@ -18,10 +18,11 @@ ADR that supersedes the old one (status `Superseded by ADR-NNNN`); never edit hi
 | [0011](0011-maplibre-and-pmtiles.md) | MapLibre GL JS + PMTiles, never public OSM/OSRM in production | Accepted |
 | [0012](0012-cash-first-payments-behind-a-flag.md) | Cash-first payments behind a disabled feature flag | Accepted |
 | [0013](0013-expo-for-provider-app.md) | Expo (React Native) for the provider app | Accepted |
-| [0014](0014-deferred-licence-and-legal-form.md) | Licence and legal form deferred; placeholder only | Accepted |
+| [0014](0014-deferred-licence-and-legal-form.md) | Licence and legal form deferred; placeholder only | Superseded by ADR-0019 |
 | [0015](0015-dispatch-concurrency-in-the-database.md) | Dispatch concurrency is enforced in the database, not only in code | Accepted |
 | [0016](0016-map-worker-without-blob-urls.md) | Map worker without blob URLs | Accepted |
 | [0017](0017-reference-price-driver-proposal.md) | Reference price, driver proposal, customer selection | Superseded in part by ADR-0018 |
 | [0018](0018-unbounded-driver-proposals.md) | Unbounded driver proposals, reference-only tariff cap | Accepted; supersedes range part of ADR-0017 |
+| [0019](0019-apache-2-licence.md) | Apache-2.0 licence and public-repository release | Accepted; supersedes ADR-0014 |
 
 Template: [TEMPLATE.md](TEMPLATE.md)

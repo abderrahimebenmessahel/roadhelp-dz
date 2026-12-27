@@ -144,8 +144,9 @@ The community directory (user-submitted data about real businesses) needs its ow
 
 ## 7. Intellectual property and licensing
 
-**Status: DECISION DELIBERATELY PENDING.** No licence is chosen and none is asserted anywhere in this
-repository; a placeholder file without a licence grant sits in the repo root.
+**Status: RESOLVED 2026-12-27 — Apache-2.0.** The repository is licensed under the Apache License
+2.0; `LICENSE`, `NOTICE` and `THIRD-PARTY-LICENSES.md` carry the copyright, third-party and data
+attributions prescribed by ADR-0019 (which supersedes ADR-0014).
 
 The owner has stated two things, recorded here as intent: a lawyer **will** be consulted, and **a
 free/open-source licence would weaken the negotiating position with a corporate partner**. The
@@ -158,9 +159,9 @@ Also **unverified**: the trademark and registration status of **RoadHelp DZ**, t
 «نجدة الطريق», the logo, and any third-party brand referenced. "Yassir" appears here only as an
 **example partner** in architecture documents, not as a confirmed partner.
 
-`Engineering:` the LICENSE placeholder stays until the owner decides; no file claims a licence. The
-partner contract keeps source-code licence as a separate clause (§12) so a pilot can start before the
-licence question is answered; no partner name appears in product copy.
+`Engineering:` the Apache-2.0 licence, NOTICE and third-party notices are committed; a partner
+contract can still record separate commercial terms without changing the public licence. No partner
+name appears in product copy. Legal questions other than the source licence remain open.
 
 ---
 
@@ -254,21 +255,21 @@ Each record is provable from the database, and each writes an audit-log entry.
 
 ## 14. Open legal questions register
 
-| #   | Question                                                                                                                                    | Who answers         | Blocking?     | Engineering work affected                                |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ------------- | -------------------------------------------------------- |
-| L1  | Licence classes for tow truck, vulcanisateur, mobile mechanic, fuel delivery                                                                | Counsel             | **Yes**       | Provider verification fields, class mapping, launch gate |
-| L2  | Are we courtier, transport operator or information service — and does publishing the reference price and bounded proposals make us a party? | Counsel             | **Yes**       | ToS, liability, insurance, price-snapshot semantics      |
-| L3  | Liability for damage and injury; insurance required of providers                                                                            | Counsel             | Yes           | ToS, disclaimers, insurance fields, dispatch eligibility |
-| L4  | ToS and disclaimer duties; Arabic or French in legal documents                                                                              | Counsel             | Yes           | Legal-doc endpoints, versioning, locale storage          |
-| L5  | Declaration/authorisation mechanism under Law 18-07                                                                                         | Counsel             | Yes           | Data register, launch filing                             |
-| L6  | Cross-border transfer of location data; processor list, DPAs and required clauses                                                           | Counsel             | Yes           | Processor region register, hosting, enablement gate      |
-| L7  | Emergency numbers and SOS disclaimer wording                                                                                                | Counsel + services  | Yes           | SOS screen, config                                       |
-| L8  | Consumer duties: price display, hard cap, cancellation fees; directory disclaimer                                                           | Counsel             | No            | Tariff display, cancellation notice, directory copy      |
-| L9  | Trademark status of name / «نجدة الطريق» / logo / partner names                                                                             | Counsel             | No            | Branding, partner copy                                   |
-| L10 | Source licence: copyleft, permissive, or none                                                                                               | **Owner** + counsel | No (business) | LICENSE placeholder, partner clause                      |
-| L11 | Duties created by recording cash; off-app payment reporting                                                                                 | Counsel             | No            | Cash records, report flow copy                           |
-| L12 | Reclassification risk of providers as employees                                                                                             | Counsel             | Yes           | Provider model, earnings labelling                       |
-| L13 | Entity form and registration steps for the association                                                                                      | Counsel             | **Yes**       | `legal_entity` record, contracting                       |
+| #   | Question                                                                                                                                    | Who answers        | Blocking?     | Engineering work affected                                                                       |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ------------- | ----------------------------------------------------------------------------------------------- |
+| L1  | Licence classes for tow truck, vulcanisateur, mobile mechanic, fuel delivery                                                                | Counsel            | **Yes**       | Provider verification fields, class mapping, launch gate                                        |
+| L2  | Are we courtier, transport operator or information service — and does publishing the reference price and bounded proposals make us a party? | Counsel            | **Yes**       | ToS, liability, insurance, price-snapshot semantics                                             |
+| L3  | Liability for damage and injury; insurance required of providers                                                                            | Counsel            | Yes           | ToS, disclaimers, insurance fields, dispatch eligibility                                        |
+| L4  | ToS and disclaimer duties; Arabic or French in legal documents                                                                              | Counsel            | Yes           | Legal-doc endpoints, versioning, locale storage                                                 |
+| L5  | Declaration/authorisation mechanism under Law 18-07                                                                                         | Counsel            | Yes           | Data register, launch filing                                                                    |
+| L6  | Cross-border transfer of location data; processor list, DPAs and required clauses                                                           | Counsel            | Yes           | Processor region register, hosting, enablement gate                                             |
+| L7  | Emergency numbers and SOS disclaimer wording                                                                                                | Counsel + services | Yes           | SOS screen, config                                                                              |
+| L8  | Consumer duties: price display, hard cap, cancellation fees; directory disclaimer                                                           | Counsel            | No            | Tariff display, cancellation notice, directory copy                                             |
+| L9  | Trademark status of name / «نجدة الطريق» / logo / partner names                                                                             | Counsel            | No            | Branding, partner copy                                                                          |
+| L10 | Source licence: copyleft, permissive, or none                                                                                               | **Owner**          | No (business) | Resolved: Apache-2.0 (ADR-0019), NOTICE + THIRD-PARTY-LICENSES; partner clause remains separate |
+| L11 | Duties created by recording cash; off-app payment reporting                                                                                 | Counsel            | No            | Cash records, report flow copy                                                                  |
+| L12 | Reclassification risk of providers as employees                                                                                             | Counsel            | Yes           | Provider model, earnings labelling                                                              |
+| L13 | Entity form and registration steps for the association                                                                                      | Counsel            | **Yes**       | `legal_entity` record, contracting                                                              |
 
 Nothing in this register may be closed by an engineer: closure requires counsel's answer, dated, and
 a corresponding entry in `docs/KNOWN-LIMITS.md` if the resulting work is deferred. Related reading:
