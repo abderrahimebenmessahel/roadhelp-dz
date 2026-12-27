@@ -31,7 +31,7 @@
     "@roadhelp/dispatch": "workspace:*",
     "@roadhelp/shared": "workspace:*",
     "@roadhelp/worker": "workspace:*",
-    "bullmq": "5.28.1",
+    "bullmq": "6.9.1",
     "class-transformer": "0.5.1",
     "class-validator": "0.14.1",
     "ioredis": "5.4.1",
