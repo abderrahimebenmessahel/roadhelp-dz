@@ -25,3 +25,17 @@ overrides:
   # WebSocket transport shared by the API/worker gateway (engine.io) and the customer web bundle
   # (socket.io-client > engine.io-client).
   "ws@8": "8.23.4"
+  # Development and mobile build tooling only — lint/CLI/test containers, Expo CLI and Metro. None of
+  # these packages ships in an artefact; the pins keep developer and CI machines off vulnerable
+  # releases without moving the toolchain's major versions. Each pin is the OLDEST release above the
+  # advisory's patched version that is at least a week old, so no pin rides a day-old publish.
+  "cross-spawn@6": "6.0.10"
+  "cross-spawn@7": "7.1.2"
+  "node-forge@1": "1.4.5"
+  "ajv@8": "8.20.0"
+  "postcss@8": "8.5.35"
+  "glob@10": "10.5.0"
+  "glob@11": "11.1.0"
+  "picomatch@4": "4.0.7"
+  "tar-fs@2": "2.1.6"
+  "webpack@5": "5.104.1"
