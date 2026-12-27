@@ -2,6 +2,9 @@
 #
 # One command that makes the local dev stack serve the code in this checkout:
 #
+#   0. ensures the stack exists — postgres, redis, the monitoring services and, when the map
+#      artefacts are on disk, the maps services (each web container's nginx resolves `tileserver`
+#      when it starts, so the tile server must run first);
 #   1. builds shared, dispatch, api, worker and both web apps on the host;
 #   2. applies pending migrations with the root .env (so no exported DATABASE_URL is needed);
 #   3. recreates api, worker, web-customer and web-admin with the compose command that passes
@@ -59,12 +62,39 @@ function Wait-ContainerHealthy {
     throw "$Name did not become healthy within $TimeoutSeconds seconds (last status: $status)."
 }
 
-# 0. Dependencies the migration and the app containers need.
+# 0. Dependencies the migration and the app containers need, plus the monitoring services the compose
+#    smoke waits for. `up -d` is idempotent, so this only creates what is missing: a rebuild on a
+#    machine where the stack was never fully created cannot leave prometheus/grafana absent.
 Write-Host ""
-Write-Host "==> Ensuring postgres and redis are up"
-Invoke-Compose -Arguments @("up", "-d", "postgres", "redis")
+Write-Host "==> Ensuring postgres, redis and the monitoring services are up"
+Invoke-Compose -Arguments @("up", "-d", "postgres", "redis", "prometheus", "grafana", "postgres-exporter", "redis-exporter")
 Wait-ContainerHealthy -Name "roadhelp-postgres" -TimeoutSeconds 90
 Wait-ContainerHealthy -Name "roadhelp-redis" -TimeoutSeconds 60
+
+# The maps services belong to this stack whenever the map artefacts exist. They must be RUNNING
+# before the web containers are created: each web app's nginx has `proxy_pass http://tileserver:80`,
+# a static hostname it resolves when it starts, so a web container created without the tile server
+# crash-loops and never becomes healthy. Same rule as scripts/dev/quickstart.mjs.
+$mapsPresent =
+    (Test-Path (Join-Path $script:RepoRoot "data\maps\region.osrm")) -and
+    (Test-Path (Join-Path $script:RepoRoot "data\maps\tiles\region.pmtiles"))
+$profileArguments = @()
+if ($mapsPresent) {
+    $profileArguments = @("--profile", "maps")
+    Write-Host ""
+    Write-Host "==> Ensuring the map services are up (osrm, tileserver, tiles-xyz)"
+    foreach ($attempt in 1..5) {
+        try {
+            Invoke-Compose -Arguments (@("--profile", "maps") + @("up", "-d", "osrm", "tileserver", "tiles-xyz"))
+            break
+        } catch {
+            # Docker Desktop can briefly refuse to rebind a just-released published port (seen on 8081).
+            if ($attempt -eq 5) { throw }
+            Write-Host "  map services not ready to bind yet; retrying..."
+            Start-Sleep -Seconds 3
+        }
+    }
+}
 
 # 1. Host builds. Order matters: shared and dispatch publish dist/ that the API, worker and web
 #    builds import. The web apps are built on the host because the dev stack bind-mounts their dist.
@@ -84,7 +114,7 @@ Invoke-Step "Applying pending migrations" @("db:migrate")
 #    the npm registry on this machine.
 Write-Host ""
 Write-Host "==> Recreating api, worker, web-customer and web-admin (serving the host builds)"
-Invoke-Compose -Arguments @("up", "-d", "--force-recreate", "api", "worker", "web-customer", "web-admin")
+Invoke-Compose -Arguments ($profileArguments + @("up", "-d", "--force-recreate", "api", "worker", "web-customer", "web-admin"))
 
 # 4. Healthy + readiness.
 Write-Host ""

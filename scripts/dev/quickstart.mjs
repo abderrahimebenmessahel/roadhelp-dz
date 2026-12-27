@@ -202,21 +202,13 @@ async function main() {
     );
   }
 
-  log("Starting API, worker and web apps (self-hosted maps too when artefacts exist)");
-  compose(["up", "-d", "--force-recreate", "api", "worker", "web-customer", "web-admin"], {
-    profile: hasMaps,
-  });
-  for (const name of [
-    "roadhelp-api",
-    "roadhelp-worker",
-    "roadhelp-web-customer",
-    "roadhelp-web-admin",
-  ]) {
-    containerHealthy(name);
-  }
   if (hasMaps) {
-    // Docker Desktop can briefly refuse to rebind a just-released published port (seen on 8081 when
+    // The map services must be RUNNING before the web containers are created: each web app's nginx
+    // has `proxy_pass http://tileserver:80`, a static hostname it resolves when it starts, so a web
+    // container created without the tile server crash-loops and never becomes healthy. Docker
+    // Desktop can also briefly refuse to rebind a just-released published port (seen on 8081 when
     // the tile server is recreated). Retry the compose up a few times before failing.
+    log("Starting the self-hosted map services (osrm, tileserver, tiles-xyz)");
     for (let attempt = 1; ; attempt += 1) {
       try {
         compose(["up", "-d", "osrm", "tileserver", "tiles-xyz"], { profile: true });
@@ -227,6 +219,17 @@ async function main() {
         sleep(3000);
       }
     }
+  }
+
+  log("Starting API, worker and web apps");
+  compose(["up", "-d", "--force-recreate", "api", "worker", "web-customer", "web-admin"]);
+  for (const name of [
+    "roadhelp-api",
+    "roadhelp-worker",
+    "roadhelp-web-customer",
+    "roadhelp-web-admin",
+  ]) {
+    containerHealthy(name);
   }
 
   const ready = await waitForReady();
