@@ -1,0 +1,14 @@
+# Keep text files LF in every checkout (Windows included) so Prettier/ESLint/CI agree.
+* text=auto eol=lf
+
+# Binary assets must never be line-ending converted.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ttf binary
+*.woff binary
+*.woff2 binary
+*.ico binary
+*.pdf binary
+*.bundle binary
