@@ -232,6 +232,15 @@ describe("CUSTOMER_APP_URL — where a share link resolves", () => {
     expect(env.CUSTOMER_APP_URL).toBe("https://app.roadhelp.dz");
   });
 
+  it("refuses the public .env.example JWT placeholder so a clone cannot boot with a known key", () => {
+    expect(() =>
+      buildConfig({
+        ...VALID,
+        JWT_ACCESS_SECRET: "replace-me-with-openssl-rand-hex-32-output",
+      }),
+    ).toThrow(/template value/);
+  });
+
   it("refuses a value with no scheme, which would mint a link no browser can open", () => {
     expect(() => buildConfig({ ...VALID, CUSTOMER_APP_URL: "app.roadhelp.dz" })).toThrow(
       /CUSTOMER_APP_URL/,

@@ -158,7 +158,10 @@ export const envSchema = z.object({
       "JWT_ACCESS_SECRET must be at least 32 characters; a short HS256 key is forgeable offline",
     )
     .refine(
-      (secret) => !/dev-access-secret-change-me|change-me|CHANGE_ME/.test(secret),
+      (secret) =>
+        !/dev-access-secret-change-me|change-me|CHANGE_ME|replace-me|openssl-rand|template/i.test(
+          secret,
+        ),
       "JWT_ACCESS_SECRET is still a template value: a signing key that ships in `.env.example` is a " +
         "key an attacker has, so the boot refuses it. Set it from a secret manager or a generated " +
         "value (`openssl rand -hex 32`).",

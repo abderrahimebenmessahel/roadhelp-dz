@@ -20,7 +20,8 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -151,7 +152,15 @@ async function main() {
 
   if (!existsSync(ENV_FILE)) {
     copyFileSync(join(ROOT, ".env.example"), ENV_FILE);
-    log("Created .env from .env.example (development-only defaults; edit it for anything else)");
+    // The template's JWT secret is a public placeholder and is refused by the API boot check.
+    // Generate a local development key at first run; never commit the resulting .env.
+    const generated = randomBytes(32).toString("hex");
+    const envText = readFileSync(ENV_FILE, "utf8").replace(
+      /^JWT_ACCESS_SECRET=.*$/m,
+      `JWT_ACCESS_SECRET=${generated}`,
+    );
+    writeFileSync(ENV_FILE, envText);
+    log("Created .env from .env.example with a generated local JWT secret (dev-only)");
   }
   if (!existsSync(join(ROOT, "node_modules"))) {
     log("Installing workspace dependencies (pnpm install --frozen-lockfile)");
