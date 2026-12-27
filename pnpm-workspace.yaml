@@ -10,3 +10,18 @@ allowBuilds:
   protobufjs: true
 minimumReleaseAgeExclude:
   - jose@6.2.17
+
+# Security overrides for TRANSITIVE dependencies. Full rationale, one line per alert:
+# docs/DEPENDENCY-ALERTS.md. Rule: an override only ever pins a package to a patched release of the
+# SAME major line its parent already requires; direct dependencies are bumped in the workspace
+# package.json files instead. The versions are exact on purpose, like every direct dependency.
+overrides:
+  # API + worker HTTP chain (@nestjs/platform-express 10.4.22 pins multer 2.0.2, body-parser 1.20.4,
+  # express 4.22.1 -> qs ~6.14.0, path-to-regexp ~0.1.12).
+  "multer@2": "2.5.0"
+  "body-parser@1": "1.20.9"
+  "qs@6": "6.17.2"
+  "path-to-regexp@0.1": "0.1.13"
+  # WebSocket transport shared by the API/worker gateway (engine.io) and the customer web bundle
+  # (socket.io-client > engine.io-client).
+  "ws@8": "8.23.4"

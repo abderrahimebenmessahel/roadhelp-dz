@@ -16,8 +16,8 @@
     "simulate": "node dist/simulate/cli.js"
   },
   "dependencies": {
-    "@nestjs/common": "10.4.15",
-    "@nestjs/core": "10.4.15",
+    "@nestjs/common": "10.4.22",
+    "@nestjs/core": "10.4.22",
     "@roadhelp/dispatch": "workspace:*",
     "@roadhelp/shared": "workspace:*",
     "bullmq": "5.28.1",
