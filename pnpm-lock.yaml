@@ -112,8 +112,8 @@ importers:
         specifier: 6.2.17
         version: 6.2.17
       kysely:
-        specifier: 0.27.4
-        version: 0.27.4
+        specifier: 0.28.21
+        version: 0.28.21
       minio:
         specifier: 8.0.7
         version: 8.0.7
@@ -5660,9 +5660,9 @@ packages:
     resolution: {integrity: sha512-eTIzlVOSUR+JxdDFepEYcBMtZ9Qqdef+rnzWdRZuMbOywu5tO2w2N7rqjoANZ5k9vywhL6Br1VRjUIgTQx4E8w==}
     engines: {node: '>=6'}
 
-  kysely@0.27.4:
-    resolution: {integrity: sha512-dyNKv2KRvYOQPLCAOCjjQuCk4YFd33BvGdf/o5bC7FiW+BB6snA81Zt+2wT9QDFzKqxKa5rrOmvlK/anehCcgA==}
-    engines: {node: '>=14.0.0'}
+  kysely@0.28.21:
+    resolution: {integrity: sha512-W24mElsohe6sKcJrTXGynjRx/mMtRLTGS7FiIYJOue1ODSUmu/Wj8HaQmEo994VXRK+S7kaRBVKs7nfAtGBiXQ==}
+    engines: {node: '>=20.0.0'}
 
   lazystream@1.0.1:
     resolution: {integrity: sha512-b94GiNHQNy6JNTrt5w6zNyffMrNkXZb3KTkCZJb2V1xaEGCk093vkZ2jk3tpaeP33/OiXC+WvK9AxUebnf5nbw==}
@@ -15359,7 +15359,7 @@ snapshots:
 
   kleur@3.0.3: {}
 
-  kysely@0.27.4: {}
+  kysely@0.28.21: {}
 
   lazystream@1.0.1:
     dependencies:
