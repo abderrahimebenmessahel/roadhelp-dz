@@ -68,9 +68,11 @@ function loadLicences() {
   const result =
     typeof npmExecPath === "string" && /\.c?js$/.test(npmExecPath)
       ? spawnSync(process.execPath, [npmExecPath, ...args], options)
-      : process.platform === "win32"
-        ? spawnSync("pnpm.cmd", args, { ...options, shell: true })
-        : spawnSync("pnpm", args, options);
+      : typeof npmExecPath === "string" && /\.exe$/.test(npmExecPath)
+        ? spawnSync(npmExecPath, args, options)
+        : process.platform === "win32"
+          ? spawnSync("pnpm.cmd", args, { ...options, shell: true })
+          : spawnSync("pnpm", args, options);
   if (result.error !== undefined || result.status !== 0) {
     throw new Error(
       `pnpm licenses list failed: ${result.error?.message ?? result.stderr ?? `exit ${String(result.status)}`}`,

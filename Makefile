@@ -13,17 +13,11 @@ help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
 		| awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2}'
 
-setup: install ## First-time setup: install, write .env from the template, bring the stack up
-	@test -f .env || cp .env.example .env
-	@$(MAKE) infra-up
-	@$(MAKE) db-migrate
-	@$(MAKE) db-seed
-	@echo "Ready. Run 'make verify' to check everything."
+setup: ## One-command local quickstart (install, build, migrate, seed, start stack)
+	pnpm quickstart
 
 install: ## Install workspace dependencies
 	pnpm install
-	@echo "Note: apps/mobile-provider is not in pnpm-workspace.yaml yet."
-	@echo "      Its React Native/Expo dependencies are a Phase 4 deliverable (docs/KNOWN-LIMITS.md KL-02)."
 
 verify: verify-full ## Full verification (requires Docker)
 

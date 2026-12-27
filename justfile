@@ -3,12 +3,11 @@
 
 compose := "bash scripts/verify/compose-command.sh"
 
-setup: install infra-up db-migrate db-seed
-    echo "Ready. Run 'just verify' to check everything."
+setup:
+    pnpm quickstart
 
 install:
     pnpm install
-    pnpm --filter @roadhelp/mobile-provider install || echo "mobile-provider deferred (Phase 4)"
 
 verify: verify-full
 
