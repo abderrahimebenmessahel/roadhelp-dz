@@ -1,173 +1,196 @@
 # RoadHelp DZ — نجدة الطريق
 
-**Free, non-profit roadside assistance and towing for Algeria.**
+**Free, non-profit roadside assistance and towing for Algeria.** RoadHelp DZ connects a stranded
+driver to nearby verified providers (tow trucks, mobile mechanics, tyre fitters, fuel delivery),
+with a server-computed **reference price**, driver proposals selected by the customer, live
+tracking, a community mechanic directory and non-towing help. No commission, no automated auction.
 
-RoadHelp DZ matches a stranded driver to the nearest verified provider at a **fixed price shown
-before confirmation**, with live tracking, a crowd-sourced mechanic directory, and non-towing help
-(fuel delivery, jump start, tyre change, mobile mechanic). It takes **no commission** and runs
-**no bidding**. The plan is a self-hosted stack that brings up with `docker compose` at zero
-cost. Nothing here is usable by a real customer yet — see the status below.
-
----
-
-## No licence is granted yet
-
-**No licence is granted to anyone, and this repository must not be distributed until the owner
-decides the terms.** The root [`LICENSE`](LICENSE) is a deliberate placeholder with no licence
-text: copyright is retained by the project owner, no permission to use, copy, modify or distribute
-is granted, and the terms are to be decided later. The decision, and the reasoning, are recorded in
-[`docs/ADR/0014-deferred-licence-and-legal-form.md`](docs/ADR/0014-deferred-licence-and-legal-form.md)
-and in §7 of [`docs/LEGAL-CHECKLIST.md`](docs/LEGAL-CHECKLIST.md).
-
-Do not fork, publish, or hand this repository to a third party. Do not treat any file in it as
-covered by an open-source licence. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) before writing any
-code: without a licence grant, outside contributions cannot be merged.
+> **Project status:** this is a pre-launch engineering repository, not a production service. What
+> is implemented, what is only contract-tested and what still needs legal/product decisions is
+> stated plainly in [`docs/OPEN-SOURCE.md`](docs/OPEN-SOURCE.md) and
+> [`docs/KNOWN-LIMITS.md`](docs/KNOWN-LIMITS.md). Licensed under **Apache-2.0** (see
+> [`LICENSE`](LICENSE), [`NOTICE`](NOTICE) and [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md)).
 
 ---
 
-## Status: Phase 0 — plan and scaffold
+## ملخص بالعربية
 
-- **Phase**: 0 of 8. **Date of this state**: 2026-11-09.
-- **The platform is not usable by a real customer.** No server has ever been started, no endpoint
-  has ever been called, and no request has ever been dispatched.
-- **What exists**: the domain rules, written and tested (151 unit tests, 100% line/branch/function
-  coverage on `packages/shared`), the tooling presets, the two web shells, and the Phase 0
-  document set that specifies every later phase.
-- **What is next**: `apps/api` (Phase 1), the dispatch engine and `apps/worker` (Phase 2), the
-  customer request flow in the PWA (Phase 3), the provider app (Phase 4).
-- What cannot be proven today, and why, is listed in
-  [`docs/KNOWN-LIMITS.md`](docs/KNOWN-LIMITS.md). It is not marketing; it is the register of
-  skipped checks.
+**نجدة الطريق** منصة مجانية وغير ربحية لمساعدة السائقين المتعطلين في الجزائر: سحب، ميكانيكي متنقل،
+إصلاح إطار، توصيل وقود، دليل ميكانيكيين مجتمعي وتتبع مباشر. السعر المرجعي يُحسب في الخادم، ويمكن
+للسائقين اقتراح أي سعر صحيح بالدينار مع إرشادات وحماية للعميل (المرجع ومتوسط الأسعار، تنبيه السعر
+المرتفع، واختيار عرض واحد فقط أو رفض الكل والانتظار/توسيع البحث).
+
+- **المتطلبات:** Docker Desktop، Node.js 22 LTS (أو ≥20.11)، وpnpm 9 فأحدث (CI يستعمل 12.18.0).
+- **التشغيل السريع بأمر واحد:** `pnpm quickstart` (ينشئ `.env` التطويري، يبني التطبيقات، يشغّل
+  PostgreSQL وRedis، يطبّق الهجرات ويزرع البيانات، ثم يشغّل الـ API والعامل والواجهتين).
+- **الخرائط:** لا تُرفع بيانات الخرائط الكبيرة إلى المستودع. بعد الاستنساخ شغّل:
+  `pnpm maps:download` ثم `pnpm maps:osrm` ثم `pnpm maps:tiles` ثم `pnpm maps:glyphs`.
+- **الاختبارات:** `pnpm verify:quick` (سريع بلا Docker)، و`pnpm verify:full` (تكامل + دخان + E2E،
+  يتطلب Docker وبيانات الخرائط). مسارات المحاكي والهاتف موثقة في
+  [`docs/EMULATOR-RUN.md`](docs/EMULATOR-RUN.md) و[`docs/DEVICE-ACCEPTANCE.md`](docs/DEVICE-ACCEPTANCE.md).
+- **الترخيص:** Apache-2.0 مع الإسنادات المطلوبة في `NOTICE` و`THIRD-PARTY-LICENSES.md`.
 
 ---
 
-## Quick start
+## Requirements
+
+| Tool                | Version / notes                                                                     |
+| ------------------- | ----------------------------------------------------------------------------------- |
+| **Node.js**         | 22 LTS recommended (`.nvmrc`); minimum 20.11.0                                      |
+| **pnpm**            | 9 or newer; CI pins **12.18.0**                                                     |
+| **Docker Desktop**  | With the Linux engine running (Compose v2). Used by the stack, integration and e2e. |
+| **Git**             | Any recent version                                                                  |
+| **Bash** (optional) | Needed by the map pipeline scripts on Windows (Git Bash/WSL)                        |
+| **Android tooling** | Only for the emulator/phone provider flows: Android Studio AVD + JDK 17 + adb       |
+
+The development stack is **local-only**: published ports bind `127.0.0.1`, `.env.example` contains
+development placeholders (`change-me-local-only`) and OTP is delivered to the API log. Production
+must generate real secrets, set `NODE_ENV=production`, use real SMS/email delivery (console OTP is
+refused at boot) and MinIO-backed document storage.
+
+## One-command quickstart
 
 ```bash
-pnpm install                      # install the workspace dependencies
-cp .env.example .env              # copy the environment template (no real values in it)
-pnpm infra:up                     # docker compose up: postgres, redis, minio, osrm, monitoring
-pnpm verify:quick                 # typecheck + lint + format check + fast unit tests
+pnpm quickstart
 ```
 
-`pnpm verify:quick` is the check that must be green before every commit and pull request; it needs
-no Docker. `pnpm verify:full` adds the integration and smoke layers and needs Docker running.
+`pnpm quickstart` is cross-platform (Node script; the older `pnpm stack:rebuild` is the Windows
+PowerShell equivalent). It:
 
-> **Honest state of these commands (2026-11-09).**
->
-> - `pnpm install` installs the workspaces that exist. `pnpm verify:quick` runs, but its
->   `prettier --check .` step currently fails on **pre-existing** files (lines over the
->   100-character print width), so the quick check is **not green on the current tree**.
-> - `pnpm infra:up` needs `compose/docker-compose.yml`, a Phase 0 deliverable that is **not present
->   in the working tree yet**, so it fails with "no configuration file provided". The same applies
->   to the scripts under `scripts/` that `maps:*`, `load:test`, `openapi:check` and the smoke step
->   of `verify:full` call.
-> - Docker is not installed on the development machine, so `verify:full` cannot run at all.
->
-> Every one of these gaps is an entry in [`docs/KNOWN-LIMITS.md`](docs/KNOWN-LIMITS.md) (KL-01,
-> KL-02, KL-17) with the command and its output, rather than hidden here.
+1. starts Docker Desktop's engine check, creates `.env` from `.env.example` if missing, and installs
+   dependencies with the frozen lockfile if `node_modules` is absent;
+2. starts PostgreSQL + Redis, builds `shared`, `dispatch`, `api`, `worker`, `web-customer`,
+   `web-admin`, applies migrations and seeds the launch region;
+3. recreates the API, worker and both web apps (and the self-hosted OSRM/tile services when the
+   git-ignored map artefacts exist) and waits for `/v1/health/ready`.
 
-### The `pnpm` scripts
+Open:
 
-| Script                                    | What it does                                                                        | Docker |
-| ----------------------------------------- | ----------------------------------------------------------------------------------- | ------ |
-| `pnpm dev`                                | Runs every workspace that has a `dev` script in watch mode                          | no     |
-| `pnpm verify:quick`                       | Typecheck (all workspaces, strict) + ESLint + Prettier check + fast unit tests      | no     |
-| `pnpm verify:full`                        | `verify:quick` plus every `test:integration` and the compose smoke script           | yes    |
-| `pnpm verify:release`                     | `verify:full` plus the security audit and secret scan                               | yes    |
-| `pnpm infra:up`                           | `docker compose -f compose/docker-compose.yml --env-file .env up -d`                | yes    |
-| `pnpm db:migrate`                         | Applies pending migrations (filters `@roadhelp/api`)                                | yes    |
-| `pnpm seed`                               | Loads realistic seed data (filters `@roadhelp/api`)                                 | yes    |
-| `pnpm simulate`                           | Fake providers moving on real roads plus fake requests (filters `@roadhelp/worker`) | yes    |
-| `pnpm maps:download` / `:tiles` / `:osrm` | Geofabrik Algeria extract, PMTiles, local OSRM graph                                | yes    |
-| `pnpm load:test`                          | The k6 load run driven by the simulator                                             | yes    |
-| `pnpm openapi:check`                      | Regenerates the OpenAPI spec and fails on drift                                     | no     |
+- Customer PWA: <http://localhost:5173>
+- Admin dashboard: <http://localhost:5174>
+- API: <http://127.0.0.1:4000/v1> (`/v1/health/ready` should return `{"status":"ready"}`)
 
-`make help` and `just --list` show the same commands as one-command entry points.
+Seeded development logins (OTP is printed in `docker logs roadhelp-api`):
 
----
+- Customer: `+213555000001`
+- Admin: `+213555000002`
+- Seeded providers: `+213555000101`, `+213555000102`, … (see `pnpm seed` output; all are test data)
 
-## Repository layout
+Manual/advanced equivalent:
+
+```bash
+cp .env.example .env
+pnpm install
+pnpm infra:up        # or: docker compose -f compose/docker-compose.yml --env-file .env up -d postgres redis
+pnpm db:migrate
+pnpm seed
+pnpm dev             # API + worker + web apps in watch mode (or build + compose up)
+```
+
+## Maps: OSM extract, routing graph and tiles
+
+No large map data is committed. `data/maps/*` is git-ignored except the OFL font
+(`data/maps/fonts/`) so the glyph pipeline works offline. To fetch and build the local launch-region
+data (Sétif + Bordj Bou Arreridj and the A1 corridor; around 1.5 GB download and several minutes):
+
+```bash
+pnpm maps:download       # Geofabrik Algeria extract → clipped data/maps/region.osm.pbf
+pnpm maps:osrm           # local OSRM graph data/maps/car/region.osrm (self-hosted routing)
+pnpm maps:tiles          # Planetiler → data/maps/tiles/region.pmtiles (z0–z14)
+pnpm maps:glyphs         # Noto Naskh Arabic SDF glyphs from the committed OFL font
+pnpm maps:tiles:verify   # decode the archive + fetch a tile over HTTP range requests
+```
+
+Then rerun `pnpm quickstart` (it starts the `maps` Compose profile when the artefacts exist).
+The scripts run the containers locally and never call public OSM tile or OSRM demo servers at
+runtime; only the build-time Geofabrik/Planetiler inputs use the network. Details and licences:
+[`docs/MAP-PIPELINE.md`](docs/MAP-PIPELINE.md), [`NOTICE`](NOTICE),
+[`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md). Geofabrik/OSM data is © OpenStreetMap
+contributors under ODbL 1.0.
+
+## Architecture map
 
 ```text
 roadhelp-dz/
-├── AGENTS.md                  # engineering constitution — read this first
-├── package.json               # root scripts: verify:*, infra:*, db:*, maps, load:test
-├── pnpm-workspace.yaml        # apps/* and packages/*
-├── docs/                      # the Phase 0 document set (links below)
-│   ├── ADR/                   # 15 accepted architecture decisions + template
-│   └── KNOWN-LIMITS.md        # the register of what is not done and not verified
 ├── apps/
-│   ├── web-customer/          # React + Vite PWA shell (Arabic RTL default)
-│   └── web-admin/             # React dashboard shell
+│   ├── api/                 NestJS REST + Socket.IO API: auth, requests, pricing, proposals,
+│   │                        dispatch, admin, directory, provider docs, tariffs, webhooks
+│   ├── worker/              BullMQ processors: dispatch rounds, offer/proposal expiry,
+│   │                        market statistics, retention (Phase 6 placeholder refuses)
+│   ├── web-customer/        React + Vite PWA (Arabic RTL default, French), MapLibre + PMTiles
+│   ├── web-admin/           React + Vite admin dashboard: verification, tariffs, pricing, disputes
+│   └── mobile-provider/     Expo React Native provider app (offers, proposals, jobs, earnings)
 ├── packages/
-│   ├── shared/                # pure domain rules: money, tariff, state machine, phone, i18n keys
-│   ├── ui/                    # RTL provider, emergency numbers, locale switcher
-│   └── config/                # tsconfig / eslint / prettier presets
-├── compose/                   # Phase 0 deliverable — NOT present in the tree yet
-├── scripts/                   # verify, maps, load — NOT present in the tree yet
-├── .github/                   # CI, PR and issue templates
-├── Makefile / justfile        # one-command entry points
-└── .env.example               # the only committed env file; it contains no real values
+│   ├── shared/              Pure rules: money, tariff arithmetic, request state machine,
+│   │                        proposal bounds/warnings, phone normalisation, region, diagnostics
+│   ├── dispatch/            Framework-free dispatch engine: PostGIS candidates, OSRM ranking,
+│   │                        proposals, selection concurrency, idempotency, queue contracts
+│   ├── api-client/          Typed API client mirrored by the hand-written OpenAPI spec
+│   ├── ui/                  RTL-aware design-system pieces
+│   └── config/              Shared tsconfig / ESLint / Prettier presets
+├── compose/                 Local dev stack (PostGIS, Redis, OSRM, tiles, API, worker, web, Prometheus/Grafana)
+├── scripts/                 verify (OpenAPI/compose/secret/licence/smoke), maps, device, dev quickstart, load
+├── docs/                    PRD, ARCHITECTURE, DATA-MODEL, API-DESIGN, SECURITY, LEGAL-CHECKLIST,
+│   └── ADR/                 architecture decision records (ADR-0001…ADR-0019)
+└── .github/                 CI, issue/PR templates, CODEOWNERS, dependabot
 ```
 
-Planned but not yet in the tree: `apps/api`, `apps/worker`, `apps/mobile-provider`,
-`packages/api-client`. See [`docs/ROADMAP.md`](docs/ROADMAP.md) §3 for the backlog.
+Key decisions: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/PRD.md`](docs/PRD.md),
+[`docs/ADR/README.md`](docs/ADR/README.md) (ADR-0017/0018 for pricing, ADR-0019 for Apache-2.0).
 
----
+## Tests and verification
 
-## What works today, and what does not
+```bash
+pnpm verify:quick   # typecheck + ESLint + Prettier + unit tests + scripts + OpenAPI/compose/secret/licence checks (no Docker)
+pnpm verify:full    # verify:quick + integration (PostGIS/Redis Testcontainers) + compose smoke + Playwright e2e
+pnpm verify:release # verify:full + dependency audit + secret scan
+pnpm license:scan   # dependency licence classification (incompatible/unknown fail)
+```
 
-| Area                                                                                                                                                                                              | State on 2026-11-09                                                                                                                | Phase   |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| `packages/shared` — money in centimes, tariff engine with the hard cap, request state machine, provider classes, Algerian `+213` phone normalisation, diagnostic rules, i18n keys, injected clock | Implemented and tested: **151 unit tests, 100% lines / branches / functions**                                                      | 0       |
-| `packages/ui` — RTL provider, emergency-number list, locale switcher                                                                                                                              | Implemented, with tests                                                                                                            | 0       |
-| `apps/web-customer`, `apps/web-admin` — React + Vite shells                                                                                                                                       | Landing screens only: SOS through native `sms:`/`tel:`, emergency list, locale switch. **No request flow, no API client, no map.** | 3       |
-| Tooling presets — tsconfig, ESLint, Prettier                                                                                                                                                      | Present; `verify:quick` runs them, but its Prettier step is **not green** on the pre-existing files (KL-17)                        | 0       |
-| `apps/api` (NestJS: auth, requests, tariff, dispatch, admin, partner)                                                                                                                             | **Not present in the tree.** No dependencies installed, no server ever started                                                     | 1       |
-| `apps/worker` (BullMQ jobs)                                                                                                                                                                       | **Not present in the tree.**                                                                                                       | 2       |
-| `apps/mobile-provider` (Expo React Native)                                                                                                                                                        | **Not present in the tree.** No Expo install, never typechecked                                                                    | 4       |
-| Infra stack (PostGIS, Redis, MinIO, OSRM, Prometheus, Grafana)                                                                                                                                    | Scripted in `package.json` and the Makefile; `compose/docker-compose.yml` **not present**                                          | 0       |
-| Maps pipeline (Geofabrik extract, PMTiles, OSRM graph)                                                                                                                                            | Scripted; **not downloaded, not built**                                                                                            | 0/7     |
-| Integration tests (Testcontainers), Playwright E2E, k6 load                                                                                                                                       | **Cannot run locally**: Docker is not installed on the development machine                                                         | 1/2/3/7 |
-| Live integrations (SMS/OTP, push, payment)                                                                                                                                                        | No provider accounts exist; status `verified-contract-only` or `not-tested`                                                        | 6       |
-| CI (`.github/workflows/ci.yml`)                                                                                                                                                                   | Written, **never executed**: the repository has no remote and no commit yet                                                        | 0       |
+`pnpm verify:full` needs Docker running **and** the local map artefacts for the compose smoke/e2e map
+tests (`pnpm maps:download && pnpm maps:osrm && pnpm maps:tiles && pnpm maps:glyphs`). Integration
+tests start their own PostgreSQL/PostGIS and Redis containers; browser tests run against the local
+Compose stack. CI runs `verify:quick`, an integration job with services, secret scan and licence
+scan (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 
----
+### Provider emulator and phone flows
 
-## Documentation
+The provider app is exercised on an Android emulator first, then optionally a real phone on the same
+Wi-Fi. Prerequisites: a **Google APIs x86_64** AVD (default images lack Play Services and Expo
+Location fails), JDK 17, adb, and a development APK (`dz.roadhelp.provider`). Full steps and
+troubleshooting are in [`docs/EMULATOR-RUN.md`](docs/EMULATOR-RUN.md) and the Arabic checklist in
+[`docs/DEVICE-ACCEPTANCE.md`](docs/DEVICE-ACCEPTANCE.md).
 
-| Document                                             | What it covers                                                                                  |
-| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| [`AGENTS.md`](AGENTS.md)                             | The engineering constitution: working rules, Definition of Done, tooling commands.              |
-| [`docs/PRD.md`](docs/PRD.md)                         | The problem, the users, the product rules, and what is explicitly out of scope.                 |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)       | System context, module map, dispatch and data-flow diagrams, environments.                      |
-| [`docs/DATA-MODEL.md`](docs/DATA-MODEL.md)           | Every table, column and invariant of the PostgreSQL + PostGIS schema.                           |
-| [`docs/API-DESIGN.md`](docs/API-DESIGN.md)           | REST conventions, endpoint contracts, error shape, cancellation rules, OpenAPI.                 |
-| [`docs/SECURITY.md`](docs/SECURITY.md)               | The threat model: assets, trust boundaries, STRIDE, ASVS L2 controls, phase gates.              |
-| [`docs/TEST-STRATEGY.md`](docs/TEST-STRATEGY.md)     | The test pyramid, mandatory cases M-01–M-12, flakiness policy, coverage gates.                  |
-| [`docs/LEGAL-CHECKLIST.md`](docs/LEGAL-CHECKLIST.md) | The Algerian legal brief: one blocking question, thirteen open items, engineering duties.       |
-| [`docs/ROADMAP.md`](docs/ROADMAP.md)                 | Phases 0–8 with acceptance criteria, backlog B-01–B-23, decision log.                           |
-| [`docs/ASSUMPTIONS.md`](docs/ASSUMPTIONS.md)         | Every guess the build depends on, what would falsify it, and what was deliberately not assumed. |
-| [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md)       | The adapter catalogue: what is `verified-live`, `verified-contract-only`, `not-tested`.         |
-| [`docs/KNOWN-LIMITS.md`](docs/KNOWN-LIMITS.md)       | The honesty register: what is not done, why, the effect, and when it is resolved.               |
-| [`docs/ADR/`](docs/ADR/README.md)                    | 15 accepted architecture decisions and the ADR template.                                        |
-| `docs/PHASE-REPORTS/`                                | Command output as evidence, one file per phase. **Phase 0 report not written yet.**             |
+```bash
+pnpm stack:rebuild                     # Windows/PowerShell: rebuild host dist + recreate stack, verifies 60s timers
+pnpm emulator:start                    # Windows: start the AVD, Metro and the app deep link
+pnpm device:prepare -Emulator          # prepare ports/API base for the emulator
+pnpm device:scenario                   # create a real request, offer it, answer/auto-select
+pnpm emulator:move                     # move the mock GPS fix along the route
+pnpm emulator:drive                    # drive the simulated provider step by step
+pnpm device:scenario --slow            # keep the 60s offer/proposal TTLs for manual tapping
+pnpm device:cleanup                    # restore seeded providers/state
+```
 
----
+On a physical phone use `pnpm device:prepare -Phone`, then `pnpm device:scenario`; the phone and host
+must share the same Wi-Fi and the API must be reachable on the LAN (the scripts print the exact
+commands). The scripts are development-only and refuse production mode.
 
-## Contributing, security, licence
+## Security, licence and contributing
 
-- **Contributing**: see [`CONTRIBUTING.md`](CONTRIBUTING.md). Because no licence is granted yet,
-  contributions cannot be merged; read the ADR above before opening a pull request. The short
-  version: small Conventional Commits, `pnpm verify:quick` green, tests for new behaviour,
-  evidence over claims.
-- **Security**: see [`SECURITY.md`](SECURITY.md). **No security contact has been designated yet.**
-  The repository is pre-launch; report to the repository owner directly until the owner configures
-  an address. No email, URL or PGP key is published here because none exists — that is deliberate,
-  not an oversight.
-- **Licence**: none. See the notice at the top and
-  [`docs/ADR/0014-deferred-licence-and-legal-form.md`](docs/ADR/0014-deferred-licence-and-legal-form.md).
-- **Conduct**: see [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md). Its enforcement contact is a
-  placeholder and no enforcement contacts have been designated yet.
-- **Changelog**: [`CHANGELOG.md`](CHANGELOG.md) (Keep-a-Changelog format, `[Unreleased]`).
+- **Security:** report vulnerabilities privately via GitHub **Security → Report a vulnerability**
+  (GitHub Private Vulnerability Reporting); see [`SECURITY.md`](SECURITY.md). The threat model is
+  [`docs/SECURITY.md`](docs/SECURITY.md).
+- **Licence:** Apache License 2.0, copyright 2026 rimob. Required data/third-party attributions are
+  in [`NOTICE`](NOTICE) and [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md). The dependency scan
+  (`pnpm license:scan`) currently reports 0 incompatible and 0 unknown licences.
+- **Contributing:** read [`CONTRIBUTING.md`](CONTRIBUTING.md) (DCO sign-off, Conventional Commits,
+  tests with real evidence) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
+- **Readiness:** [`docs/OPEN-SOURCE.md`](docs/OPEN-SOURCE.md) plainly lists what is and is not
+  production-ready; [`docs/KNOWN-LIMITS.md`](docs/KNOWN-LIMITS.md) is the honest register of gaps.
+
+## Arabic documentation and notes
+
+- [`docs/GLOSSARY.ar.md`](docs/GLOSSARY.ar.md) — agreed Arabic terminology.
+- [`docs/DEVICE-ACCEPTANCE.md`](docs/DEVICE-ACCEPTANCE.md) — Arabic phone/emulator acceptance checklist.
+- [`docs/LEGAL-CHECKLIST.md`](docs/LEGAL-CHECKLIST.md) — Algerian legal questions (not legal advice).

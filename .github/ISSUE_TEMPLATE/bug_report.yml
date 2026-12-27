@@ -1,0 +1,83 @@
+name: Bug report
+description: Something built does not behave as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [`AGENTS.md`](../../AGENTS.md) first: incomplete features must fail loudly and be listed in
+        [`docs/KNOWN-LIMITS.md`](../../docs/KNOWN-LIMITS.md). Never paste secrets, tokens, real phone
+        numbers, locations or other people's personal data. Redact logs before pasting.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: One concrete sentence.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should have happened
+      description: The documented behaviour, with the file and section that states it.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: Exact commands or steps, including seed data.
+      placeholder: "1. pnpm quickstart\n2. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command output
+      description: Paste real output, including the error.
+      render: bash
+    validations:
+      required: true
+  - type: dropdown
+    id: layer
+    attributes:
+      label: Layer
+      options:
+        - packages/shared (domain rules)
+        - packages/dispatch
+        - packages/api-client
+        - packages/ui
+        - apps/api
+        - apps/worker
+        - apps/web-customer
+        - apps/web-admin
+        - apps/mobile-provider
+        - compose / infrastructure
+        - scripts / CI
+        - documentation
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Node version, pnpm version, OS, Docker version.
+      placeholder: Node 22 LTS, pnpm 12.18.0, Windows 11, Docker Desktop 29.9.2
+    validations:
+      required: true
+  - type: textarea
+    id: limits
+    attributes:
+      label: Known-limits impact
+      description: Related entry in docs/KNOWN-LIMITS.md, or "unknown".
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I read AGENTS.md and checked docs/KNOWN-LIMITS.md for an existing entry.
+          required: true
+        - label: I pasted real command output and removed all secrets and personal data.
+          required: true

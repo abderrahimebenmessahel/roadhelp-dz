@@ -1,8 +1,7 @@
 # Pull request
 
-Check [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`AGENTS.md`](../AGENTS.md) before you open this.
-No licence is granted yet (`../LICENSE`): contributions can be reviewed but cannot be merged until
-the owner decides the terms.
+Check [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`AGENTS.md`](../AGENTS.md) before opening this.
+Contributions are accepted under the Apache-2.0 licence with a DCO sign-off (`git commit -s`).
 
 ## What
 
@@ -10,8 +9,7 @@ What this change does, in one or two sentences. What the repository looked like 
 
 ## Why
 
-The problem it solves, and the roadmap item or issue it belongs to
-(`docs/ROADMAP.md` §3, B-01…B-23). If it changes behaviour a user can see, say what changed.
+The problem it solves, and the roadmap item, issue or ADR it belongs to.
 
 ## Evidence (required)
 
@@ -25,33 +23,26 @@ $ pnpm verify:quick
 ```
 
 ```bash
-$ pnpm verify:full      # if it ran
+$ pnpm verify:full      # required for API/dispatch/DB/browser changes
 # paste output
 ```
 
-## Phase and issue
-
-- **Phase**: (0–8) — `docs/ROADMAP.md` §2
-- **Backlog / issue**: B-\_\_ / #
-- **Phase report**: `docs/PHASE-REPORTS/phase-N.md` updated with the output above? yes / no / n-a
+```bash
+$ pnpm license:scan     # if dependencies changed
+# paste output
+```
 
 ## Checklist
 
+- [ ] Commits use Conventional Commits and carry a DCO `Signed-off-by:` line.
 - [ ] Tests added for the new behaviour; a new bug has a regression test that fails without the fix.
-- [ ] `pnpm verify:quick` is green locally.
-- [ ] New or changed behaviour is covered by the mandatory cases in
-      [`docs/TEST-STRATEGY.md`](../docs/TEST-STRATEGY.md) §4 (M-01…M-12) where they apply.
-- [ ] Documentation updated — ARCHITECTURE, DATA-MODEL, API-DESIGN, ROADMAP, ASSUMPTIONS,
-      INTEGRATIONS — whichever this change invalidates.
-- [ ] ADR considered: a decision that is expensive to reverse has a new `docs/ADR/NNNN-*.md`, and
-      the ADR index has a new row.
-- [ ] `security-auditor` run (required at the end of phases 1, 2, 5, 6, 7 and after any change to
-      money, authorization, location handling or dispatch). Findings fixed or deferred with a dated
-      `docs/KNOWN-LIMITS.md` entry naming who decided and why.
-- [ ] `docs/KNOWN-LIMITS.md` updated if any check was skipped, including the command and its output.
-- [ ] No `TODO` stubs, no fake success paths, no hard-coded secrets; an incomplete path fails loudly.
-- [ ] Integration status in [`docs/INTEGRATIONS.md`](../docs/INTEGRATIONS.md) updated if a port or
-      adapter changed.
+- [ ] `pnpm verify:quick` is green locally, and `pnpm verify:full` for integration/browser changes.
+- [ ] Documentation updated — PRD, ARCHITECTURE, DATA-MODEL, API-DESIGN, SECURITY, ASSUMPTIONS,
+      KNOWN-LIMITS — whichever this change invalidates.
+- [ ] ADR added and indexed if the decision is expensive to reverse.
+- [ ] No secrets, tokens, `.env`, keystores, APKs/AABs, logs, map extracts/tiles or personal data.
+- [ ] No `TODO` stubs or fake success paths; an incomplete path fails loudly.
+- [ ] `pnpm license:scan` reports 0 incompatible / 0 unknown licences if dependencies changed.
 
 ## Reviewer notes
 

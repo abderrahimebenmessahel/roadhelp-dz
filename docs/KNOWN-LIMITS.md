@@ -145,3 +145,21 @@ stays red on that step until `apps/api/Dockerfile` and `apps/worker/Dockerfile` 
 | KL-56 | **OPEN** | **Street names in the manoeuvre banner come from OSM's single `name` tag.** OSRM returns one name per step; the app does not request `name:ar`/`name:fr` alternatives, and OSM coverage in Algeria may leave a street unnamed. The sentence then omits the street rather than inventing one. | 2026-12-11: the banner needs an Arabic street name. | On some roads the banner says "turn left" without a street; a French-reading provider sees whatever the map's name tag holds. | Add a name-preference pass (server-side, from OSM tags) if the acceptance drive shows it matters; not a client-side guess. |
 | KL-57 | **OPEN** | **The proposal model is implemented and tested, but two things are not yet proven where the owner will use it.** (a) The provider proposal sheet has unit/render coverage and the customer proposal screen has Playwright coverage; neither has yet been walked on the emulator/browser after this change. (b) The competition-law review of the published driver average is pending (LEGAL-CHECKLIST Annex P); the code publishes it, but the owner must not expose it to drivers until counsel answers questions 1–5. The market snapshot also depends on the worker and Redis: with both down the clients correctly show "—", and nothing caches a 30-day historical series. | 2026-12-14: implemented from ADR-0017; the 500-request profile and server HTTP tests pass, but this entry records the client walk and legal gate that are still outstanding. | A driver on the first APK could see the old no-proposal UI if the JS bundle is not reloaded; the provider-facing average carries an unresolved legal risk until Annex P is answered. | Reload the provider bundle, walk the flow on the emulator/phone, then browser-walk the customer proposal screen; hold the average from drivers until counsel signs off. |
 | KL-58 | **OPEN (operational)** | **`device:prepare` refuses a stale API but does not restart the worker; a worker started before a rebuild keeps the old code in memory even though `dist` is bind-mounted.** During the 2026-12-14 proposal walk the old worker's sweep moved a request to `SEARCHING` while a `PROPOSED` offer existed, and the first selection got `409`. `docker restart roadhelp-worker` loaded the current build and the selection succeeded. | 2026-12-14: observed live; the worker's log format still predated the proposal change. | A rebuilt worker can behave like the previous release until it is restarted, which is invisible unless the log format or a route is checked. | Add a worker freshness probe/restart to `device:prepare` (the same way it now checks the API), or include `worker` in the documented rebuild command. The operator instructions in this goal say to restart both. |
+
+---
+
+## 4. Open-source readiness update (2026-12-27)
+
+- **Source licence resolved:** the repository is now Apache-2.0 (ADR-0019), with `NOTICE` and
+  `THIRD-PARTY-LICENSES.md`; the licence part of KL-08 and L10 is closed, while the other legal
+  questions (provider authorisation, insurance, competition law, entity form) remain open.
+- **Public-repo hygiene completed:** `.env`, device sessions, keystores, APKs/AABs, OSRM/OSM
+  extracts, tiles and logs are git-ignored and absent from the cleaned public history; gitleaks
+  reports no leaks with the documented test-fixture allowlist; `pnpm license:scan` reports 0
+  incompatible and 0 unknown licences.
+- **CI/quickstart/docs:** `pnpm quickstart` is the cross-platform local entry point; GitHub Actions
+  runs lint, typecheck, format, unit, integration (PostGIS + Redis Testcontainers), secret scan and
+  licence scan. Browser e2e and compose smoke remain local (they need the git-ignored map artefacts).
+- **Still open for production:** Phases 6–7, live integrations (SMS/email/push/payment), physical
+  phone validation, real deployment/operations and legal clearance — see
+  `docs/OPEN-SOURCE.md` for the plain-language list.

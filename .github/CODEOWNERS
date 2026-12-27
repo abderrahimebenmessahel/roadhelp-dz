@@ -1,0 +1,18 @@
+# Code owners for RoadHelp DZ.
+# The maintainer listed here is automatically requested for review on pull requests.
+* @abderrahimebenmessahel
+
+/apps/api/ @abderrahimebenmessahel
+/apps/worker/ @abderrahimebenmessahel
+/apps/web-customer/ @abderrahimebenmessahel
+/apps/web-admin/ @abderrahimebenmessahel
+/apps/mobile-provider/ @abderrahimebenmessahel
+/packages/ @abderrahimebenmessahel
+/compose/ @abderrahimebenmessahel
+/scripts/ @abderrahimebenmessahel
+/.github/ @abderrahimebenmessahel
+/docs/ADR/ @abderrahimebenmessahel
+/LICENSE @abderrahimebenmessahel
+/NOTICE @abderrahimebenmessahel
+/THIRD-PARTY-LICENSES.md @abderrahimebenmessahel
+/SECURITY.md @abderrahimebenmessahel

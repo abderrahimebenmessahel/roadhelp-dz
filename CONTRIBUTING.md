@@ -1,101 +1,132 @@
 # Contributing to RoadHelp DZ
 
-Read [`AGENTS.md`](AGENTS.md) first — it is the constitution and it outranks this file. This file
-covers the process; that one covers the rules.
+Read [`AGENTS.md`](AGENTS.md) first — it is the engineering constitution and outranks this file.
+This file covers the process; that one covers the technical rules.
 
-**Before you write any code, read the licence notice.** No licence is granted
-([`LICENSE`](LICENSE),
-[`docs/ADR/0014-deferred-licence-and-legal-form.md`](docs/ADR/0014-deferred-licence-and-legal-form.md)).
-Until the owner decides the terms, contributions cannot be merged; opening a PR is still useful for
-review, and it is the way a decision gets recorded rather than implemented.
+By contributing you agree that your contribution is licensed under the **Apache License 2.0**
+([`LICENSE`](LICENSE)) and that you sign off the Developer Certificate of Origin (DCO) below.
 
 ## 1. Setup
 
+Requirements: Node.js 22 LTS (`.nvmrc`), pnpm 9+ (CI pins 12.18.0), Docker Desktop (Linux engine).
+Git Bash/WSL is needed for the map pipeline scripts on Windows.
+
 ```bash
-pnpm install                  # Node 22 (see .nvmrc), pnpm 12
-cp .env.example .env          # the only committed env file; fill in local values
-pnpm infra:up                 # requires Docker; see docs/KNOWN-LIMITS.md if it is not installed
-pnpm verify:quick             # must be green before you start
+git clone https://github.com/abderrahimebenmessahel/roadhelp-dz.git
+cd roadhelp-dz
+pnpm quickstart        # installs deps if needed, writes .env, builds, starts DB/Redis, migrates, seeds, starts apps
+pnpm verify:quick      # must be green before you start
 ```
 
-Docker is required for `pnpm verify:full`, the Testcontainers integration tests and Playwright. If
-it is missing on your machine, do not fake it — record it.
+For routing/map/e2e work also build the git-ignored map artefacts:
 
-Two honest caveats before you trust a green checkmark: **Docker is not installed on the current
-development machine** (KL-01), and **`verify:quick`'s Prettier step fails on pre-existing files**
-(KL-17, lines over the 100-character width). Both belong in `docs/KNOWN-LIMITS.md` until fixed;
-do not "fix" them by narrowing the check without a changelog entry saying so.
+```bash
+pnpm maps:download && pnpm maps:osrm && pnpm maps:tiles && pnpm maps:glyphs
+```
 
-## 2. Definition of Done (AGENTS.md §3)
+The local Compose stack is development-only: ports bind `127.0.0.1`, `.env.example` has development
+placeholders, and console OTP delivery is refused in production. Never commit a real `.env`, token,
+keystore, APK/AAB, OSM extract, tile, log or personal data.
 
-A phase is done only when **all** of these hold:
+## 2. Definition of Done
 
-1. `pnpm verify:full` is green (typecheck, lint, format, unit, integration, smoke).
-2. New behaviour has tests; a new bug gets its regression test **first**.
-3. `code-reviewer` findings are fixed. `security-auditor` runs at the end of phases 1, 2, 5, 6, 7;
-   its findings are fixed or deferred with a **dated** entry in `docs/KNOWN-LIMITS.md`.
-4. The documents the change invalidates are updated: ARCHITECTURE, DATA-MODEL, API-DESIGN, ROADMAP,
-   ASSUMPTIONS, INTEGRATIONS, and an ADR where a decision changed.
-5. `docs/PHASE-REPORTS/phase-N.md` exists and contains the **command outputs** as evidence.
+A change is done only when:
 
-"Compiles" is not done. "Looks right" is not done. The command output is done.
+1. `pnpm verify:quick` is green.
+2. `pnpm verify:full` is green for changes touching integration, dispatch, pricing, API, database or
+   browser flows (or the step that could not run is recorded in `docs/KNOWN-LIMITS.md` with its
+   error output).
+3. New behaviour has tests; a bug fix has a regression test that fails without the fix.
+4. A change in money, pricing, concurrency, privacy, security or architecture is recorded in an ADR
+   and the affected docs (`ARCHITECTURE`, `DATA-MODEL`, `API-DESIGN`, `SECURITY`, `PRD`,
+   `ASSUMPTIONS`, `KNOWN-LIMITS`) are updated in the same pull request.
+5. `pnpm license:scan` reports zero incompatible/unknown licences when dependencies change.
+6. The pull request contains **real command output** as evidence, not a summary of what it "should"
+   show.
 
-## 3. Commits and branches
+## 3. Commits, DCO and branches
 
-Conventional Commits, with exactly these types:
+Use **Conventional Commits** with a scope where useful:
 
 ```text
-feat:  fix:  docs:  refactor:  test:  chore:  build:  ci:  perf:
+feat(pricing): ...
+fix(dispatch): ...
+docs(open-source): ...
+refactor(api): ...
+test(web-customer): ...
+chore(repo): ...
+build(deps): ...
+ci: ...
+perf(dispatch): ...
 ```
 
-Small commits; the repo must be pushable to a remote at any time. A commit message that needs
-"various" or "misc" is doing too much.
+Rules:
 
-## 4. Before you open a pull request
+- Small, focused commits; do not mix refactoring with behaviour changes; the repo must be pushable
+  at any time.
+- Every commit that contains a contribution must carry a **DCO sign-off**:
 
-- `pnpm verify:quick` is **green**, locally. A red quick check is a build break, not a warning.
-- `pnpm verify:full` is green, or the step that could not run is in
-  [`docs/KNOWN-LIMITS.md`](docs/KNOWN-LIMITS.md) with the command you attempted and its output.
-- Tests: one behaviour per test, names that read as sentences, Arrange–Act–Assert with a blank line
-  between sections. `it('works')` fails review. See [`docs/TEST-STRATEGY.md`](docs/TEST-STRATEGY.md).
-- The PR template is filled in, including the **evidence** section with real command output.
+  ```bash
+  git commit -s -m "feat(scope): concise summary"
+  ```
 
-## 5. Subagents
+  This appends:
 
-Use them deliberately, with self-contained prompts — they cannot create subagents and do not see
-project memory.
+  ```text
+  Signed-off-by: Your Name <your-email@example.com>
+  ```
 
-| Subagent           | When                                        | Expectation                                                                                       |
-| ------------------ | ------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `Explore`          | Before any non-trivial edit                 | Read-only investigation, a map of what exists.                                                    |
-| `code-reviewer`    | After each phase and after any risky change | Every finding fixed or explicitly deferred, with a date and an owner.                             |
-| `security-auditor` | End of phases 1, 2, 5, 6, 7                 | Findings fixed, or deferred with a dated `docs/KNOWN-LIMITS.md` entry saying who decided and why. |
-| `test-engineer`    | Whenever a test is written or repaired      | Real output pasted, never a claim of green.                                                       |
+  The sign-off certifies the Developer Certificate of Origin 1.1
+  (<https://developers.google.com/open-source/dco>): you have the right to submit the contribution
+  under the project's Apache-2.0 licence. Use your real name and a reachable email; the project does
+  not require a CLA.
 
-## 6. Recording something as a known limit
+- Branch from `main`, keep pull requests focused, rebase on `main` before requesting review.
+  Never force-push a shared/public branch once it is published.
+- Do not commit generated artefacts (`dist/`, `node_modules/`, maps, logs, APKs, `.env`, device
+  sessions, keystores).
 
-A limit is anything that cannot be proven today: a check that will not run, a dependency that is
-absent, an integration with no account, a legal question that blocks work, or a claim that has no
-measurement behind it. It goes in [`docs/KNOWN-LIMITS.md`](docs/KNOWN-LIMITS.md) with:
+## 4. Pull requests
 
-- the exact **command** you attempted and what it printed;
-- **why** it is not done, with a date;
-- the **effect** on the product and on the roadmap;
-- **when** it is resolved.
+- Fill in [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) including the
+  evidence block with actual output of `pnpm verify:quick` and, when applicable, `pnpm verify:full`,
+  `pnpm license:scan` and the secret scan.
+- Link the issue/roadmap item (backlog ids are in `docs/ROADMAP.md`).
+- Keep the change reviewable; explain trade-offs and anything intentionally not done in
+  `docs/KNOWN-LIMITS.md`.
+- A maintainer reviews and CI must pass. The CI workflow runs lint, typecheck, formatting, unit
+  tests, integration tests with services, secret scanning and the licence scan.
 
-Never delete an entry. Mark it resolved with a date so the history survives review. An entry that
-is quietly removed is the one failure mode this register exists to prevent.
+## 5. Code and test expectations
 
-## 7. Decisions and ADRs
+- TypeScript strict (`strict: true`, `noUncheckedIndexedAccess: true`); avoid `any` in application
+  code (if unavoidable, justify it in the same file).
+- Validate every boundary (HTTP, queue, webhooks) with Zod. Money and state transitions live in
+  `packages/shared` / `packages/dispatch` — do not duplicate them in clients.
+- Tests: Arrange–Act–Assert, one behaviour per test, names that read as sentences. Unit tests live
+  beside the code; integration tests use real PostgreSQL/PostGIS and Redis; browser flows use
+  Playwright.
+- User-facing strings go through i18n catalogs (Arabic first, French second); no hard-coded display
+  text.
+- No placeholders or fake success paths: an incomplete feature must fail loudly and be recorded in
+  `docs/KNOWN-LIMITS.md`.
 
-A decision that is expensive to reverse (framework, data store, auth, money, dispatch concurrency,
-licence) gets an ADR in `docs/ADR/`. Copy `docs/ADR/TEMPLATE.md`. Number it next in the sequence,
-add a row to `docs/ADR/README.md`, and never edit a decided ADR — supersede it. Money and state
-transition changes require an ADR; so does any exclusion from the 100% coverage rule on
-`packages/shared`.
+## 6. Security and conduct
 
-## 8. Phase evidence
+- **Do not open a public issue for a vulnerability.** Use GitHub **Security → Report a
+  vulnerability**; see [`SECURITY.md`](SECURITY.md).
+- Be respectful and follow [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md). Report conduct concerns
+  privately to the maintainers through GitHub, never in a public thread.
+- Never include real phone numbers, locations, ID documents, tokens, EAS project ids or personal
+  data in issues, tests, fixtures, screenshots or commit messages. Seed/test numbers (`+213555…`)
+  are clearly fake and fine.
 
-Every phase closes with `docs/PHASE-REPORTS/phase-N.md` containing the commands and their output,
-pasted. If a command could not run, paste the error. Evidence is what a reviewer, the owner and a
-partner can check; a summary of what the evidence would have shown is worth nothing.
+## 7. Development loops
+
+- Web/API/worker: `pnpm dev` (watch mode) or `pnpm quickstart` (built stack).
+- Database: `pnpm db:migrate`, `pnpm db:reset` (destructive local reset), `pnpm seed`.
+- Provider emulator/phone: [`docs/EMULATOR-RUN.md`](docs/EMULATOR-RUN.md) and
+  [`docs/DEVICE-ACCEPTANCE.md`](docs/DEVICE-ACCEPTANCE.md).
+- Map pipeline: [`docs/MAP-PIPELINE.md`](docs/MAP-PIPELINE.md).
+
+Thank you for helping build free roadside assistance for Algeria.

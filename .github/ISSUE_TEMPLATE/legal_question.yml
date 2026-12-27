@@ -1,0 +1,55 @@
+name: Legal question
+description: An open question for counsel, recorded so engineering can proceed or stop honestly.
+labels: [legal, needs-owner]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [`docs/LEGAL-CHECKLIST.md`](../../docs/LEGAL-CHECKLIST.md) before filing. This form is
+        **not legal advice** and no answer in an issue closes a legal question. Only a dated answer
+        from counsel closes a register entry. Do not post confidential personal data.
+  - type: textarea
+    id: question
+    attributes:
+      label: The question, stated for counsel
+      description: One question a lawyer can answer without reading our code.
+    validations:
+      required: true
+  - type: textarea
+    id: instrument
+    attributes:
+      label: Which instrument and article (unverified)
+      description: Cite instrument names as verified or explicitly unverified; do not paraphrase unchecked texts.
+    validations:
+      required: true
+  - type: input
+    id: who
+    attributes:
+      label: Who answers
+      placeholder: Counsel / Owner / public authority
+    validations:
+      required: true
+  - type: input
+    id: checklist-ref
+    attributes:
+      label: Checklist entry
+      description: Existing L-number in docs/LEGAL-CHECKLIST.md, or "new".
+      placeholder: L7
+    validations:
+      required: true
+  - type: textarea
+    id: assumption
+    attributes:
+      label: What we do meanwhile
+      description: The assumption we build on while the question is open, and what would falsify it.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: Nothing in this question asserts a legal conclusion.
+          required: true
+        - label: Every citation is marked verified or unverified.
+          required: true

@@ -1,0 +1,62 @@
+name: Feature request
+description: Something that is not built yet, or not built the way it should be.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [`AGENTS.md`](../../AGENTS.md) and [`docs/ROADMAP.md`](../../docs/ROADMAP.md) first.
+        Most requests map to an existing backlog item (B-01…); reference it. This project is
+        Apache-2.0 licensed.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What cannot be done today, and who is blocked.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: What you would add, and where it would live (module, package, app).
+    validations:
+      required: true
+  - type: input
+    id: phase
+    attributes:
+      label: Backlog or phase reference
+      description: e.g. B-13 or "Phase 7 — operations".
+      placeholder: B-__
+    validations:
+      required: true
+  - type: textarea
+    id: money-safety
+    attributes:
+      label: Money, safety and privacy effect
+      description: Does this touch pricing, a state transition, authorization, location or emergency flows? Say how.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How a reviewer proves it works, with a command whose output can be pasted.
+    validations:
+      required: true
+  - type: textarea
+    id: limits
+    attributes:
+      label: Known limits this creates or closes
+      description: Which docs/KNOWN-LIMITS.md entry does this add or close?
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I checked docs/ASSUMPTIONS.md and docs/LEGAL-CHECKLIST.md.
+          required: true
+        - label: I understand an architecture decision may require a new ADR.
+          required: true
