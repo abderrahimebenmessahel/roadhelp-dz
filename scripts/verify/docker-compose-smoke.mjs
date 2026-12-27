@@ -279,23 +279,23 @@ function main() {
   if (config.status !== 0) no("docker compose config failed", config.stderr.trim().split("\n")[0]);
   else ok("docker compose config parses");
 
-  // Start the stack if it is not running, rather than assuming a developer started it.
+  // Ensure the stack instead of assuming a developer started all of it. `docker compose up -d` is
+  // idempotent, so it runs on every pass: it only starts what is missing. It used to run only when
+  // NOTHING was running, so a partly created stack sailed through this section and failed further
+  // down on a `prometheus` or `grafana` container nobody had created — `pnpm stack:rebuild`
+  // recreates just the four app containers, which is exactly how that state comes about.
+  const up = run(composeBin, composeArgs(["up", "-d"]), { timeout: 600_000 });
+  if (up.status !== 0) {
+    no("docker compose up -d failed", up.stderr.trim().split("\n").slice(-3).join("\n"));
+    return finish();
+  }
   const ps = run(composeBin, composeArgs(["ps", "--services", "--filter", "status=running"]));
   const running = ps.stdout
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
-  if (running.length === 0) {
-    process.stdout.write(dim("     … no services running, starting the stack\n"));
-    const up = run(composeBin, composeArgs(["up", "-d"]), { timeout: 600_000 });
-    if (up.status !== 0) {
-      no("docker compose up -d failed", up.stderr.trim().split("\n").slice(-3).join("\n"));
-      return finish();
-    }
-    ok("docker compose up -d brought the stack up");
-  } else {
-    ok(`${running.length} service(s) already running: ${running.join(", ")}`);
-  }
+  ok(`docker compose up -d is a no-op for what runs; ${running.length} service(s) running`);
+  process.stdout.write(dim(`     ${running.join(", ")}\n`));
 
   const services = [
     ["postgres", true],
