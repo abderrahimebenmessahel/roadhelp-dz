@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { RedisContainer, type StartedRedisContainer } from "@testcontainers/redis";
 import { systemClock } from "@roadhelp/shared";
+import { FixedRouting } from "@roadhelp/dispatch";
 import { DispatchModule } from "../src/dispatch/dispatch.module.js";
 import { ENV_TOKEN, PG_POOL } from "../src/app.tokens.js";
 import { NoDeliveryAdapter } from "../src/auth/delivery.adapter.js";
@@ -83,6 +84,13 @@ async function startStack(): Promise<Stack> {
     connectionString: db.connectionString,
     env,
     extraModules: [globalProviders(env, pool)],
+    // The suite must not depend on a running OSRM: fixed road distance/duration exercises the same
+    // quote -> dispatch path in CI, where no map stack exists.
+    routing: new FixedRouting({
+      distanceMeters: 4_200,
+      durationSeconds: 420,
+      source: "osrm",
+    }),
   });
   await app.app
     .get<{ whenReady(timeoutMs?: number): Promise<void> }>(RATE_LIMIT_STORE, { strict: false })
