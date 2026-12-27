@@ -188,13 +188,9 @@ export const envSchema = z.object({
   // value must stop the boot with its name in the message.
   DATABASE_URL: z.string().url("DATABASE_URL must be a postgresql:// connection string"),
 
-  // How a login code reaches a user. `console` prints it, which is the right behaviour in
-  // development and a security hole in production. THE REFUSAL IS NOT HERE: this enum accepts
-  // `console` in every environment, and the boot does not reject it. The guard is at the point of
-  // use — `ConsoleOtpDelivery.deliver` refuses when `NODE_ENV` is production
-  // (`auth/delivery.adapter.ts`), so a deployment that selected console fails on the FIRST login
-  // rather than at boot. That is fail-closed and it is what the Phase 3 audit verified, but it is
-  // not the boot check this comment used to claim, and the register says so (KL-25).
+  // How a login code reaches a user. `console` prints it, which is right in development and a
+  // security hole in production. `buildConfig` refuses console delivery at boot when
+  // NODE_ENV=production, and `ConsoleOtpDelivery.deliver` keeps a second point-of-use guard.
   OTP_DELIVERER: z.enum(["console", "sms-generic-http", "email"]).default("console"),
 
   // ── Routing (ADR-0011): self-hosted OSRM only, never the public demo server ───────────────
@@ -250,6 +246,7 @@ export function buildConfig(raw: Record<string, unknown>): Env {
   // follows).
   assertStorageConfiguration(env);
   assertCustomerAppUrl(env);
+  assertOtpDelivery(env);
   return {
     ...env,
     EMERGENCY_NUMBERS: env.EMERGENCY_NUMBERS,
@@ -286,6 +283,16 @@ function assertStorageConfiguration(env: Env): void {
     throw new Error(
       "Refusing to start: NODE_ENV=production must set DOCUMENT_STORAGE=minio. " +
         "The in-memory storage loses every uploaded document on restart (docs/KNOWN-LIMITS.md KL-21).",
+    );
+  }
+}
+
+/** Console OTP delivery prints live login codes, so production must never boot with it. */
+function assertOtpDelivery(env: Env): void {
+  if (env.NODE_ENV === "production" && env.OTP_DELIVERER === "console") {
+    throw new Error(
+      "Refusing to start: NODE_ENV=production must not use OTP_DELIVERER=console. " +
+        "A production deployment prints every live login code to its logs; configure SMS or email delivery.",
     );
   }
 }

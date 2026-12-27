@@ -151,6 +151,7 @@ describe("buildConfig", () => {
         ...VALID,
         ...MINIO_ENV,
         NODE_ENV: "production",
+        OTP_DELIVERER: "email",
         CUSTOMER_APP_URL: "https://app.roadhelp.dz",
       });
       expect(config.DOCUMENT_STORAGE).toBe("minio");
@@ -248,6 +249,7 @@ describe("CUSTOMER_APP_URL — where a share link resolves", () => {
         S3_BUCKET: "documents",
         S3_ACCESS_KEY: "key",
         S3_SECRET_KEY: "secret",
+        OTP_DELIVERER: "email",
         CUSTOMER_APP_URL: "http://localhost:5173",
       }),
     ).toThrow(/CUSTOMER_APP_URL/);
@@ -263,9 +265,27 @@ describe("CUSTOMER_APP_URL — where a share link resolves", () => {
       S3_BUCKET: "documents",
       S3_ACCESS_KEY: "key",
       S3_SECRET_KEY: "secret",
+      OTP_DELIVERER: "email",
       CUSTOMER_APP_URL: "https://app.roadhelp.dz",
     });
     expect(env.CUSTOMER_APP_URL).toBe("https://app.roadhelp.dz");
+  });
+
+  it("refuses console OTP delivery in production", () => {
+    expect(() =>
+      buildConfig({
+        ...VALID,
+        NODE_ENV: "production",
+        DOCUMENT_STORAGE: "minio",
+        S3_ENDPOINT: "http://minio:9000",
+        S3_REGION: "us-east-1",
+        S3_BUCKET: "documents",
+        S3_ACCESS_KEY: "key",
+        S3_SECRET_KEY: "secret",
+        OTP_DELIVERER: "console",
+        CUSTOMER_APP_URL: "https://app.roadhelp.dz",
+      }),
+    ).toThrow(/must not use OTP_DELIVERER=console/);
   });
 });
 

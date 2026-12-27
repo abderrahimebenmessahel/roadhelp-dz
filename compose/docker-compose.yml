@@ -1,4 +1,9 @@
-# RoadHelp DZ — the whole stack with ONE command: `pnpm infra:up` (or
+# RoadHelp DZ — LOCAL DEVELOPMENT STACK ONLY (never deploy this file to production).
+# Every published port binds 127.0.0.1 and the default passwords below are development placeholders.
+# Production must provide its own generated secrets, NODE_ENV=production, real SMS/email OTP and
+# MinIO-backed document storage.
+#
+# The whole stack with ONE command: `pnpm infra:up` (or
 # `docker compose --project-directory . -f compose/docker-compose.yml --env-file .env up -d`).
 # Without `--project-directory .`, Docker resolves `--env-file .env` relative to `compose/` and fails
 # with "env file ...\compose\.env not found". `pnpm stack:rebuild` always passes both absolute paths.
