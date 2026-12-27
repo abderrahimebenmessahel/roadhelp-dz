@@ -21,7 +21,7 @@
     "@roadhelp/dispatch": "workspace:*",
     "@roadhelp/shared": "workspace:*",
     "bullmq": "5.28.1",
-    "ioredis": "5.4.1",
+    "ioredis": "6.2.0",
     "pg": "8.13.1",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.1",
