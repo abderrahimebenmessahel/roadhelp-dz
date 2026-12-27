@@ -1,0 +1,16 @@
+# Gitleaks configuration for RoadHelp DZ.
+#
+# The default ruleset is kept. The single allowlist below covers two test fixtures that build a
+# dummy 32-hex share-token string from "ab".repeat(16). Gitleaks' generic-api-key rule sees a
+# high-entropy assignment named TOKEN in those lines; the value is not a credential, it is a fixture
+# asserted not to be a real token. The exact expression and the two test-file paths are allowlisted
+# so the full git history stays at zero findings without weakening any other detection.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Dummy share-token fixtures built from a repeated literal in unit tests"
+regexTarget = "line"
+regexes = ['''const TOKEN = "ab"\.repeat\(16\);''']
+paths = ['''^apps/.*\.(spec|test)\.tsx?$''']

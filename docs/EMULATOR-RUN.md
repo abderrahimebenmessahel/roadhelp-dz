@@ -202,7 +202,7 @@ pnpm device:scenario --lat <your-lat> --lng <your-lng> --auto-select
 ### 6.3 Evidence from the 2026-12-18 run
 
 - Root cause of the Infra error: `docker compose --env-file .env -f compose/docker-compose.yml
-config -q` failed with `env file <repository>\compose\.env not found`;
+config -q` failed with `env file <repository>\compose\.env not found` (the path was absolute and machine-specific);
   `docker compose --project-directory <root> -f <root>/compose/docker-compose.yml --env-file
 <root>/.env config -q` exited 0. `stack:rebuild` and `common.ps1` always pass both.
 - `pnpm db:migrate` from PowerShell: before the fix `db: DATABASE_URL is not set`; after loading the

@@ -40,9 +40,7 @@
       "@maplibre/maplibre-react-native"
     ],
     "extra": {
-      "eas": {
-        "projectId": "REMOVED_EAS_PROJECT_ID"
-      }
+      "eas": {}
     }
   }
 }

@@ -74,3 +74,33 @@ verify-full-powershell.log
 
 # Local debugging scratch: never part of the repository.
 .scratch/
+
+# Public-repository hygiene: credentials, signing material, build outputs, large map artefacts and logs.
+# (Generated tiles/glyphs under data/maps are ignored by the block above; the OFL font is tracked.)
+.device-session.json
+**/.device-session.json
+.env.local
+.env.*.local
+*.jks
+*.keystore
+*.apk
+*.aab
+*.ipa
+*.mobileprovision
+*.pfx
+*.p8
+*.pem
+*.key
+*.p12
+*.osm
+*.osm.pbf
+*.pmtiles
+*.pbf
+*.log
+logs/
+local.properties
+service-account*.json
+google-services.json
+GoogleService-Info.plist
+*.orig
+*.rej

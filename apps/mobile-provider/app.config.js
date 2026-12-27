@@ -1,20 +1,33 @@
 /**
- * App configuration, with ONE build-profile switch: cleartext HTTP.
+ * App configuration with two build-time switches and NO committed account identifiers.
  *
- * The provider app talks to a development API on the owner's LAN over plain HTTP. Android 9+ refuses
- * cleartext unless the native manifest allows it, and the manifest is fixed at BUILD time. So the
- * flag is an environment variable that only the `development` EAS profile sets
- * (`ROADHELP_DEV_CLEARTEXT=1` in `eas.json`); the production profile does not, and a production APK
- * therefore keeps Android's default (cleartext refused). It is never a runtime toggle.
+ * 1. `ROADHELP_DEV_CLEARTEXT=1` (development EAS profile only) permits plain HTTP to a local API.
+ *    Production builds leave Android's default (cleartext refused).
+ * 2. `EAS_PROJECT_ID` supplies the developer's own Expo EAS project id when a cloud build is wanted.
+ *    It is deliberately NOT committed: an EAS project id belongs to the account that owns the build
+ *    and should be supplied through the developer's environment or an untracked `.env.local`.
  */
 
 module.exports = ({ config }) => {
-  if (process.env.ROADHELP_DEV_CLEARTEXT !== "1") return config;
-  return {
-    ...config,
-    plugins: [
-      ...(config.plugins ?? []),
-      ["expo-build-properties", { android: { usesCleartextTraffic: true } }],
-    ],
-  };
+  let next = config;
+  if (process.env.ROADHELP_DEV_CLEARTEXT === "1") {
+    next = {
+      ...next,
+      plugins: [
+        ...(next.plugins ?? []),
+        ["expo-build-properties", { android: { usesCleartextTraffic: true } }],
+      ],
+    };
+  }
+  const projectId = process.env.EAS_PROJECT_ID;
+  if (typeof projectId === "string" && projectId.trim().length > 0) {
+    next = {
+      ...next,
+      extra: {
+        ...(next.extra ?? {}),
+        eas: { ...(next.extra?.eas ?? {}), projectId: projectId.trim() },
+      },
+    };
+  }
+  return next;
 };
