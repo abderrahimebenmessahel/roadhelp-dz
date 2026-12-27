@@ -2,8 +2,11 @@
 #
 # One grouped minor/patch PR per workspace package at a time (open-pull-requests-limit: 1).
 # Major version bumps are ignored here so a toolchain major (TypeScript, Vite, Expo) is a deliberate
-# migration rather than an automatic pull request; security advisories still surface through
-# Dependabot alerts and GitHub security updates. Docker images and GitHub Actions update monthly.
+# migration rather than an automatic pull request. A 0.x "minor" (react-native, expo-*, kysely) and
+# a TypeScript minor are ignored for the same reason: semver §4 makes them breaking releases and the
+# weekly group PR otherwise keeps proposing them (decisions: docs/DEPENDENCY-ALERTS.md). Security
+# advisories still surface through Dependabot alerts and GitHub security updates. Docker images and
+# GitHub Actions update monthly.
 
 version: 2
 
@@ -17,6 +20,14 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "kysely"
+        update-types: ["version-update:semver-minor"]
     groups:
       minor-and-patch:
         patterns: ["*"]
@@ -31,6 +42,14 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "kysely"
+        update-types: ["version-update:semver-minor"]
     groups:
       minor-and-patch:
         patterns: ["*"]
@@ -45,6 +64,14 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "kysely"
+        update-types: ["version-update:semver-minor"]
     groups:
       minor-and-patch:
         patterns: ["*"]
@@ -59,6 +86,14 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "kysely"
+        update-types: ["version-update:semver-minor"]
     groups:
       minor-and-patch:
         patterns: ["*"]
@@ -73,6 +108,14 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "kysely"
+        update-types: ["version-update:semver-minor"]
     groups:
       minor-and-patch:
         patterns: ["*"]
@@ -87,6 +130,14 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "kysely"
+        update-types: ["version-update:semver-minor"]
     groups:
       minor-and-patch:
         patterns: ["*"]
@@ -101,6 +152,14 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "kysely"
+        update-types: ["version-update:semver-minor"]
     groups:
       minor-and-patch:
         patterns: ["*"]
@@ -115,6 +174,14 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "kysely"
+        update-types: ["version-update:semver-minor"]
     groups:
       minor-and-patch:
         patterns: ["*"]
@@ -129,6 +196,14 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "kysely"
+        update-types: ["version-update:semver-minor"]
     groups:
       minor-and-patch:
         patterns: ["*"]
@@ -143,6 +218,14 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "kysely"
+        update-types: ["version-update:semver-minor"]
     groups:
       minor-and-patch:
         patterns: ["*"]
@@ -157,6 +240,14 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "react-native"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "expo-*"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-minor"]
+      - dependency-name: "kysely"
+        update-types: ["version-update:semver-minor"]
     groups:
       minor-and-patch:
         patterns: ["*"]
