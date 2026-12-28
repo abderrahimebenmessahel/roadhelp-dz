@@ -1,12 +1,19 @@
 # Dependabot — RoadHelp DZ.
 #
-# One grouped minor/patch PR per workspace package at a time (open-pull-requests-limit: 1).
-# Major version bumps are ignored here so a toolchain major (TypeScript, Vite, Expo) is a deliberate
-# migration rather than an automatic pull request. A 0.x "minor" (react-native, expo-*, kysely) and
-# a TypeScript minor are ignored for the same reason: semver §4 makes them breaking releases and the
-# weekly group PR otherwise keeps proposing them (decisions: docs/DEPENDENCY-ALERTS.md). Security
-# advisories still surface through Dependabot alerts and GitHub security updates. Docker images and
-# GitHub Actions update monthly.
+# ONE npm entry for the whole pnpm workspace. Dependabot reads pnpm-workspace.yaml from the root
+# (directory: /) and updates every workspace manifest together with the shared pnpm-lock.yaml. The
+# per-package entries that used to sit here could not touch the shared lockfile: their pull requests
+# changed a manifest alone and failed CI on `pnpm install --frozen-lockfile` (2026-12-28, #77–#85).
+#
+# One grouped minor/patch PR at a time (open-pull-requests-limit: 1). Major version bumps are ignored
+# here so a toolchain major (TypeScript, Vite, Expo) is a deliberate migration rather than an
+# automatic pull request. A 0.x "minor" is ignored for every direct 0.x dependency (react-native,
+# expo-*, kysely, class-transformer, class-validator, reflect-metadata, vite-plugin-pwa) and so is a
+# TypeScript minor: semver §4 makes them breaking releases and the weekly group PR otherwise keeps
+# proposing them (decisions: docs/DEPENDENCY-ALERTS.md). Security advisories still surface through
+# Dependabot alerts and GitHub security updates — security pull requests deliberately ignore these
+# ignore rules, so a major one is closed by hand with a pointer to the recorded decision. Docker
+# images and GitHub Actions update monthly.
 
 version: 2
 
@@ -28,225 +35,13 @@ updates:
         update-types: ["version-update:semver-minor"]
       - dependency-name: "kysely"
         update-types: ["version-update:semver-minor"]
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
-  - package-ecosystem: npm
-    directory: /apps/api
-    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 1
-    commit-message: { prefix: chore, include: scope }
-    labels: [dependencies, npm]
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "react-native"
+      - dependency-name: "class-transformer"
         update-types: ["version-update:semver-minor"]
-      - dependency-name: "expo-*"
+      - dependency-name: "class-validator"
         update-types: ["version-update:semver-minor"]
-      - dependency-name: "typescript"
+      - dependency-name: "reflect-metadata"
         update-types: ["version-update:semver-minor"]
-      - dependency-name: "kysely"
-        update-types: ["version-update:semver-minor"]
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
-  - package-ecosystem: npm
-    directory: /apps/worker
-    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 1
-    commit-message: { prefix: chore, include: scope }
-    labels: [dependencies, npm]
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "react-native"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "expo-*"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "typescript"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "kysely"
-        update-types: ["version-update:semver-minor"]
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
-  - package-ecosystem: npm
-    directory: /apps/mobile-provider
-    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 1
-    commit-message: { prefix: chore, include: scope }
-    labels: [dependencies, npm]
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "react-native"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "expo-*"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "typescript"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "kysely"
-        update-types: ["version-update:semver-minor"]
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
-  - package-ecosystem: npm
-    directory: /apps/web-customer
-    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 1
-    commit-message: { prefix: chore, include: scope }
-    labels: [dependencies, npm]
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "react-native"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "expo-*"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "typescript"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "kysely"
-        update-types: ["version-update:semver-minor"]
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
-  - package-ecosystem: npm
-    directory: /apps/web-admin
-    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 1
-    commit-message: { prefix: chore, include: scope }
-    labels: [dependencies, npm]
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "react-native"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "expo-*"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "typescript"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "kysely"
-        update-types: ["version-update:semver-minor"]
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
-  - package-ecosystem: npm
-    directory: /packages/shared
-    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 1
-    commit-message: { prefix: chore, include: scope }
-    labels: [dependencies, npm]
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "react-native"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "expo-*"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "typescript"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "kysely"
-        update-types: ["version-update:semver-minor"]
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
-  - package-ecosystem: npm
-    directory: /packages/dispatch
-    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 1
-    commit-message: { prefix: chore, include: scope }
-    labels: [dependencies, npm]
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "react-native"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "expo-*"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "typescript"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "kysely"
-        update-types: ["version-update:semver-minor"]
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
-  - package-ecosystem: npm
-    directory: /packages/api-client
-    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 1
-    commit-message: { prefix: chore, include: scope }
-    labels: [dependencies, npm]
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "react-native"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "expo-*"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "typescript"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "kysely"
-        update-types: ["version-update:semver-minor"]
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
-  - package-ecosystem: npm
-    directory: /packages/ui
-    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 1
-    commit-message: { prefix: chore, include: scope }
-    labels: [dependencies, npm]
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "react-native"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "expo-*"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "typescript"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "kysely"
-        update-types: ["version-update:semver-minor"]
-    groups:
-      minor-and-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
-  - package-ecosystem: npm
-    directory: /packages/config
-    schedule: { interval: weekly, day: monday, time: "06:00", timezone: "Africa/Algiers" }
-    open-pull-requests-limit: 1
-    commit-message: { prefix: chore, include: scope }
-    labels: [dependencies, npm]
-    ignore:
-      - dependency-name: "*"
-        update-types: ["version-update:semver-major"]
-      - dependency-name: "react-native"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "expo-*"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "typescript"
-        update-types: ["version-update:semver-minor"]
-      - dependency-name: "kysely"
+      - dependency-name: "vite-plugin-pwa"
         update-types: ["version-update:semver-minor"]
     groups:
       minor-and-patch:
