@@ -17,13 +17,13 @@
     "@roadhelp/shared": "workspace:*",
     "@roadhelp/ui": "workspace:*",
     "maplibre-gl": "4.7.1",
-    "pmtiles": "3.0.4",
+    "pmtiles": "3.2.1",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.10.1",
-    "@playwright/test": "1.55.1",
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.1",
     "@roadhelp/config": "workspace:*",
     "@testing-library/react": "16.3.3",
     "@types/react": "18.3.31",
