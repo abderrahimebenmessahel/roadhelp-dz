@@ -24,6 +24,13 @@ For routing/map/e2e work also build the git-ignored map artefacts:
 pnpm maps:download && pnpm maps:osrm && pnpm maps:tiles && pnpm maps:glyphs
 ```
 
+The browser suites also need the Chromium build that matches the pinned `@playwright/test`. Nothing
+installs it for you — run this once per machine and again whenever that version changes:
+
+```bash
+pnpm --filter @roadhelp/web-customer exec playwright install chromium
+```
+
 The local Compose stack is development-only: ports bind `127.0.0.1`, `.env.example` has development
 placeholders, and console OTP delivery is refused in production. Never commit a real `.env`, token,
 keystore, APK/AAB, OSM extract, tile, log or personal data.
