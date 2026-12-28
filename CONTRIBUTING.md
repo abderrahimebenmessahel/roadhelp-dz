@@ -28,6 +28,12 @@ The local Compose stack is development-only: ports bind `127.0.0.1`, `.env.examp
 placeholders, and console OTP delivery is refused in production. Never commit a real `.env`, token,
 keystore, APK/AAB, OSM extract, tile, log or personal data.
 
+Moving an existing machine to a fresh clone? Copy only the git-ignored local files by hand — the root
+`.env`, `apps/mobile-provider/.env.local` and the map artefacts under `data/maps/` (so nothing is
+re-downloaded or re-built) — and stop the old clone's Compose project first: the containers bind-mount
+`dist/` folders of the checkout that created them. The EAS project id is a **user environment
+variable** (`EAS_PROJECT_ID`), never a file in the repository.
+
 ## 2. Definition of Done
 
 A change is done only when:
@@ -82,11 +88,41 @@ Rules:
   not require a CLA.
 
 - Branch from `main`, keep pull requests focused, rebase on `main` before requesting review.
-  Never force-push a shared/public branch once it is published.
+  Never force-push a shared/public branch once it is published — or `main` at any time (§4).
 - Do not commit generated artefacts (`dist/`, `node_modules/`, maps, logs, APKs, `.env`, device
   sessions, keystores).
+- The repository is public: no personal paths, machine names or local identifiers in tracked files.
 
-## 4. Pull requests
+## 4. Pull requests — the only way `main` changes
+
+`main` is protected. The three required checks (`quality`, `integration`, `security`) must pass on an
+up-to-date branch, and the rule applies to administrators too, so there is no direct push to `main`
+for anyone — humans, bots or automated agents alike. The loop:
+
+```bash
+git switch main && git pull --ff-only
+git switch -c fix/short-description       # never commit on main
+# … make the change …
+pnpm verify:quick                         # must be green before the PR is opened
+git commit -s -m "fix(scope): concise summary"
+git push -u origin fix/short-description
+gh pr create --fill                       # paste real command output in the evidence block
+gh pr checks --watch                      # quality, integration, security
+gh pr merge --squash --delete-branch      # auto-merge is not enabled on this repository
+git switch main && git pull --ff-only
+```
+
+- **Out of date with the base branch?** Strict protection refuses the merge. Run
+  `gh pr update-branch <number>` (or rebase) and let the checks run again; never bypass them.
+- **One pull request, one reviewable change.** A dependency fix, a script fix and a documentation
+  change are three pull requests. Dependency pull requests that touch the same lockfile are stacked
+  (each branch based on the previous one) and merged in order.
+- **Dependabot pull requests follow the same rule:** merge when green and in scope, otherwise close
+  it with the reason in a comment. A "minor" bump of a 0.x package (semver §4: a 0.x minor is a
+  breaking release) or a toolchain major (Vite, TypeScript, Expo SDK, React Native) is out of scope
+  unless that migration is planned — `docs/DEPENDENCY-ALERTS.md` holds the current decisions.
+
+Then:
 
 - Fill in [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md) including the
   evidence block with actual output of `pnpm verify:quick` and, when applicable, `pnpm verify:full`,

@@ -31,6 +31,14 @@ Built to production quality so it can be shown to a large partner company (e.g. 
    webhook receivers. Never trust a client, a partner, or a queue payload.
 8. **Fail closed.** On ambiguous authorization, deny. On an unhandled error in a request, return a
    generic 500 and log the detail server-side; never leak stack traces, SQL or internal IDs to clients.
+9. **`main` is protected; every change lands through a pull request.** Work on a branch, run
+   `pnpm verify:quick` locally, open the PR with `gh`, wait until the required checks are green and the
+   branch is up to date, then squash-merge (auto-merge when the repository allows it). Never push to
+   `main`, never bypass a required check, never force-push a published branch. Loop: CONTRIBUTING §4.
+10. **Dependency security fixes stay inside the declared major line.** Patch/minor upgrades or `pnpm`
+    overrides to a patched release of the same major only; a 0.x "minor" counts as a major. A toolchain
+    major (Vite, TypeScript, Expo SDK, React Native) is a deliberate migration, never a side effect.
+    Never dismiss a reachable alert; every decision is recorded in `docs/DEPENDENCY-ALERTS.md`.
 
 ## 3. Definition of Done (per phase)
 
@@ -47,13 +55,16 @@ A phase is done only when **all** of the following hold:
 
 ```bash
 pnpm install              # one-time setup
+pnpm quickstart           # cold start: deps, .env, build, DB + Redis, migrate, seed, start the apps
+pnpm stack:rebuild        # rebuild host dist, migrate, recreate api/worker/web containers
 pnpm verify:quick         # typecheck + lint + fast unit tests (also enforced by a Stop hook)
 pnpm verify:full          # everything, including integration and e2e (requires Docker running)
 pnpm dev                  # api + worker + web apps in watch mode
-pnpm infra:up             # docker compose up postgres, redis, minio, osrm, prometheus, grafana
+pnpm infra:up             # docker compose up (postgres, redis, apps, exporters, prometheus, grafana)
 pnpm db:migrate           # apply migrations
 pnpm seed                 # realistic seed data
 pnpm simulate             # fake providers moving on real roads + fake requests
+gh pr create && gh pr checks --watch && gh pr merge --squash --delete-branch   # how main changes
 ```
 
 ## 5. Architecture at a glance
@@ -100,7 +111,21 @@ Arabic (RTL) is the primary language; French is secondary and close to Algerian 
 All user-facing strings go through i18n message catalogs (no hard-coded display text).
 Numbers, distances and times are locale-formatted; phone numbers use `+213` format.
 
-## 9. What to do when unsure
+## 9. Working copy and where local values live
+
+- Work only in the clone whose `origin` is `https://github.com/abderrahimebenmessahel/roadhelp-dz.git`.
+  Check it first (`git remote get-url origin`); start each task with `git fetch` and `git status`.
+- A pre-publication working copy with the **original** history exists on the maintainer's machine.
+  It is an archive, not a working copy: no remote, a `pre-push` hook that refuses every push and an
+  untracked `DO-NOT-PUSH.txt`. Never edit, commit, push or "repair" it, and never copy tracked files
+  from it. If a session starts there, switch to the clone before doing anything else.
+- Local-only files move by hand and are never committed: the root `.env`, `apps/mobile-provider/.env.local`
+  and the git-ignored map artefacts under `data/maps/`. The EAS project id is a user environment
+  variable (`EAS_PROJECT_ID`), never a file in this repository.
+- The repository is public: no maintainer paths, machine names or personal data in tracked files.
+  Machine-specific facts belong in the agent's memory or in the archive's untracked notes.
+
+## 10. What to do when unsure
 
 State your assumption in `docs/ASSUMPTIONS.md`, continue, and flag it in your summary.
 Do not stop to ask more than 5 questions per phase; do not invent facts — mark them as unverified.
