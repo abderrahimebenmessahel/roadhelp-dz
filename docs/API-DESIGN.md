@@ -28,7 +28,12 @@
 
 `invalid_input`, `unauthenticated`, `forbidden`, `not_found`, `conflict`, `rate_limited`,
 `invalid_state_transition`, `price_cap_applied`, `offer_expired`, `offer_already_taken`,
-`integration_unavailable`, `feature_disabled`, `legal_consent_missing`.
+`integration_unavailable`, `feature_disabled`, `legal_consent_missing`, `payload_too_large`,
+`unsupported_media_type`.
+
+A JSON body larger than the parser's limit (Express's default, 100 kb) is rejected with the problem
+document `413 payload_too_large`; an unsupported body encoding or charset with `415
+unsupported_media_type`. Neither is a 500: the request is the problem, not the server.
 
 ---
 
