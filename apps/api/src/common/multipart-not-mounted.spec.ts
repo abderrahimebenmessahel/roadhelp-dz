@@ -1,15 +1,19 @@
 /**
- * Multipart parsing is not on the API's or the worker's execute path, and this test keeps it so.
+ * Multipart parsing and `file-type` are not on the API's or the worker's execute path, and this
+ * test keeps it so.
  *
  * `multer` sits in the production dependency closure of both processes because
- * `@nestjs/platform-express` requires it, and it collects denial-of-service advisories
- * (docs/DEPENDENCY-ALERTS.md). Nest mounts it ONLY through a file-upload interceptor or
- * `MulterModule`, and this repository has neither by design: provider documents go straight from the
+ * `@nestjs/platform-express` requires it, and `file-type` because `@nestjs/common` pins it exactly.
+ * Both collect advisories (docs/DEPENDENCY-ALERTS.md, where the triage relies on this fact). Nest
+ * mounts multer ONLY through a file-upload interceptor or `MulterModule`, and loads `file-type`
+ * lazily, only inside its `FileTypeValidator` (reached through `ParseFilePipe` / the validator
+ * classes). This repository has none of them by design: provider documents go straight from the
  * client to object storage through a pre-signed URL (`providers/document-storage.ts`), so no request
- * body is ever parsed as multipart. The dependency-alert triage relies on that fact.
+ * body is ever parsed as multipart and no uploaded file is ever sniffed.
  *
- * If this test fails, a multipart route was added. Upgrade multer past the patched releases and
- * reopen the question in docs/DEPENDENCY-ALERTS.md BEFORE deleting this guard.
+ * If this test fails, a file upload (or file-type validation) was added. Upgrade multer and
+ * `file-type` past the patched releases and reopen the question in docs/DEPENDENCY-ALERTS.md
+ * BEFORE deleting this guard.
  */
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -23,9 +27,12 @@ const SOURCE_ROOTS = {
   worker: join(HERE, "..", "..", "..", "worker", "src"),
 } as const;
 
-/** Everything that makes Nest register multer's multipart middleware on a route. */
+/**
+ * Everything that makes Nest register multer's multipart middleware on a route (the interceptors and
+ * `MulterModule`), load `file-type` (the file-validator pipes), or import either package directly.
+ */
 const MOUNTS_MULTIPART =
-  /\b(?:FileInterceptor|FilesInterceptor|AnyFilesInterceptor|FileFieldsInterceptor|UploadedFiles?|MulterModule)\b|["']multer["']/;
+  /\b(?:FileInterceptor|FilesInterceptor|AnyFilesInterceptor|FileFieldsInterceptor|UploadedFiles?|MulterModule|ParseFilePipe|FileTypeValidator|MaxFileSizeValidator|FileTypeValidatorOptions)\b|["'](?:multer|file-type)["']/;
 
 function productionSources(root: string): string[] {
   return readdirSync(root, { withFileTypes: true, recursive: true })
