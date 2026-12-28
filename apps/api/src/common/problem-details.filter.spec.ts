@@ -133,4 +133,72 @@ describe("ProblemDetailsFilter", () => {
     expect(written.status).toBe(404);
     expect((written.body as Record<string, unknown>)["code"]).toBe("http_exception");
   });
+
+  // Regression: a body larger than Express's parser limit arrived as a generic 500 `internal_error`
+  // (seen on 2026-12-28 with a 168,897-byte JSON body). Nest 10 maps only SyntaxError and URIError
+  // from body-parser to an HttpException, so the `http-errors` object for an oversized body fell
+  // into the "unhandled" branch. A client error must not be logged as an incident.
+  it("answers an oversized body with 413 payload_too_large, not a 500", () => {
+    const { host, written } = fakeHost();
+    const error = vi.fn();
+    const debug = vi.fn();
+    const filter = new ProblemDetailsFilter();
+    replaceLogger(filter, { error, debug });
+    // The shape body-parser throws: an http-errors object with expose, status and type.
+    const payloadTooLarge = Object.assign(new Error("request entity too large"), {
+      type: "entity.too.large",
+      status: 413,
+      statusCode: 413,
+      expose: true,
+    });
+
+    filter.catch(payloadTooLarge, host);
+
+    expect(written.status).toBe(413);
+    const body = written.body as Record<string, unknown>;
+    expect(body["code"]).toBe("payload_too_large");
+    expect(body["title"]).toBe("The request body is too large");
+    expect(body["requestId"]).toBe("req-test-1");
+    // The parser's own sentence is not the client's detail; nothing internal is echoed.
+    expect(body["detail"]).not.toContain("request entity too large");
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("maps an unsupported body encoding to 415 unsupported_media_type", () => {
+    const { host, written } = fakeHost();
+    const error = vi.fn();
+    const filter = new ProblemDetailsFilter();
+    replaceLogger(filter, { error });
+    filter.catch(
+      Object.assign(new Error("unsupported content encoding"), {
+        type: "encoding.unsupported",
+        status: 415,
+        expose: true,
+      }),
+      host,
+    );
+    expect(written.status).toBe(415);
+    expect((written.body as Record<string, unknown>)["code"]).toBe("unsupported_media_type");
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("keeps a lookalike error that is not an exposed parser failure at the generic 500", () => {
+    const { host, written } = fakeHost();
+    const error = vi.fn();
+    const filter = new ProblemDetailsFilter();
+    replaceLogger(filter, { error });
+    // No `expose: true`: not something body-parser produced, so it must not be trusted.
+    filter.catch(Object.assign(new Error("x"), { type: "entity.too.large", status: 413 }), host);
+    expect(written.status).toBe(500);
+    expect((written.body as Record<string, unknown>)["code"]).toBe("internal_error");
+
+    // A prototype key is not an error type: the lookup must be an own-property lookup.
+    const second = fakeHost();
+    filter.catch(
+      Object.assign(new Error("y"), { type: "constructor", status: 400, expose: true }),
+      second.host,
+    );
+    expect(second.written.status).toBe(500);
+    expect((second.written.body as Record<string, unknown>)["code"]).toBe("internal_error");
+  });
 });

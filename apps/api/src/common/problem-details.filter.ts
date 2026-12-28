@@ -51,6 +51,60 @@ const PROBLEM_TYPE = (status: number): string =>
     ? "https://docs.roadhelp.dz/problems/internal-error"
     : "https://docs.roadhelp.dz/problems/invalid-request";
 
+/**
+ * The body-parser failures that reach this filter without being an `HttpException`.
+ *
+ * Nest 10 maps only `SyntaxError` and `URIError` from the body parser to a `BadRequestException`
+ * (`mapExternalException`); the `http-errors` objects body-parser throws for an oversized body or an
+ * unsupported encoding pass straight through to the exception filter. Without this table an
+ * oversized request answered `500 internal_error` — a client error recorded and logged as an
+ * incident (observed 2026-12-28: a 168,897-byte JSON body). Only these documented `type` values,
+ * with `expose: true`, are mapped; every other object stays a generic 500 (fail closed).
+ */
+const PARSER_ERROR_TO_HTTP: Readonly<
+  Record<string, { readonly status: number; readonly code: string; readonly detail: string }>
+> = {
+  "entity.too.large": {
+    status: 413,
+    code: "payload_too_large",
+    detail: "The request body exceeds the size limit.",
+  },
+  "request.size.invalid": {
+    status: 400,
+    code: "invalid_input",
+    detail: "The request declared an invalid body size.",
+  },
+  "encoding.unsupported": {
+    status: 415,
+    code: "unsupported_media_type",
+    detail: "The request body encoding is not supported.",
+  },
+  "charset.unsupported": {
+    status: 415,
+    code: "unsupported_media_type",
+    detail: "The request body charset is not supported.",
+  },
+};
+
+/**
+ * The problem-details view of a body-parser error, or null when the exception is not one.
+ *
+ * `expose: true` is part of the match because `http-errors` sets it only on 4xx errors it created;
+ * an arbitrary thrown object that merely carries a `type` or `status` property must not be able to
+ * choose the response. `Object.hasOwn` keeps a prototype key (`type: "constructor"`) out.
+ */
+function parserFailure(exception: unknown): {
+  readonly status: number;
+  readonly code: string;
+  readonly detail: string;
+} | null {
+  if (typeof exception !== "object" || exception === null) return null;
+  const candidate = exception as { type?: unknown; expose?: unknown };
+  if (candidate.expose !== true || typeof candidate.type !== "string") return null;
+  if (!Object.hasOwn(PARSER_ERROR_TO_HTTP, candidate.type)) return null;
+  return PARSER_ERROR_TO_HTTP[candidate.type] ?? null;
+}
+
 @Catch()
 export class ProblemDetailsFilter implements ExceptionFilter {
   private readonly logger = new Logger(ProblemDetailsFilter.name);
@@ -61,6 +115,20 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     // `x-request-id` when a proxy or partner already traces the call.
     const request = host.switchToHttp().getRequest<{ requestId?: string }>();
     const requestId = request.requestId ?? "unset";
+
+    const parser = parserFailure(exception);
+    if (parser !== null) {
+      this.logger.debug(`request ${requestId}: body-parser error -> ${String(parser.status)}`);
+      response.status(parser.status).json({
+        type: PROBLEM_TYPE(parser.status),
+        title: titleFor(parser.status),
+        status: parser.status,
+        detail: parser.detail,
+        code: parser.code,
+        requestId,
+      });
+      return;
+    }
 
     if (exception instanceof DomainError) {
       // Every code in the map is a known DomainErrorCode, so an unmapped entry cannot occur; the map
@@ -170,6 +238,10 @@ function titleFor(status: number): string {
       return "The resource does not exist";
     case status === 409:
       return "The request conflicts with the current state";
+    case status === 413:
+      return "The request body is too large";
+    case status === 415:
+      return "The request format is not supported";
     case status === 410:
       return "The offer has expired";
     case status === 429:
