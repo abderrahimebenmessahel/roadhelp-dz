@@ -123,4 +123,36 @@ describe("the public routes, with the RBAC guard registered globally", () => {
       await redis.stop();
     }
   }, 240_000);
+
+  it("answers an oversized JSON body with 413 payload_too_large, not a 500", async () => {
+    // Regression (2026-12-28): the body-parser error for a body over Express's default 100 kb limit
+    // is an http-errors object, not an HttpException, so the filter logged it as unhandled and
+    // answered 500 internal_error. A client error must be a 4xx problem document.
+    const { db, redis } = await fixtures();
+    try {
+      const app = await createApiTestApp({
+        moduleClass: AppModule,
+        connectionString: db.connectionString,
+        env: appEnv(redis),
+      });
+      try {
+        const oversized = JSON.stringify({ pad: "x".repeat(150 * 1024) });
+        const response = await app
+          .anonymous()
+          .post("/v1/health/live")
+          .set("content-type", "application/json")
+          .send(oversized);
+        expect(response.status).toBe(413);
+        expect(bodyOf<{ status: number; code: string }>(response)).toMatchObject({
+          status: 413,
+          code: "payload_too_large",
+        });
+      } finally {
+        await app.close();
+      }
+    } finally {
+      await db.stop();
+      await redis.stop();
+    }
+  }, 240_000);
 });
